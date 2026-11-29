@@ -70,6 +70,20 @@ The tab controlled by the bridge navigated away from the exact `https://www.filt
 - Or unset `FILTERBLADE_CDP_PORT` and let the server launch Chrome itself.
 - Do not point the server at your daily Chrome profile.
 
+## Cloudflare "Checking your browser" loops on PoE OAuth
+
+Symptom: the `pathofexile.com/oauth/authorize` page stays on “Один момент…” / “Checking if the site connection is secure”, and the Turnstile widget never finishes.
+
+Cause: launching Chrome with `--remote-debugging-port=0` makes Chrome set `navigator.webdriver = true`. Cloudflare Turnstile treats that as automation and can loop forever. Stage A now chooses an explicit free debug port instead, which keeps `navigator.webdriver = false`.
+
+Fix:
+
+1. Close the dedicated Chrome window completely.
+2. Restart the MCP server from OpenCode (config reload or `/mcps`).
+3. Open FilterBlade and retry the login.
+
+A pathofexile.com tab should load normally and show the site, not the challenge loop. Do not change the launcher back to port `0` or add `--enable-automation`; both make Turnstile harder.
+
 ## `NOT_LOGGED_IN`
 
 The dedicated browser has no valid FilterBlade/PoE session.

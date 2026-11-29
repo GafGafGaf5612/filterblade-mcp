@@ -9,7 +9,13 @@ import {
   type PageTarget,
 } from "../browser/cdp.js";
 import {installDialogGuard, type DialogLogEntry} from "../browser/dialog.js";
-import {acquireLockFile, acquireServerLock, launchChrome, readDevToolsPort} from "../browser/launcher.js";
+import {
+  acquireLockFile,
+  acquireServerLock,
+  launchChrome,
+  readAgentPort,
+  readDevToolsPort,
+} from "../browser/launcher.js";
 import {Bridge} from "../filterblade/bridge.js";
 import {FingerprintGate} from "../filterblade/fingerprint.js";
 import {FilterBladeSession} from "../filterblade/session.js";
@@ -49,13 +55,17 @@ async function isReachable(port: number): Promise<boolean> {
   }
 }
 
-async function profilePort(profileDir: string): Promise<number | null> {
+async function profilePorts(profileDir: string): Promise<number[]> {
+  const ports: number[] = [];
+  const agentPort = await readAgentPort(profileDir);
+  if (agentPort != null) ports.push(agentPort);
   try {
     const {port} = await readDevToolsPort(profileDir);
-    return port;
+    if (!ports.includes(port)) ports.push(port);
   } catch {
-    return null;
+    // no Chrome-managed port file
   }
+  return ports;
 }
 
 async function findAppTarget(endpoint: string, timeoutMs: number): Promise<PageTarget | null> {
@@ -108,9 +118,14 @@ async function startSession(projectRoot: string): Promise<StartedSession> {
     }
     log(`attaching to Chrome on port ${port}`);
   } else {
-    const existing = await profilePort(profileDir);
-    if (existing != null && (await isReachable(existing))) {
-      port = existing;
+    port = 0;
+    for (const candidate of await profilePorts(profileDir)) {
+      if (await isReachable(candidate)) {
+        port = candidate;
+        break;
+      }
+    }
+    if (port > 0) {
       log(`attaching to the existing dedicated Chrome on port ${port}`);
     } else {
       log(`launching Chrome with profile ${profileDir}`);

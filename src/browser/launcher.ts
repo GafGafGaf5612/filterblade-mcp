@@ -76,6 +76,23 @@ async function isPortReachable(port: number): Promise<boolean> {
   }
 }
 
+function agentPortFile(profileDir: string): string {
+  return path.join(profileDir, "agent-debug-port");
+}
+
+export async function readAgentPort(profileDir: string): Promise<number | null> {
+  try {
+    const port = Number((await fsp.readFile(agentPortFile(profileDir), "utf8")).trim());
+    return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeAgentPort(profileDir: string, port: number): Promise<void> {
+  await fsp.writeFile(agentPortFile(profileDir), `${port}\n`, "utf8");
+}
+
 export async function launchChrome(options: {
   profileDir: string;
   url: string;
@@ -83,9 +100,6 @@ export async function launchChrome(options: {
 }): Promise<{pid: number; port: number}> {
   const chrome = findChrome();
   await fsp.mkdir(options.profileDir, {recursive: true});
-  const portFile = path.join(options.profileDir, "DevToolsActivePort");
-  const previousPortFile = await fsp.readFile(portFile, "utf8").catch(() => null);
-  const startedAt = Date.now();
   // Port 0 makes Chrome set navigator.webdriver=true, which breaks Cloudflare
   // Turnstile on the PoE OAuth page. Pick a free explicit port instead.
   const port = options.port != null && options.port > 0 ? options.port : await findFreePort();
@@ -107,17 +121,9 @@ export async function launchChrome(options: {
 
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    let stale = false;
-    try {
-      const text = await fsp.readFile(portFile, "utf8");
-      const info = await fsp.stat(portFile);
-      stale = previousPortFile === text && info.mtimeMs < startedAt - 1000;
-    } catch {
-      // a fixed port may not write the file immediately, or at all
-    }
-    if (!stale) {
-      const actualPort = (await readDevToolsPort(options.profileDir).catch(() => ({port}))).port;
-      if (actualPort === port && (await isPortReachable(port))) return {pid, port};
+    if (await isPortReachable(port)) {
+      await writeAgentPort(options.profileDir, port);
+      return {pid, port};
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -127,7 +133,7 @@ export async function launchChrome(options: {
     // the child already exited or is not signalable
   }
   throw new Error(
-    `BROWSER_START_FAILED: DevToolsActivePort did not become live within 15s for ${options.profileDir}; close Chrome using that profile and retry`,
+    `BROWSER_START_FAILED: DevTools endpoint on ${port} did not become live within 15s for ${options.profileDir}; close Chrome using that profile and retry`,
   );
 }
 

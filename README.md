@@ -63,7 +63,7 @@ Use `npm.cmd` in PowerShell if the `npm` shim is blocked by execution policy.
         "command": ["node", "dist/mcp/server.js"],
         "cwd": ".",
         "protocol": "legacy",
-        "timeout": {"startup": 145000}
+        "timeout": {"startup": 155000}
       }
     }
   }
@@ -71,6 +71,8 @@ Use `npm.cmd` in PowerShell if the `npm` shim is blocked by execution policy.
 ```
 
 `protocol: "legacy"` is required because the bundled MCP SDK supports protocol revisions up to 2025-11-25. Without it, OpenCode probes the newer 2026-07-28 revision by starting an extra server process, which can race for the browser lock. The startup timeout is raised because the first launch may wait for Chrome and the FilterBlade page.
+
+The launcher always uses an explicit free Chrome debug port. Do not replace it with `--remote-debugging-port=0`: Chrome then reports `navigator.webdriver=true`, and Cloudflare Turnstile on the PoE OAuth page can loop forever.
 
 Check the connection:
 
