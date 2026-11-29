@@ -1,0 +1,363 @@
+import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
+import {z} from "zod";
+import type {FilterBladeSession} from "../filterblade/session.js";
+import type {MyFiltersSaveInput} from "../filterblade/myfilters.js";
+import type {EditOp, ListRulesFilter} from "../filterblade/types.js";
+
+export type ToolHooks = {
+  onToolStart?: () => void;
+  onToolEnd?: () => void;
+};
+
+function textResult(value: unknown): {content: Array<{type: "text"; text: string}>} {
+  return {content: [{type: "text", text: JSON.stringify(value, null, 2)}]};
+}
+
+function errorResult(error: unknown): {
+  isError: true;
+  content: Array<{type: "text"; text: string}>;
+} {
+  const message = error instanceof Error ? error.message : String(error);
+  return {isError: true, content: [{type: "text", text: JSON.stringify({error: message}, null, 2)}]};
+}
+
+export function createServer(session: FilterBladeSession, hooks: ToolHooks = {}): McpServer {
+  const server = new McpServer({name: "filterblade-mcp", version: "0.1.0"});
+
+  let queue: Promise<unknown> = Promise.resolve();
+  function serialized<T>(operation: () => Promise<T>): Promise<T> {
+    const run = queue.then(operation, operation);
+    queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  function handle<T>(operation: () => Promise<T>): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
+    return serialized(async () => {
+      hooks.onToolStart?.();
+      try {
+        return textResult(await operation());
+      } catch (error) {
+        return errorResult(error);
+      } finally {
+        hooks.onToolEnd?.();
+      }
+    });
+  }
+
+  server.registerTool(
+    "fb_status",
+    {
+      title: "FilterBlade status",
+      description:
+        "Report browser, login, loaded filter, strictness, revision, saved checkpoint, unsaved changes, and rules at risk.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.status()),
+  );
+
+  server.registerTool(
+    "fb_open",
+    {
+      title: "Open FilterBlade",
+      description: "Open or focus the live FilterBlade page, optionally opening a screen or a rule.",
+      inputSchema: {
+        screen: z.string().min(1).optional(),
+        rule: z.string().min(1).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.open({
+          ...(args.screen == null ? {} : {screen: args.screen}),
+          ...(args.rule == null ? {} : {rule: args.rule}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_list_rules",
+    {
+      title: "List rules",
+      description: "List filter rules with activity, style, and stable ids. Supports query, type, tier, and pagination.",
+      inputSchema: {
+        query: z.string().optional(),
+        type: z.string().optional(),
+        tier: z.string().optional(),
+        activeOnly: z.boolean().optional(),
+        hasDelta: z.boolean().optional(),
+        cursor: z.string().optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.listRules(args as ListRulesFilter)),
+  );
+
+  server.registerTool(
+    "fb_get_rule",
+    {
+      title: "Get rule",
+      description: "Return one rule's conditions, effective style, base style, delta, and raw entry text.",
+      inputSchema: {id: z.string().min(1)},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.getRule(args.id)),
+  );
+
+  server.registerTool(
+    "fb_edit_rules",
+    {
+      title: "Edit rules",
+      description:
+        "Apply color, font-size, or Show/Hide/Disable edits in one batch. Requires expectedRevision from fb_status. Use dryRun first.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        dryRun: z.boolean().optional(),
+        allowInactive: z.boolean().optional(),
+        edits: z
+          .array(
+            z.object({
+              id: z.string().min(1),
+              style: z
+                .object({
+                  textColor: z.string().min(1).optional(),
+                  borderColor: z.string().min(1).optional(),
+                  backgroundColor: z.string().min(1).optional(),
+                  fontSize: z.number().int().min(1).max(100).optional(),
+                })
+                .optional(),
+              visibility: z.enum(["Show", "Hide", "Disable"]).optional(),
+            }),
+          )
+          .min(1),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.editRules({
+          expectedRevision: args.expectedRevision,
+          edits: args.edits as EditOp[],
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.allowInactive == null ? {} : {allowInactive: args.allowInactive}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_save_state",
+    {
+      title: "Save local checkpoint",
+      description:
+        "Write the live state to state/current.filterBladeSaveFile, or to another path inside the project, and verify the round trip.",
+      inputSchema: {path: z.string().min(1).optional()},
+    },
+    (args) => handle(() => session.saveState(args.path)),
+  );
+
+  server.registerTool(
+    "fb_load_state",
+    {
+      title: "Load local checkpoint",
+      description: "Load a save file into the live page after checking expectedRevision and the filter base version.",
+      inputSchema: {
+        path: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        allowBaseMismatch: z.boolean().optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.loadState(
+          args.path,
+          args.expectedRevision,
+          args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch},
+        ),
+      ),
+  );
+
+  server.registerTool(
+    "fb_export_all",
+    {
+      title: "Export all strictnesses",
+      description:
+        "Generate one .filter file for every strictness using the real filter name, write a manifest, and restore the original working strictness.",
+      inputSchema: {
+        outDir: z.string().min(1).optional(),
+        name: z.string().min(1).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.exportAll({
+          ...(args.outDir == null ? {} : {outDir: args.outDir}),
+          ...(args.name == null ? {} : {name: args.name}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_list_snapshots",
+    {
+      title: "List snapshots",
+      description: "List local state snapshots, newest first, with labels and revisions.",
+      inputSchema: {limit: z.number().int().min(1).max(200).optional()},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.listSnapshots(args.limit)),
+  );
+
+  server.registerTool(
+    "fb_diff",
+    {
+      title: "Diff state",
+      description:
+        "Compare the live state to the base of the last mutation, or to a given snapshot, and return structured and text diffs.",
+      inputSchema: {fromSnapshotId: z.string().min(1).optional()},
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.diff(args.fromSnapshotId == null ? {} : {fromSnapshotId: args.fromSnapshotId}),
+      ),
+  );
+
+  server.registerTool(
+    "fb_revert",
+    {
+      title: "Revert to snapshot",
+      description: "Load a local snapshot into the live page after checking expectedRevision.",
+      inputSchema: {
+        snapshotId: z.string().min(1),
+        expectedRevision: z.string().min(1),
+      },
+    },
+    (args) => handle(() => session.revert(args.snapshotId, args.expectedRevision)),
+  );
+
+  server.registerTool(
+    "fb_self_test",
+    {
+      title: "Self-test",
+      description:
+        "Run the golden export self-test and record the verified fingerprint. Requires the live site and a logged-in browser.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () =>
+      handle(async () => {
+        const candidate = session as FilterBladeSession & {selfTest?: () => Promise<unknown>};
+        if (typeof candidate.selfTest !== "function") {
+          return {
+            ok: false,
+            reason: "SELF_TEST_REQUIRES_MANUAL",
+            hint: "Open FilterBlade in the dedicated Chrome profile, log in, then run fb_self_test again.",
+          };
+        }
+        return candidate.selfTest();
+      }),
+  );
+
+  server.registerTool(
+    "fb_set_strictness",
+    {
+      title: "Set strictness",
+      description:
+        "Switch the working strictness level. A later fb_save_state persists it; fb_export_all restores the original level.",
+      inputSchema: {level: z.string().min(1)},
+    },
+    (args) => handle(() => session.setStrictness(args.level)),
+  );
+
+  server.registerTool(
+    "fb_my_filters_list",
+    {
+      title: "List My Filters",
+      description: "List the account's cloud-saved filters with names, iteration counts, and metadata.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.myFiltersList()),
+  );
+
+  server.registerTool(
+    "fb_my_filters_load",
+    {
+      title: "Load My Filters entry",
+      description: "Load a cloud-saved filter into the live page after checking expectedRevision.",
+      inputSchema: {
+        saveStateName: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        allowBaseMismatch: z.boolean().optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.myFiltersLoad(
+          args.saveStateName,
+          args.expectedRevision,
+          args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch},
+        ),
+      ),
+  );
+
+  server.registerTool(
+    "fb_my_filters_save",
+    {
+      title: "Save to My Filters",
+      description:
+        "Create or update a cloud My Filters entry explicitly. Update requires saveStateName and should pass expectedIterationCount.",
+      inputSchema: {
+        mode: z.enum(["create", "update"]),
+        name: z.string().min(1),
+        saveStateName: z.string().min(1).optional(),
+        description: z.string().optional(),
+        isPublic: z.boolean().optional(),
+        tags: z.array(z.number().int()).optional(),
+        expectedRevision: z.string().min(1),
+        expectedIterationCount: z.number().int().min(0).optional(),
+      },
+    },
+    (args) =>
+      handle(() => {
+        if (args.mode === "update" && args.saveStateName == null) {
+          throw new Error("saveStateName is required when mode=update");
+        }
+        const input: MyFiltersSaveInput = {
+          mode: args.mode,
+          name: args.name,
+          expectedRevision: args.expectedRevision,
+          ...(args.saveStateName == null ? {} : {saveStateName: args.saveStateName}),
+          ...(args.description == null ? {} : {description: args.description}),
+          ...(args.isPublic == null ? {} : {isPublic: args.isPublic}),
+          ...(args.tags == null ? {} : {tags: args.tags}),
+          ...(args.expectedIterationCount == null
+            ? {}
+            : {expectedIterationCount: args.expectedIterationCount}),
+        };
+        return session.myFiltersSave(input);
+      }),
+  );
+
+  server.registerTool(
+    "fb_my_filters_delete",
+    {
+      title: "Delete My Filters entry",
+      description:
+        "Delete a cloud-saved filter. Requires confirm: DELETE. A local backup is written before the cloud deletion.",
+      inputSchema: {
+        saveStateName: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        confirm: z.literal("DELETE"),
+      },
+      annotations: {destructiveHint: true},
+    },
+    (args) => handle(() => session.myFiltersDelete(args.saveStateName, args.expectedRevision, "DELETE")),
+  );
+
+  return server;
+}

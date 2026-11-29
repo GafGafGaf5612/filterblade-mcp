@@ -1,0 +1,172 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {Client} from "@modelcontextprotocol/sdk/client/index.js";
+import {InMemoryTransport} from "@modelcontextprotocol/sdk/inMemory.js";
+import {createServer} from "../../src/mcp/tools.js";
+import type {FilterBladeSession} from "../../src/filterblade/session.js";
+
+const expectedTools = [
+  "fb_diff",
+  "fb_edit_rules",
+  "fb_export_all",
+  "fb_get_rule",
+  "fb_list_rules",
+  "fb_list_snapshots",
+  "fb_load_state",
+  "fb_my_filters_delete",
+  "fb_my_filters_list",
+  "fb_my_filters_load",
+  "fb_my_filters_save",
+  "fb_open",
+  "fb_revert",
+  "fb_save_state",
+  "fb_self_test",
+  "fb_set_strictness",
+  "fb_status",
+];
+
+type Call = {method: string; args: unknown[]};
+
+function fakeSession(): {session: FilterBladeSession; calls: Call[]} {
+  const calls: Call[] = [];
+  const status = {
+    browser: "running" as const,
+    port: 0,
+    profile: "",
+    loggedIn: true,
+    userName: "tester",
+    filterName: "Test Filter",
+    strictness: "Regular",
+    savedStrictness: "Regular",
+    style: "Normal",
+    changeCount: 0,
+    revision: "sha256:test",
+    savedRevision: null,
+    unsavedChanges: false,
+    appVersion: "test",
+    filterVersion: "test",
+    optionFileVersion: "test",
+    fingerprint: "test",
+    verified: true,
+    multipleTabs: false,
+    locatorStrategy: "exact",
+    atRiskRules: [],
+  };
+  const base: Record<string, unknown> = {
+    async status() {
+      calls.push({method: "status", args: []});
+      return status;
+    },
+    async myFiltersSave(input: unknown) {
+      calls.push({method: "myFiltersSave", args: [input]});
+      return {saveStateName: "created-name", iterationCount: 0, revision: "sha256:cloud"};
+    },
+  };
+  const proxy = new Proxy(base, {
+    get(target, property, receiver) {
+      if (property in target) return Reflect.get(target, property, receiver);
+      if (typeof property === "symbol") return undefined;
+      const method = String(property);
+      return async (...args: unknown[]) => {
+        calls.push({method, args});
+        return {ok: true, method};
+      };
+    },
+  });
+  return {session: proxy as unknown as FilterBladeSession, calls};
+}
+
+async function withClient<T>(session: FilterBladeSession, fn: (client: Client) => Promise<T>): Promise<T> {
+  const server = createServer(session);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({name: "mcp-tools-test", version: "0.0.0"});
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  try {
+    return await fn(client);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+}
+
+function firstText(result: unknown): string {
+  const content = (result as {content?: Array<{type: string; text?: string}>}).content;
+  assert.ok(Array.isArray(content) && content.length > 0);
+  const text = content[0]?.text;
+  assert.equal(typeof text, "string");
+  return text as string;
+}
+
+test("registers every stage A tool", async () => {
+  const {session} = fakeSession();
+  await withClient(session, async (client) => {
+    const listed = await client.listTools();
+    const names = listed.tools.map((tool) => tool.name).sort();
+    assert.deepEqual(names, [...expectedTools].sort());
+  });
+});
+
+test("fb_edit_rules requires expectedRevision", async () => {
+  const {session} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({name: "fb_edit_rules", arguments: {edits: []}});
+    assert.equal((result as {isError?: boolean}).isError, true);
+    assert.match(firstText(result), /expectedRevision/);
+  });
+});
+
+test("fb_status returns JSON text", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({name: "fb_status", arguments: {}});
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    const parsed = JSON.parse(firstText(result)) as {filterName: string; revision: string};
+    assert.equal(parsed.filterName, "Test Filter");
+    assert.equal(parsed.revision, "sha256:test");
+    assert.equal(calls.at(-1)?.method, "status");
+  });
+});
+
+test("fb_my_filters_save passes create input through", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_my_filters_save",
+      arguments: {mode: "create", name: "Test", expectedRevision: "sha256:test"},
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    const parsed = JSON.parse(firstText(result)) as {saveStateName: string; iterationCount: number};
+    assert.equal(parsed.saveStateName, "created-name");
+    assert.equal(parsed.iterationCount, 0);
+    const call = calls.find((entry) => entry.method === "myFiltersSave");
+    assert.deepEqual(call?.args[0], {
+      mode: "create",
+      name: "Test",
+      expectedRevision: "sha256:test",
+    });
+  });
+});
+
+test("fb_my_filters_save update requires saveStateName", async () => {
+  const {session} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_my_filters_save",
+      arguments: {mode: "update", name: "Test", expectedRevision: "sha256:test"},
+    });
+    assert.equal((result as {isError?: boolean}).isError, true);
+    assert.match(firstText(result), /saveStateName/);
+  });
+});
+
+test("fb_my_filters_delete requires the DELETE token", async () => {
+  const {session} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_my_filters_delete",
+      arguments: {saveStateName: "saved-1", expectedRevision: "sha256:test", confirm: "yes"},
+    });
+    assert.equal((result as {isError?: boolean}).isError, true);
+    assert.match(firstText(result), /DELETE/);
+  });
+});
