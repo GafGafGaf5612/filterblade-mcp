@@ -145,6 +145,8 @@ export type ResolveEntryResult = {
   matches: EntryMatch[];
 };
 
+import type {OperationPhase} from "../state/operationJournal.js";
+
 export type Status = {
   browser: "running" | "attached";
   port: number;
@@ -167,6 +169,16 @@ export type Status = {
   multipleTabs: boolean;
   locatorStrategy: string;
   atRiskRules: string[];
-  pendingOperation: {opId: string; tool: string; phase: string; startedAt: string} | null;
+  pendingOperation: {
+    opId: string;
+    tool: string;
+    phase: OperationPhase;
+    startedAt: string;
+    preRevision: string;
+    preSnapshotId: string | null;
+    postRevision: string | null;
+    currentRevision: string | null;
+  } | null;
   recoveryRequired: boolean;
+  operationError: string | null;
 };

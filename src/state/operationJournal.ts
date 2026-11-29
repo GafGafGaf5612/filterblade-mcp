@@ -5,6 +5,7 @@ import path from "node:path";
 export type OperationPhase =
   | "prepared"
   | "applying"
+  | "applied"
   | "committed"
   | "rolled_back"
   | "failed"
@@ -82,19 +83,17 @@ export class OperationJournal {
         if (previous.record.requestHash !== input.requestHash) {
           throw new Error(`IDEMPOTENCY_KEY_REUSED: ${input.idempotencyKey}`);
         }
-        if (previous.record.phase === "failed") {
-          throw new Error(`OPERATION_FAILED: ${previous.record.error ?? "unknown"}`);
-        }
-        if (previous.record.phase === "rolled_back") {
-          throw new Error(`OPERATION_ROLLED_BACK: ${previous.record.opId}`);
-        }
         if (previous.record.phase === "committed") {
           if (previous.record.result == null) {
             throw new Error(`OPERATION_COMMITTED_NO_RESULT: ${previous.record.opId}`);
           }
           return {record: previous.record, cachedResult: previous.record.result};
         }
-        throw new Error(`RECOVERY_REQUIRED: ${previous.record.opId}`);
+        // A failed or rolled-back operation had no applied effect. The same
+        // key and payload may safely start a fresh attempt.
+        if (previous.record.phase !== "failed" && previous.record.phase !== "rolled_back") {
+          throw new Error(`RECOVERY_REQUIRED: ${previous.record.opId}`);
+        }
       }
     }
 
@@ -135,6 +134,15 @@ export class OperationJournal {
     });
   }
 
+  async checkpointApplied(opId: string, result: unknown, postRevision: string): Promise<OperationRecord> {
+    return this.update(opId, (record) => {
+      record.phase = "applied";
+      record.result = result;
+      record.postRevision = postRevision;
+      record.error = null;
+    });
+  }
+
   async complete(opId: string, result: unknown, postRevision: string): Promise<OperationRecord> {
     const updated = await this.update(opId, (record) => {
       record.phase = "committed";
@@ -142,7 +150,7 @@ export class OperationJournal {
       record.postRevision = postRevision;
       record.error = null;
     });
-    await this.prune();
+    await this.prune().catch(() => undefined);
     return updated;
   }
 
@@ -151,8 +159,21 @@ export class OperationJournal {
       record.phase = "failed";
       record.error = message;
     });
-    await this.prune();
+    await this.prune().catch(() => undefined);
     return updated;
+  }
+
+  async markUnknown(opId: string, message: string): Promise<OperationRecord> {
+    return this.update(opId, (record) => {
+      record.phase = "unknown";
+      record.error = message;
+    });
+  }
+
+  async noteError(opId: string, message: string): Promise<OperationRecord> {
+    return this.update(opId, (record) => {
+      record.error = message;
+    });
   }
 
   async listOpen(): Promise<OperationRecord[]> {
@@ -160,6 +181,14 @@ export class OperationJournal {
     return records
       .filter(({record}) => !isTerminal(record.phase))
       .sort((left, right) => left.record.startedAt.localeCompare(right.record.startedAt))
+      .map(({record}) => record);
+  }
+
+  async listRecent(limit = 20): Promise<OperationRecord[]> {
+    const records = await this.listStored();
+    return records
+      .sort((left, right) => right.record.startedAt.localeCompare(left.record.startedAt))
+      .slice(0, Math.max(0, Math.min(limit, RETENTION)))
       .map(({record}) => record);
   }
 
@@ -186,10 +215,17 @@ export class OperationJournal {
     return touched;
   }
 
-  async recover(opId: string, resolution: "rolled_back" | "committed"): Promise<OperationRecord> {
+  async recover(
+    opId: string,
+    resolution: "rolled_back" | "committed",
+    currentRevision?: string,
+  ): Promise<OperationRecord> {
     return this.update(opId, (record) => {
       if (isTerminal(record.phase)) throw new Error(`OPERATION_ALREADY_TERMINAL: ${opId}`);
       record.phase = resolution;
+      if (resolution === "committed" && currentRevision != null) {
+        record.postRevision = currentRevision;
+      }
       record.updatedAt = new Date().toISOString();
     });
   }

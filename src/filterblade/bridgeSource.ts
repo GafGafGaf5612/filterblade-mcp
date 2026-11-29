@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 15;
-export const BRIDGE_GLOBAL = "__fbBridge_v15";
+export const BRIDGE_VERSION = 16;
+export const BRIDGE_GLOBAL = "__fbBridge_v16";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -430,6 +430,9 @@ export const BRIDGE_SOURCE = String.raw`
     },
 
     async applyEdits(edits, options) {
+      const opId = options && options.opId ? String(options.opId) : null;
+      if (opId) window.__fbOperation = {busy: true, opId};
+      try {
       const f = app();
       if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
       const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
@@ -541,6 +544,13 @@ export const BRIDGE_SOURCE = String.raw`
         };
       }
       return {data: {beforeRevision, revision: afterRevision, changes, dryRun: false, saveState: after}};
+      } finally {
+        if (opId) window.__fbOperation = {busy: false, opId};
+      }
+    },
+
+    operationState() {
+      return window.__fbOperation ?? {busy: false, opId: null};
     },
 
     async status() {
@@ -932,6 +942,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v15 = bridge;
+  window.__fbBridge_v16 = bridge;
 })();
 `;

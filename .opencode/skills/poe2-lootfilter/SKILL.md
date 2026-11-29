@@ -11,7 +11,7 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 
 - In OpenCode Code Mode, tools are grouped under the server name: `tools.filterblade.fb_status(...)`, `tools.filterblade.fb_edit_rules(...)`, and so on.
 - In clients without Code Mode, call the same tools directly by name: `fb_status`, `fb_edit_rules`, and so on.
-- Stage A tools: `fb_status`, `fb_open`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_recover_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
+- Stage A tools: `fb_status`, `fb_open`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_recover_operation`, `fb_list_operations`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
 - Full read-only entry catalog: `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`. They cover catalog, custom, tier, section, filler, and comment entries by stable `entryId`, including conditions, style subscriptions, sound, effect, minimap, and `DisableDropSound`. Use them for inspection even though writes are still Stage A only.
 - Stage A edits: text color, border color, background color, font size, and Show/Hide visibility. Sounds, effects, minimap icons, DisableDropSound, global styles, tier lists, and custom-rule edits are later stages. Do not claim they work or fake them with direct file edits.
 
@@ -48,8 +48,9 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 ## Errors and stop conditions
 
 - `STATE_CHANGED`: someone edited the page. Re-read `fb_status` and `fb_diff`; do not repeat the old call.
-- `RECOVERY_REQUIRED`: an earlier edit did not finish. Read `fb_status.pendingOperation`, inspect the page and snapshots, then call `fb_recover_operation` with `resolution` and `confirm: "RECOVER"`. Do not start a new edit first.
+- `RECOVERY_REQUIRED`: an earlier edit did not finish. Read `fb_status.pendingOperation`; if the browser is unavailable, use `fb_list_operations`. Inspect `preRevision`, `postRevision`, and the pre snapshot, then call `fb_recover_operation` with `resolution` and `confirm: "RECOVER"`. Do not start a new edit first.
 - `IDEMPOTENCY_KEY_REUSED`: the same key was retried with a different payload. Do not change the payload; use a new key for a new edit.
+- `OPERATION_COMMITTED_NO_RESULT`: recovery marked the edit committed without a cached result. Treat the edit as applied; do not retry it with the same key.
 - `POSTCONDITION_FAILED`: the server already rolled back. Show the diff, do not retry, and stop.
 - `EDIT_FAILED`: a batch threw while applying; the bridge restored the pre-edit state when `rolledBack: true`. Re-read the rule and stop.
 - `ROLLBACK_FAILED`: the bridge could not restore the pre-edit state. Stop immediately, do not retry, and tell the user the page may be partially changed; use `fb_diff` and snapshots to inspect.

@@ -23,6 +23,7 @@ test("live operation journal", {skip: !live}, async (t) => {
 
     await t.test("replays a dry-run edit by idempotency key", async () => {
       const before = await session.status();
+      const beforeState = await session.getState() as {saveStateContent?: string};
       const input = {
         expectedRevision: before.revision,
         dryRun: true,
@@ -38,6 +39,8 @@ test("live operation journal", {skip: !live}, async (t) => {
       });
       assert.equal(second.operationId, first.operationId);
       assert.equal(second.revision, first.revision);
+      const afterState = await session.getState() as {saveStateContent?: string};
+      assert.equal(afterState.saveStateContent, beforeState.saveStateContent);
       const status = await session.status();
       assert.equal(status.pendingOperation, null);
       assert.equal(status.recoveryRequired, false);

@@ -136,6 +136,7 @@ The server does not install files into the game folder automatically.
 | `fb_list_snapshots` | List local history |
 | `fb_revert` | Load a snapshot with a revision check |
 | `fb_recover_operation` | Resolve an unfinished edit after inspecting the page; requires `confirm: "RECOVER"` |
+| `fb_list_operations` | Read recent operation records without contacting the browser |
 | `fb_set_strictness` | Switch the working strictness level |
 | `fb_export_all` | Export every strictness with a manifest and restore the original level |
 | `fb_self_test` | Golden export, hash comparison, fingerprint recording |
@@ -161,7 +162,8 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 
 - Every edit, load, revert, and cloud mutation requires `expectedRevision` (cloud load/delete also require `expectedIterationCount`). The server takes a pre-snapshot, applies the change, checks postconditions, and rolls back on mismatch.
 - `fb_edit_rules` writes a persistent operation record under `state/operations/`. A retry with the same `idempotencyKey` returns the first result instead of applying the edit twice; reusing a key with different edits returns `IDEMPOTENCY_KEY_REUSED`.
-- If an edit was interrupted, `fb_status` reports `pendingOperation`/`recoveryRequired` and new edits fail with `RECOVERY_REQUIRED`. Inspect the page, then resolve it with `fb_recover_operation` and the exact `confirm: "RECOVER"` token.
+- If an edit was interrupted, `fb_status` reports `pendingOperation`/`recoveryRequired` and new edits fail with `RECOVERY_REQUIRED`. The operation record includes `preRevision`, `preSnapshotId`, and `postRevision`. If the browser is unavailable, `fb_list_operations` reads the journal directly. Inspect the page, then resolve the record with `fb_recover_operation` and the exact `confirm: "RECOVER"` token.
+- A `failed` or `rolled_back` idempotency key may be retried with the same payload. An `applied` or `unknown` record must be recovered first. A committed record without a stored result returns `OPERATION_COMMITTED_NO_RESULT`.
 - An unverified fingerprint blocks every state-changing operation: edits, load, revert, export, strictness changes, and My Filters save/load/delete.
 - More than one FilterBlade tab blocks every mutation with `MULTIPLE_APP_TABS`.
 - If the page changed since the last call, the mutation fails with `STATE_CHANGED` and records a `human@<timestamp>` snapshot, so manual work is not lost.

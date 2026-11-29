@@ -12,6 +12,7 @@ const expectedTools = [
   "fb_get_entry",
   "fb_get_rule",
   "fb_list_entries",
+  "fb_list_operations",
   "fb_list_rules",
   "fb_list_snapshots",
   "fb_load_state",
@@ -136,6 +137,18 @@ test("fb_list_entries forwards the read filter", async () => {
       kind: "custom",
       limit: 5,
     });
+  });
+});
+
+test("fb_list_operations reads without the browser", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_list_operations",
+      arguments: {limit: 5},
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    assert.deepEqual(calls.find((call) => call.method === "listOperations")?.args, [5]);
   });
 });
 

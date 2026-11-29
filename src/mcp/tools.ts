@@ -133,6 +133,18 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_list_operations",
+    {
+      title: "List edit operations",
+      description:
+        "Read recent edit operation records without contacting the browser. Use this when fb_status is unavailable or to inspect pending and unknown operations before recovery.",
+      inputSchema: {limit: z.number().int().min(1).max(200).optional()},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.listOperations(args.limit)),
+  );
+
+  server.registerTool(
     "fb_list_entries",
     {
       title: "List all entries",

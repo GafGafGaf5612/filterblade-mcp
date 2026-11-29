@@ -131,10 +131,11 @@ Read-only tools (`fb_status`, `fb_list_rules`, `fb_get_rule`, `fb_diff`, `fb_lis
 An edit did not finish, usually because Chrome or the MCP server stopped between the pre-snapshot and the completed journal record.
 
 1. Do not start another edit.
-2. Read `fb_status.pendingOperation` and inspect the page plus the pre/post snapshots.
-3. If the page still matches the pre-edit state, call `fb_recover_operation` with `resolution: "rolled_back"`.
-4. If the edit is visibly present and correct, use `resolution: "committed"`.
-5. Every call needs `confirm: "RECOVER"`. If the page matches neither state, stop and report the operation id.
+2. Read `fb_status.pendingOperation`. If the browser is unavailable, run `fb_list_operations`.
+3. Compare the page with `preRevision` and `postRevision`; inspect the snapshot named by `preSnapshotId`.
+4. If the page still matches the pre-edit state, call `fb_recover_operation` with `resolution: "rolled_back"`.
+5. If the edit is visibly present and correct, use `resolution: "committed"`.
+6. Every call needs `confirm: "RECOVER"`. If the page matches neither state, stop and report the operation id.
 
 ## `STATE_CHANGED`
 

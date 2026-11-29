@@ -135,6 +135,17 @@ function errorMessage(error: BridgeError["error"]): string {
   return `${error.code}: ${error.message ?? "bridge error"}${details}`;
 }
 
+function isKnownNotApplied(error: BridgeError["error"]): boolean {
+  if (["STATE_CHANGED", "RULE_NOT_FOUND", "RULE_INACTIVE", "FILTERBLADE_NOT_LOADED", "STATE_INVALID"].includes(error.code)) {
+    return true;
+  }
+  if (error.code === "EDIT_FAILED" || error.code === "POSTCONDITION_FAILED") {
+    const details = error.details;
+    return details != null && typeof details === "object" && (details as {rolledBack?: unknown}).rolledBack === true;
+  }
+  return false;
+}
+
 function unwrap<T>(value: unknown): T {
   if (isBridgeError(value)) throw new Error(errorMessage(value.error));
   return value as T;
@@ -269,6 +280,7 @@ export class FilterBladeSession {
     }
 
     let pendingOperation: Status["pendingOperation"] = null;
+    let operationError: string | null = null;
     try {
       const open = await this.operations.listOpen();
       if (open[0]) {
@@ -277,10 +289,14 @@ export class FilterBladeSession {
           tool: open[0].tool,
           phase: open[0].phase,
           startedAt: open[0].startedAt,
+          preRevision: open[0].preRevision,
+          preSnapshotId: open[0].preSnapshotId,
+          postRevision: open[0].postRevision,
+          currentRevision: raw.revision,
         };
       }
-    } catch {
-      pendingOperation = null;
+    } catch (error) {
+      operationError = error instanceof Error ? error.message : String(error);
     }
 
     return {
@@ -306,14 +322,24 @@ export class FilterBladeSession {
       locatorStrategy: "exact",
       atRiskRules,
       pendingOperation,
-      recoveryRequired: pendingOperation != null,
+      recoveryRequired: pendingOperation != null || operationError != null,
+      operationError,
     };
   }
 
   async reconcileOperations(): Promise<{reconciled: OperationRecord[]; open: OperationRecord[]}> {
+    const busy = await this.bridge
+      .call<{busy?: boolean}>("operationState")
+      .then((value) => !!(value && value.busy))
+      .catch(() => false);
+    if (busy) return {reconciled: [], open: await this.operations.listOpen()};
     const state = await this.getState();
     const reconciled = await this.operations.reconcile(revisionOf(state));
     return {reconciled, open: await this.operations.listOpen()};
+  }
+
+  async listOperations(limit = 20): Promise<OperationRecord[]> {
+    return this.operations.listRecent(limit);
   }
 
   async recoverOperation(
@@ -322,7 +348,13 @@ export class FilterBladeSession {
     confirm: string,
   ): Promise<OperationRecord> {
     if (confirm !== "RECOVER") throw new Error("CONFIRM_REQUIRED: expected RECOVER");
-    return this.operations.recover(opId, resolution);
+    let currentRevision: string | undefined;
+    try {
+      currentRevision = revisionOf(await this.getState());
+    } catch {
+      currentRevision = undefined;
+    }
+    return this.operations.recover(opId, resolution, currentRevision);
   }
 
   async open(options: {screen?: string; rule?: string} = {}): Promise<Status> {
@@ -372,6 +404,12 @@ export class FilterBladeSession {
     if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
     if (!Array.isArray(input.edits) || input.edits.length === 0) throw new Error("EDITS_REQUIRED");
     await this.requireWritable(skipFingerprint);
+    const pageOperation = await this.bridge
+      .call<{busy?: boolean; opId?: string | null}>("operationState")
+      .catch(() => ({busy: false, opId: null}));
+    if (pageOperation && pageOperation.busy) {
+      throw new Error(`OPERATION_IN_PROGRESS: ${pageOperation.opId ?? "unknown"}`);
+    }
 
     const before = await this.getState();
     const beforeRevision = revisionOf(before);
@@ -419,15 +457,20 @@ export class FilterBladeSession {
           expectedRevision: input.expectedRevision,
           allowInactive: input.allowInactive ?? false,
           dryRun: input.dryRun ?? false,
+          opId,
         },
       ], 120_000);
     } catch (error) {
-      await this.operations.fail(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+      await this.operations.markUnknown(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
       throw error;
     }
 
     if (isBridgeError(raw)) {
-      await this.operations.fail(opId, errorMessage(raw.error)).catch(() => undefined);
+      if (isKnownNotApplied(raw.error)) {
+        await this.operations.fail(opId, errorMessage(raw.error)).catch(() => undefined);
+      } else {
+        await this.operations.markUnknown(opId, errorMessage(raw.error)).catch(() => undefined);
+      }
       if (raw.error.code === "STATE_CHANGED") {
         const current = await this.getState();
         await this.store.saveSnapshot(current, {
@@ -440,8 +483,8 @@ export class FilterBladeSession {
     }
 
     const data = raw.data;
+    let result: EditResult;
     try {
-      let result: EditResult;
       if (input.dryRun) {
         result = {
           revision: data.revision,
@@ -456,7 +499,6 @@ export class FilterBladeSession {
           tool: "fb_edit_rules",
           parentRevision: pre.revision,
         });
-        await this.store.writeCurrent(data.saveState);
         result = {
           revision: data.revision,
           changes: data.changes,
@@ -465,10 +507,18 @@ export class FilterBladeSession {
           operationId: opId,
         };
       }
+      await this.operations.checkpointApplied(opId, result, result.revision);
+    } catch (error) {
+      await this.operations.markUnknown(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+      throw error;
+    }
+
+    try {
+      if (!input.dryRun) await this.store.writeCurrent(data.saveState);
       await this.operations.complete(opId, result, result.revision);
       return result;
     } catch (error) {
-      await this.operations.fail(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+      await this.operations.noteError(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
       throw error;
     }
   }

@@ -170,12 +170,16 @@ only flat catalog rules and cannot list sections, move a rule, or change priorit
 ### S0a implemented: operation journal and idempotency
 
 - `fb_edit_rules` writes a persistent record under `state/operations/` with
-  prepared/applying/committed/rolled_back/failed/unknown phases.
+  prepared/applying/applied/committed/rolled_back/failed/unknown phases. `applied` is an
+  open checkpoint with `postRevision` and a cached result.
 - Retrying with the same `idempotencyKey` and payload returns the first result; reusing a key
-  with different edits fails with `IDEMPOTENCY_KEY_REUSED`.
+  with different edits fails with `IDEMPOTENCY_KEY_REUSED`. Failed and rolled-back keys may
+  safely retry with the same payload.
 - An unfinished operation blocks new edits with `RECOVERY_REQUIRED`; `fb_status` exposes
-  `pendingOperation` and `recoveryRequired`.
-- `fb_recover_operation` resolves an unknown record after explicit `confirm: "RECOVER"`.
+  `pendingOperation` (including `preRevision`, `preSnapshotId`, `postRevision`) and
+  `recoveryRequired`. `fb_list_operations` reads the journal without the browser.
+- `fb_recover_operation` resolves an unknown record after explicit `confirm: "RECOVER"` and
+  records the observed revision for a committed recovery.
 - Deferred to S0b/S0c: async load/export jobs, journaling the other mutation paths, and dry-run
   on an isolated clone.
 
