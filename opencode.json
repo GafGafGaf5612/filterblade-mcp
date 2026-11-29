@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "filterblade": {
+        "type": "local",
+        "command": ["node", "dist/mcp/server.js"],
+        "cwd": ".",
+        "environment": {
+          "FILTERBLADE_PROJECT_ROOT": "E:\\poefilter"
+        },
+        "protocol": "legacy",
+        "timeout": {
+          "startup": 120000
+        }
+      }
+    }
+  }
+}

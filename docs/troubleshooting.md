@@ -1,0 +1,189 @@
+# Troubleshooting
+
+Start with `fb_status`. It reports the browser mode, DevTools port, profile, login flag, filter, revisions, fingerprint, and whether the app fingerprint is verified.
+
+The server writes diagnostics to stderr only. stdout is reserved for MCP JSON-RPC.
+
+## The MCP server does not appear in OpenCode
+
+1. Build the server: `npm.cmd run build`. The config runs `dist/mcp/server.js`, so a stale or missing `dist/` prevents startup.
+2. Check the registration: `opencode mcp list`. The server is named `filterblade`.
+3. Confirm `opencode.json` has `mcp.servers.filterblade`, not a server directly under `mcp`.
+4. Confirm `protocol` is `"legacy"`. The bundled SDK supports protocol revisions up to 2025-11-25; without `legacy`, OpenCode's 2026-07-28 probe can start an extra server process and race for the browser lock.
+5. Config changes apply live. Use `/reload` or the `/mcps` menu if the server does not appear after saving.
+6. Reproduce manually to see stderr:
+
+   ```powershell
+   node dist/mcp/server.js
+   ```
+
+   The process waits for MCP JSON-RPC on stdin. Press Ctrl+C after reading the startup error. Do not run this while OpenCode already has a working server, because both will compete for `.data/filterblade-mcp.lock`.
+
+## `BROWSER_NOT_FOUND`
+
+Chrome is not in a standard location. Install Google Chrome, or set an explicit path:
+
+```powershell
+$env:FILTERBLADE_CHROME_PATH="C:\Program Files\Google\Chrome\Application\chrome.exe"
+```
+
+The variable must be present in the environment OpenCode passes to the MCP server, not only in a separate terminal.
+
+## `BROWSER_START_FAILED` or the profile is locked
+
+The dedicated profile can only be used by one Chrome instance with remote debugging.
+
+- Close every window using `%LOCALAPPDATA%\poe2-filter-agent\chrome-profile`.
+- Do not open the same profile from your normal Chrome shortcut.
+- If Chrome crashed, wait a few seconds and retry. A stale `SingletonLock` in the profile can keep it locked; remove it only after confirming no Chrome process is using that profile.
+- Chrome already running on that profile **without** a DevTools port cannot be attached to. Close it completely; the MCP server will relaunch it with debugging enabled.
+- If `FILTERBLADE_PROFILE_DIR` points at a normal browsing profile, change it to a dedicated directory.
+
+## `LOCKED`
+
+Only one MCP server may control one browser/project. The lock is `.data/filterblade-mcp.lock` and contains the pid.
+
+- Close the other OpenCode session, terminal, or MCP server using this project.
+- A lock whose pid is dead is reclaimed automatically.
+- Do not delete a lock whose pid is still alive. Report the pid and stop.
+
+## `CDP_UNREACHABLE`
+
+`FILTERBLADE_CDP_PORT` was set, but no Chrome DevTools endpoint answered on that port.
+
+- Start Chrome with the matching flags, for example:
+
+  ```powershell
+  & "C:\Program Files\Google\Chrome\Application\chrome.exe" `
+    --remote-debugging-port=9222 `
+    --user-data-dir="$env:LOCALAPPDATA\poe2-filter-agent\chrome-profile"
+  ```
+
+- Or unset `FILTERBLADE_CDP_PORT` and let the server launch Chrome itself.
+- Do not point the server at your daily Chrome profile.
+
+## `NOT_LOGGED_IN`
+
+The dedicated browser has no valid FilterBlade/PoE session.
+
+1. Look at the visible Chrome window.
+2. Log in through the normal PoE OAuth flow.
+3. Call `fb_status` again; `loggedIn` should become `true`.
+4. If the session expired, repeat the login. The server never reads or logs the token.
+
+Login is always manual. Do not ask the agent to type credentials.
+
+## `MULTIPLE_APP_TABS`
+
+More than one tab starts with `https://www.filterblade.xyz`. Close extras and retry. An OAuth popup on `pathofexile.com` is not counted.
+
+Mutations are blocked while multiple FilterBlade tabs are open; read-only calls may still work.
+
+## `FILTERBLADE_NOT_LOADED`
+
+Chrome is running, but the page did not finish loading or `gFilterBlade` never appeared.
+
+- Check the network and any ad-blocking/proxy software.
+- Reload the FilterBlade tab.
+- Confirm the URL uses `?game=Poe2`.
+- If the page shows a Cloudflare or login interstitial, complete it manually and call `fb_status` again.
+
+## `APP_CHANGED_UNVERIFIED`
+
+The live FilterBlade build does not match any fingerprint in `state/verified-fingerprints.json`.
+
+1. Call `fb_self_test`.
+2. If it passes, the new fingerprint is recorded and mutations work again.
+3. If it fails, FilterBlade probably changed its DOM or internal API. Stay read-only, report the fingerprint and app/filter versions, and update the bridge or locator table. Do not click around guessing.
+
+Read-only tools (`fb_status`, `fb_list_rules`, `fb_get_rule`, `fb_diff`, `fb_list_snapshots`, `fb_my_filters_list`) remain available.
+
+## `STATE_CHANGED`
+
+The page revision differs from `expectedRevision`, usually because a human edited the filter between agent calls.
+
+- The server records a `human@<timestamp>` snapshot of the manual state.
+- Re-read `fb_status` and `fb_diff`.
+- Re-plan the edit against the new revision. Do not replay the old call.
+
+## `POSTCONDITION_FAILED`
+
+The edit did not produce the requested state. The server has already restored the pre-edit state in the same call.
+
+- Do not retry automatically.
+- Inspect `fb_diff` and the pre/post snapshots.
+- Report the rule id, requested properties, and actual changes. This is a bridge/adapter bug, not a transient conflict.
+
+## `RULE_INACTIVE`
+
+The rule is inactive at the current strictness, so FilterBlade may drop the delta on reload.
+
+- Offer to switch strictness with `fb_set_strictness`.
+- `allowInactive: true` only with explicit user consent, and warn that the change may disappear.
+- Do not switch strictness silently.
+
+## `CLOUD_CONFLICT`
+
+The My Filters entry's `iteration_count` no longer matches `expectedIterationCount`.
+
+- Do not overwrite the cloud copy.
+- Call `fb_my_filters_list` and show both iteration counts.
+- Ask whether to load the cloud copy, save a new entry, or abandon the update.
+
+## `CONFIRM_REQUIRED` / `DIALOG_BLOCKED`
+
+- My Filters deletion requires the literal `confirm: "DELETE"` and an explicit user request.
+- `DIALOG_BLOCKED` means a native `confirm`/`alert` opened during an agent tool call and was dismissed with `accept: false`. The dialog text is untrusted page data; show it to the user and let them perform the action manually outside the tool call.
+
+## `STATE_BASE_MISMATCH`
+
+The save file or My Filters entry was made for a different filter version than the page.
+
+- Prefer loading a save file that matches `filterVersion`.
+- Pass `allowBaseMismatch: true` only after the user accepts that changes may be dropped or mapped incorrectly.
+- The warning is included in the load result; do not hide it.
+
+## Path and round-trip errors
+
+- `fb_load_state` and `fb_save_state` accept paths inside `FILTERBLADE_PROJECT_ROOT` only. Traversal or an absolute path outside the project is rejected.
+- `ROUNDTRIP_FAILED` means the written checkpoint did not read back with the same revision. Check free disk space, permissions, and OneDrive/antivirus interference; then retry once.
+- `state/` and `filters/` are gitignored. Do not move the checkpoint into a synced folder.
+
+## Contract and live tests
+
+Contract tests need Chrome and run against the fake app:
+
+```powershell
+$env:FILTERBLADE_CONTRACT="1"; npm.cmd run test:contract
+```
+
+They must run sequentially; `test:contract` already passes `--test-concurrency=1`. Running two contract files in parallel can fight over Chrome and the fake app.
+
+Live tests need a real logged-in browser:
+
+```powershell
+$env:FILTERBLADE_LIVE="1"; npm.cmd run test:live
+```
+
+The optional My Filters live test also needs `FILTERBLADE_LIVE_MYFILTERS=1`.
+
+## PowerShell blocks `npm`
+
+Use `npm.cmd` instead of `npm`:
+
+```powershell
+npm.cmd run build
+npm.cmd run test:unit
+```
+
+## Useful files
+
+| Path | Contents |
+|---|---|
+| `state/current.filterBladeSaveFile` | Local checkpoint |
+| `state/snapshots/index.jsonl` | Snapshot history and labels |
+| `state/verified-fingerprints.json` | Fingerprints accepted by `fb_self_test` |
+| `.data/filterblade-mcp.lock` | Server lock with pid and start time |
+| `filters/manifest.json` | Exported strictness files and hashes |
+
+Never post tokens, cookies, or account data in a bug report. The server does not log them, but screenshots of the browser can contain them.
