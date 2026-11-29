@@ -49,6 +49,7 @@ export type EditRulesInput = {
   expectedRevision: string;
   dryRun?: boolean;
   allowInactive?: boolean;
+  idempotencyKey?: string;
   edits: EditOp[];
 };
 
@@ -65,6 +66,7 @@ export type EditResult = {
   changes: ChangeDiff[];
   snapshot: string;
   dryRun: boolean;
+  operationId: string;
 };
 
 export type EntryKind =
@@ -165,4 +167,6 @@ export type Status = {
   multipleTabs: boolean;
   locatorStrategy: string;
   atRiskRules: string[];
+  pendingOperation: {opId: string; tool: string; phase: string; startedAt: string} | null;
+  recoveryRequired: boolean;
 };

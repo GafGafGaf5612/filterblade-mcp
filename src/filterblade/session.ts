@@ -31,6 +31,7 @@ import {
 } from "./stateIO.js";
 import type {Bridge, Fingerprint} from "./bridge.js";
 import type {FingerprintGate} from "./fingerprint.js";
+import {OperationJournal, type OperationRecord} from "../state/operationJournal.js";
 import {EntryCatalog} from "./entryCatalog.js";
 import type {
   ChangeDiff,
@@ -199,6 +200,7 @@ export type SessionOptions = {
 export class FilterBladeSession {
   private lastMutationBaseRevision: string | null = null;
   private readonly entries: EntryCatalog;
+  private readonly operations: OperationJournal;
 
   constructor(
     private readonly bridge: Bridge,
@@ -206,6 +208,7 @@ export class FilterBladeSession {
     private readonly options: SessionOptions = {},
   ) {
     this.entries = new EntryCatalog(bridge);
+    this.operations = new OperationJournal(store.root);
   }
 
   private async requireWritable(skipFingerprint = false): Promise<void> {
@@ -265,6 +268,21 @@ export class FilterBladeSession {
       }
     }
 
+    let pendingOperation: Status["pendingOperation"] = null;
+    try {
+      const open = await this.operations.listOpen();
+      if (open[0]) {
+        pendingOperation = {
+          opId: open[0].opId,
+          tool: open[0].tool,
+          phase: open[0].phase,
+          startedAt: open[0].startedAt,
+        };
+      }
+    } catch {
+      pendingOperation = null;
+    }
+
     return {
       browser: this.options.browser ?? "running",
       port: this.options.port ?? 0,
@@ -287,7 +305,24 @@ export class FilterBladeSession {
       multipleTabs,
       locatorStrategy: "exact",
       atRiskRules,
+      pendingOperation,
+      recoveryRequired: pendingOperation != null,
     };
+  }
+
+  async reconcileOperations(): Promise<{reconciled: OperationRecord[]; open: OperationRecord[]}> {
+    const state = await this.getState();
+    const reconciled = await this.operations.reconcile(revisionOf(state));
+    return {reconciled, open: await this.operations.listOpen()};
+  }
+
+  async recoverOperation(
+    opId: string,
+    resolution: "rolled_back" | "committed",
+    confirm: string,
+  ): Promise<OperationRecord> {
+    if (confirm !== "RECOVER") throw new Error("CONFIRM_REQUIRED: expected RECOVER");
+    return this.operations.recover(opId, resolution);
   }
 
   async open(options: {screen?: string; rule?: string} = {}): Promise<Status> {
@@ -339,26 +374,60 @@ export class FilterBladeSession {
     await this.requireWritable(skipFingerprint);
 
     const before = await this.getState();
-    const pre = await this.store.saveSnapshot(before, {
-      label: "pre-edit",
+    const beforeRevision = revisionOf(before);
+    const started = await this.operations.begin({
       tool: "fb_edit_rules",
-      parentRevision: null,
+      requestHash: revisionOf({
+        edits: input.edits,
+        dryRun: !!input.dryRun,
+        allowInactive: !!input.allowInactive,
+      }),
+      idempotencyKey: input.idempotencyKey ?? null,
+      expectedRevision: input.expectedRevision,
+      preRevision: beforeRevision,
     });
-    this.lastMutationBaseRevision = pre.revision;
+    if (started.cachedResult !== undefined) {
+      return started.cachedResult as EditResult;
+    }
+    const opId = started.record.opId;
 
-    const raw = await this.bridge.call<
+    let pre;
+    try {
+      pre = await this.store.saveSnapshot(before, {
+        label: "pre-edit",
+        tool: "fb_edit_rules",
+        parentRevision: null,
+      });
+      this.lastMutationBaseRevision = pre.revision;
+      await this.operations.attachSnapshot(opId, pre.id);
+      await this.operations.markApplying(opId);
+    } catch (error) {
+      await this.operations.fail(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+      throw error;
+    }
+
+    let raw:
       | {data: {beforeRevision: string; revision: string; changes: ChangeDiff[]; dryRun: boolean; saveState: unknown}}
-      | {error: {code: string; message?: string; details?: unknown}}
-    >("applyEdits", [
-      input.edits,
-      {
-        expectedRevision: input.expectedRevision,
-        allowInactive: input.allowInactive ?? false,
-        dryRun: input.dryRun ?? false,
-      },
-    ], 120_000);
+      | {error: {code: string; message?: string; details?: unknown}};
+    try {
+      raw = await this.bridge.call<
+        | {data: {beforeRevision: string; revision: string; changes: ChangeDiff[]; dryRun: boolean; saveState: unknown}}
+        | {error: {code: string; message?: string; details?: unknown}}
+      >("applyEdits", [
+        input.edits,
+        {
+          expectedRevision: input.expectedRevision,
+          allowInactive: input.allowInactive ?? false,
+          dryRun: input.dryRun ?? false,
+        },
+      ], 120_000);
+    } catch (error) {
+      await this.operations.fail(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+      throw error;
+    }
 
     if (isBridgeError(raw)) {
+      await this.operations.fail(opId, errorMessage(raw.error)).catch(() => undefined);
       if (raw.error.code === "STATE_CHANGED") {
         const current = await this.getState();
         await this.store.saveSnapshot(current, {
@@ -371,17 +440,37 @@ export class FilterBladeSession {
     }
 
     const data = raw.data;
-    if (input.dryRun) {
-      return {revision: data.revision, changes: data.changes, snapshot: pre.id, dryRun: true};
+    try {
+      let result: EditResult;
+      if (input.dryRun) {
+        result = {
+          revision: data.revision,
+          changes: data.changes,
+          snapshot: pre.id,
+          dryRun: true,
+          operationId: opId,
+        };
+      } else {
+        const post = await this.store.saveSnapshot(data.saveState, {
+          label: "post-edit",
+          tool: "fb_edit_rules",
+          parentRevision: pre.revision,
+        });
+        await this.store.writeCurrent(data.saveState);
+        result = {
+          revision: data.revision,
+          changes: data.changes,
+          snapshot: post.id,
+          dryRun: false,
+          operationId: opId,
+        };
+      }
+      await this.operations.complete(opId, result, result.revision);
+      return result;
+    } catch (error) {
+      await this.operations.fail(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+      throw error;
     }
-
-    const post = await this.store.saveSnapshot(data.saveState, {
-      label: "post-edit",
-      tool: "fb_edit_rules",
-      parentRevision: pre.revision,
-    });
-    await this.store.writeCurrent(data.saveState);
-    return {revision: data.revision, changes: data.changes, snapshot: post.id, dryRun: false};
   }
 
   async saveState(targetPath?: string): Promise<{path: string; revision: string; changeCount: number; roundTrip: "ok"}> {

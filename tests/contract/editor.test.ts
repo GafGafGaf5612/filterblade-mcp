@@ -174,6 +174,39 @@ test("editor contract", {skip: !enabled}, async (t) => {
       const rule = await session.getRule("Uniques Tier 1");
       assert.equal(rule.showHide, "Hide");
     });
+
+    await t.test("an idempotency key replays the first edit result", async () => {
+      const before = await session.status();
+      assert.equal(before.pendingOperation, null);
+      assert.equal(before.recoveryRequired, false);
+      const input = {
+        expectedRevision: before.revision,
+        idempotencyKey: "contract-key-1",
+        edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(7, 8, 9)"}}],
+      };
+      const first = await session.editRules(input);
+      assert.ok(first.operationId);
+      const afterFirst = await session.status();
+      const second = await session.editRules({
+        ...input,
+        expectedRevision: afterFirst.revision,
+      });
+      assert.equal(second.operationId, first.operationId);
+      assert.equal(second.revision, first.revision);
+      assert.equal((await session.status()).revision, afterFirst.revision);
+    });
+
+    await t.test("reusing a key with a different payload fails", async () => {
+      const before = await session.status();
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          idempotencyKey: "contract-key-1",
+          edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(9, 9, 9)"}}],
+        }),
+        /IDEMPOTENCY_KEY_REUSED/,
+      );
+    });
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);
