@@ -11,23 +11,39 @@
       SetBorderColor: config.borderColor ?? null,
       SetBackgroundColor: config.backgroundColor ?? null,
       SetFontSize: config.fontSize ?? null,
-      ShowHide: config.showHide ?? "Show"
+      PlayAlertSound: config.sound ?? null,
+      ShowHide: config.showHide ?? "Show",
+      MinimapIcon: config.minimap ?? null,
+      PlayEffect: config.effect ?? null,
+      DisableDropSound: config.disableDropSound ?? null
     };
     const initial = JSON.parse(JSON.stringify(values));
     return {
       entryId: config.entryId,
       tierTagType: config.type,
       tierTagTier: config.tier,
-      conditional: false,
-      getDisplayName: () => config.name,
+      conditional: config.conditional ?? false,
+      priorityIndex: config.priority ?? 0,
+      metaData: config.metaData ?? {},
+      __styleCombo: config.styleCombo ?? null,
+      getDisplayName: () => String((config.metaData && config.metaData.CustomUserEntryDisplayName) ?? config.name ?? ""),
+      getEntryId: () => config.entryId,
+      getPriorityIndex: () => config.priority ?? 0,
       getDynamicValue: (ident) => values[ident] ?? null,
       setDynamicValue: (ident, value) => { values[ident] = value; },
       reset: () => { for (const key of Object.keys(values)) values[key] = initial[key] ?? null; },
-      getIdentList: () => config.conditions ?? [],
-      isActive_ForUser: () => config.active,
+      getIdentList: () => {
+        const conditions = [...(config.conditions ?? [])];
+        if (config.conditional) {
+          conditions.unshift({ident: config.showHide === "Hide" ? "Hide" : "Show", operator: "", value: config.showHide ?? "Show"});
+        }
+        return conditions;
+      },
+      get_Opera: (ident) => (config.operators && config.operators[ident]) ?? "==",
+      isActive_ForUser: () => config.active !== false,
       getStrictnessInfo: () => config.inactiveReason ?? "",
       isValueChanged: (ident) => ({isChanged_SaveState: JSON.stringify(values[ident]) !== JSON.stringify(initial[ident])}),
-      getAppearanceIdents: () => ["SetFontSize", "SetTextColor", "SetBorderColor", "SetBackgroundColor", "PlayAlertSound"],
+      getAppearanceIdents: () => VisualEditor.indexToFilterIdentifier,
       compileFullText: () => config.raw ?? ""
     };
   }
@@ -36,6 +52,58 @@
     makeEntry({entryId: 355, name: "Uniques Tier 1", type: "uniques", tier: "t1", active: true, showHide: "Show", textColor: ["255", "0", "0", "255"], borderColor: ["255", "0", "0", "255"], backgroundColor: ["255", "255", "255", "255"], fontSize: 45, conditions: [{ident: "Rarity", operator: "==", value: ["Unique"]}], raw: "Show # $type->uniques $tier->t1\n\tRarity Unique\n\tSetTextColor 255 0 0 255"}),
     makeEntry({entryId: 357, name: "Uniques Tier 3", type: "uniques", tier: "t3", active: false, showHide: "Show", textColor: ["0", "240", "190", "255"], borderColor: ["0", "240", "190", "255"], backgroundColor: ["20", "20", "0", "255"], fontSize: 40, conditions: [{ident: "Rarity", operator: "==", value: ["Unique"]}], inactiveReason: "Disabled starting with Uber Plus Strict", raw: "Show # $type->uniques $tier->t3\n\tRarity Unique\n\tSetTextColor 0 240 190 255"}),
     makeEntry({entryId: 900, name: "Gold Pile: Medium", type: "gold", tier: "stack1", active: true, showHide: "Hide", textColor: null, borderColor: null, backgroundColor: null, fontSize: null, conditions: [], raw: "Hide # $type->gold $tier->stack1"})
+  ];
+
+  const customEntries = [
+    makeEntry({
+      entryId: "?CustomRuleA",
+      name: "Shared Name",
+      conditional: true,
+      priority: 6000,
+      showHide: "Show",
+      textColor: ["255", "0", "0", "255"],
+      borderColor: ["255", "0", "0", "255"],
+      backgroundColor: ["255", "255", "255", "255"],
+      fontSize: 45,
+      sound: ["PlayAlertSound", ["6", "154"]],
+      effect: ["Red"],
+      minimap: ["0", "Red", "Star"],
+      styleCombo: "style_1",
+      conditions: [
+        {ident: "Class", operator: "==", value: ["Rare"]},
+        {ident: "HasExplicitMod", operator: [">=", 2], value: ["of War"]}
+      ],
+      operators: {Class: "==", HasExplicitMod: [">=", 2]},
+      metaData: {CustomUserEntryDisplayName: "Shared Name"},
+      raw: "# FilterBlade: Conditional Entry\nShow\nClass == \"Rare\"\nHasExplicitMod >= 2 \"of War\""
+    }),
+    makeEntry({
+      entryId: "?CustomRuleB",
+      name: "Shared Name",
+      conditional: true,
+      priority: 5900,
+      showHide: "Hide",
+      disableDropSound: true,
+      conditions: [{ident: "Class", operator: "==", value: ["Magic"]}],
+      operators: {Class: "=="},
+      metaData: {CustomUserEntryDisplayName: "Shared Name"},
+      raw: "# FilterBlade: Conditional Entry\nHide\nClass == \"Magic\""
+    }),
+    makeEntry({
+      entryId: "?TierRuleANewTier",
+      name: "Tier A",
+      conditional: true,
+      priority: 3000,
+      showHide: "Show",
+      conditions: [{ident: "BaseType", operator: "==", value: ["Mageblood"]}],
+      operators: {BaseType: "=="},
+      metaData: {CustomUserEntryDisplayName: "Tier A"},
+      raw: "# FilterBlade: Conditional Entry\nShow\nBaseType == \"Mageblood\""
+    }),
+    makeEntry({entryId: "c0.start", name: "", conditional: false, active: true}),
+    makeEntry({entryId: "filler:0", name: "", conditional: false, active: true}),
+    makeEntry({entryId: "comment:0", name: "", conditional: false, active: true}),
+    makeEntry({entryId: "", name: "Unknown Entry", conditional: false, active: true})
   ];
 
   const byTag = {};
@@ -183,6 +251,27 @@
     }
   }
 
+  window.__seedTarget = function (entryId, waypointId) {
+    const content = JSON.parse(saveState.saveStateContent);
+    content.changeGroups = content.changeGroups || [];
+    let group = content.changeGroups[0];
+    if (!group) {
+      group = {presetDataObj: {display_name: "UserChanges", is_preset: false, date_modified: 0, meta_json_string: {}, tags: []}, groupChanges: [], changeGroupVersion: 4};
+      content.changeGroups.push(group);
+    }
+    group.groupChanges.push({
+      changeType: "conditional",
+      changeValue: {
+        version: 3,
+        entryId,
+        identifier: {identifier: "Target", mode: "normal", index: 1, version: 3, isReal: false},
+        newValue: {waypointId}
+      }
+    });
+    saveState.saveStateContent = JSON.stringify(content);
+    saveState.meta_json_string.changeCount = group.groupChanges.length;
+  };
+
   function VisualEditor(entry, items, initial) {
     this.filterEntry = entry;
     this.item = items;
@@ -216,8 +305,10 @@
     isLoaded: true,
     aversion: "test-1",
     filterData: {
-      filterEntries: entries,
-      filterEntryStyles: {},
+      filterEntries: [...entries, ...customEntries],
+      filterEntryStyles: {
+        getStyleByEntry: function (entry) { return entry && entry.__styleCombo ? {id: entry.__styleCombo} : null; }
+      },
       compileFullText: function () {
         return "FILTER " + window.__testState.strictness + "\n" + entries.map((entry) => entry.compileFullText()).join("\n");
       }

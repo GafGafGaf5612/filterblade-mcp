@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 12;
-export const BRIDGE_GLOBAL = "__fbBridge_v12";
+export const BRIDGE_VERSION = 13;
+export const BRIDGE_GLOBAL = "__fbBridge_v13";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -73,6 +73,133 @@ export const BRIDGE_SOURCE = String.raw`
       !!entry.isValueChanged && !!entry.isValueChanged("ShowHide").isChanged_SaveState;
   }
 
+  function safeDynamic(entry, ident, fallback = null) {
+    try {
+      if (!entry || typeof entry.getDynamicValue !== "function") return fallback;
+      const value = entry.getDynamicValue(ident);
+      return value === undefined ? fallback : value;
+    } catch (error) {
+      return fallback;
+    }
+  }
+
+  function displayNameOf(entry) {
+    if (entry && typeof entry.getDisplayName === "function") {
+      return String(entry.getDisplayName() || "");
+    }
+    return "";
+  }
+
+  function entryKind(entry) {
+    const id = String(entry && entry.entryId != null ? entry.entryId : "");
+    if (id === "") return "unknown";
+    if (id.startsWith("comment:")) return "comment";
+    if (id.startsWith("filler:")) return "filler";
+    if (/^c\d/.test(id)) return "section";
+    if (/NewTier/.test(id)) return "tier";
+    if (id.startsWith("?")) return "custom";
+    return "catalog";
+  }
+
+  function normalizeSound(value) {
+    if (value == null || value === false) return null;
+    if (!Array.isArray(value) || value.length < 2) return null;
+    const ident = value[0];
+    const payload = value[1];
+    if (typeof ident !== "string" || !Array.isArray(payload) || payload.length < 2) return null;
+    const id = payload[0];
+    const volume = payload[1];
+    if (id == null || volume == null) return null;
+    return {ident, id: String(id), volume: Number(volume)};
+  }
+
+  function normalizeEffect(value) {
+    if (value == null || value === false) return null;
+    if (!Array.isArray(value) || value.length === 0 || value[0] == null) return null;
+    return {color: String(value[0]), temp: value[1] === "Temp"};
+  }
+
+  function normalizeMinimap(value) {
+    if (value == null || value === false) return null;
+    if (!Array.isArray(value) || value.length < 3) return null;
+    const [size, color, shape] = value;
+    if (size == null || color == null || shape == null) return null;
+    return {size: Number(size), color: String(color), shape: String(shape)};
+  }
+
+  function targetMap(save) {
+    const map = new Map();
+    const content = parseContent(save);
+    for (const group of content && content.changeGroups ? content.changeGroups : []) {
+      for (const change of group.groupChanges ? group.groupChanges : []) {
+        if (change.changeType !== "conditional") continue;
+        const value = change.changeValue || {};
+        const ident = value.identifier && value.identifier.identifier ? value.identifier.identifier : value.identifier;
+        if (ident !== "Target" || value.entryId == null) continue;
+        const waypoint = value.newValue && value.newValue.waypointId;
+        if (typeof waypoint === "string") map.set(String(value.entryId), waypoint);
+      }
+    }
+    return map;
+  }
+
+  function styleComboOf(entry) {
+    try {
+      const styles = app() && app().filterData ? app().filterData.filterEntryStyles : null;
+      if (!styles || typeof styles.getStyleByEntry !== "function") return null;
+      const style = styles.getStyleByEntry(entry);
+      return style && style.id ? String(style.id) : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function capabilitiesOf(kind) {
+    if (kind === "catalog" || kind === "custom" || kind === "tier") {
+      return [
+        "style.textColor", "style.borderColor", "style.backgroundColor", "style.fontSize",
+        "visibility", "sound", "effect", "minimap", "disableDropSound", "styleCombo"
+      ];
+    }
+    return ["read"];
+  }
+
+  function entrySummary(entry, order, deltas, targets) {
+    const entryId = String(entry && entry.entryId != null ? entry.entryId : "");
+    const name = displayNameOf(entry);
+    const kind = entryKind(entry);
+    const type = entry && entry.tierTagType != null ? String(entry.tierTagType) : "";
+    const tier = entry && entry.tierTagTier != null ? String(entry.tierTagTier) : "";
+    const itemTag = type ? type + ";" + tier : "";
+    const priorityValue = entry && entry.priorityIndex != null
+      ? entry.priorityIndex
+      : (entry && typeof entry.getPriorityIndex === "function" ? entry.getPriorityIndex() : null);
+    const disableDropSound = safeDynamic(entry, "DisableDropSound");
+    return {
+      entryId,
+      name,
+      kind,
+      conditional: !!(entry && entry.conditional),
+      active: entry && typeof entry.isActive_ForUser === "function" ? !!entry.isActive_ForUser() : !!(entry && entry.active),
+      priority: priorityValue == null ? null : priorityValue,
+      section: targets.get(entryId) ?? null,
+      itemTag,
+      type,
+      tier,
+      hasDelta: deltas.has(entryId) || (name && deltas.has(name)) || (itemTag && deltas.has(itemTag)) || hasDelta(entry),
+      inactiveReason: entry && typeof entry.getStrictnessInfo === "function" ? (entry.getStrictnessInfo() || null) : null,
+      capabilities: capabilitiesOf(kind),
+      showHide: safeDynamic(entry, "ShowHide"),
+      style: styleOf(entry),
+      styleCombo: styleComboOf(entry),
+      sound: normalizeSound(safeDynamic(entry, "PlayAlertSound")),
+      effect: normalizeEffect(safeDynamic(entry, "PlayEffect")),
+      minimap: normalizeMinimap(safeDynamic(entry, "MinimapIcon")),
+      disableDropSound: disableDropSound === true ? true : null,
+      order
+    };
+  }
+
   function entryFor(id) {
     const f = app();
     const item = f && f.loggedGlobals ? f.loggedGlobals.OptionBasedItems[id] : null;
@@ -111,7 +238,9 @@ export const BRIDGE_SOURCE = String.raw`
     const content = parseContent(save);
     for (const group of content && content.changeGroups ? content.changeGroups : []) {
       for (const change of group.groupChanges ? group.groupChanges : []) {
-        for (const name of changeRuleNames(change.changeValue || {})) keys.add(name);
+        const value = change.changeValue || {};
+        if (value.entryId != null) keys.add(String(value.entryId));
+        for (const name of changeRuleNames(value)) keys.add(name);
       }
     }
     return keys;
@@ -385,6 +514,25 @@ export const BRIDGE_SOURCE = String.raw`
         filterVersion: filterVersion(),
         optionFileVersion: f.loggedGlobals ? (f.loggedGlobals.OptionFileVersion ?? null) : null
       };
+    },
+
+    async revision() {
+      const f = app();
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      return await sha256(canonicalJson(f.changeStorage.getAutoSave()));
+    },
+
+    async listEntries() {
+      const f = app();
+      if (!f || !f.isLoaded || !f.filterData || !Array.isArray(f.filterData.filterEntries)) {
+        return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      }
+      const save = f.changeStorage.getAutoSave();
+      const revision = await sha256(canonicalJson(save));
+      const deltas = deltaKeys(save);
+      const targets = targetMap(save);
+      const entries = f.filterData.filterEntries.map((entry, order) => entrySummary(entry, order, deltas, targets));
+      return {revision, entries};
     },
 
     listRules(filter) {
@@ -714,6 +862,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v12 = bridge;
+  window.__fbBridge_v13 = bridge;
 })();
 `;
