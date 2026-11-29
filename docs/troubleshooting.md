@@ -126,6 +126,16 @@ The live FilterBlade build does not match any fingerprint in `state/verified-fin
 
 Read-only tools (`fb_status`, `fb_list_rules`, `fb_get_rule`, `fb_diff`, `fb_list_snapshots`, `fb_my_filters_list`) remain available.
 
+## `RECOVERY_REQUIRED`
+
+An edit did not finish, usually because Chrome or the MCP server stopped between the pre-snapshot and the completed journal record.
+
+1. Do not start another edit.
+2. Read `fb_status.pendingOperation` and inspect the page plus the pre/post snapshots.
+3. If the page still matches the pre-edit state, call `fb_recover_operation` with `resolution: "rolled_back"`.
+4. If the edit is visibly present and correct, use `resolution: "committed"`.
+5. Every call needs `confirm: "RECOVER"`. If the page matches neither state, stop and report the operation id.
+
 ## `STATE_CHANGED`
 
 The page revision differs from `expectedRevision`, usually because a human edited the filter between agent calls.
@@ -213,6 +223,7 @@ npm.cmd run test:unit
 | `state/current.filterBladeSaveFile` | Local checkpoint |
 | `state/snapshots/index.jsonl` | Snapshot history and labels |
 | `state/verified-fingerprints.json` | Fingerprints accepted by `fb_self_test` |
+| `state/operations/` | Persistent edit operation records |
 | `.data/filterblade-mcp.lock` | Server lock with pid and start time |
 | `filters/manifest.json` | Exported strictness files and hashes |
 

@@ -167,6 +167,18 @@ only flat catalog rules and cannot list sections, move a rule, or change priorit
 - Writes remain Stage A only (text/border/background color, font size, Show/Hide on catalog
   rules).
 
+### S0a implemented: operation journal and idempotency
+
+- `fb_edit_rules` writes a persistent record under `state/operations/` with
+  prepared/applying/committed/rolled_back/failed/unknown phases.
+- Retrying with the same `idempotencyKey` and payload returns the first result; reusing a key
+  with different edits fails with `IDEMPOTENCY_KEY_REUSED`.
+- An unfinished operation blocks new edits with `RECOVERY_REQUIRED`; `fb_status` exposes
+  `pendingOperation` and `recoveryRequired`.
+- `fb_recover_operation` resolves an unknown record after explicit `confirm: "RECOVER"`.
+- Deferred to S0b/S0c: async load/export jobs, journaling the other mutation paths, and dry-run
+  on an isolated clone.
+
 ### B2-D3 proposed
 
 Extend the existing rule tools rather than add parallel ones.
@@ -351,6 +363,7 @@ Return the 64 section entries and their waypoints; move a rule by `Target` and r
 
 1. Stage B stable ids + full appearance read/write + clearing + style combo handling.
    - B1 read-only catalog: implemented.
+   - S0a edit journal + idempotency: implemented.
 2. Stage C tier lists and BTM.
 3. Stage D custom rules, conditions, sections, and ordering.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud

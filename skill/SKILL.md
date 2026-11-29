@@ -11,7 +11,7 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 
 - In OpenCode Code Mode, tools are grouped under the server name: `tools.filterblade.fb_status(...)`, `tools.filterblade.fb_edit_rules(...)`, and so on.
 - In clients without Code Mode, call the same tools directly by name: `fb_status`, `fb_edit_rules`, and so on.
-- Stage A tools: `fb_status`, `fb_open`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
+- Stage A tools: `fb_status`, `fb_open`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_recover_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
 - Full read-only entry catalog: `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`. They cover catalog, custom, tier, section, filler, and comment entries by stable `entryId`, including conditions, style subscriptions, sound, effect, minimap, and `DisableDropSound`. Use them for inspection even though writes are still Stage A only.
 - Stage A edits: text color, border color, background color, font size, and Show/Hide visibility. Sounds, effects, minimap icons, DisableDropSound, global styles, tier lists, and custom-rule edits are later stages. Do not claim they work or fake them with direct file edits.
 
@@ -21,7 +21,7 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 2. If `loggedIn` is false, ask the user to log in in the visible Chrome window and stop. Never ask for the password, token, or cookies.
 3. If `verified` is false, call `fb_self_test`. It can run with any filter loaded and restores that filter's content. If it still is not verified, stay read-only and explain what changed. Check `goldenCompared`, `restored`, and `warnings`: `GOLDEN_HASH_MISMATCH` means the app build changed and the fingerprint was deliberately not recorded; the user must run `npm.cmd run golden:update` with the live browser and then re-run self-test. A failed restore means the tab may still hold the golden fixture.
 4. Identify the rule with `fb_list_rules` and confirm it with `fb_get_rule`. Do not invent rule ids. Use `query`, `type`, `tier`, `activeOnly`, `hasDelta`, `limit`, and `cursor`; follow `nextCursor` when the list is paginated.
-5. Run `fb_edit_rules` with `dryRun: true` and the current `expectedRevision`. Inspect the returned changes.
+5. Run `fb_edit_rules` with `dryRun: true` and the current `expectedRevision`. Inspect the returned changes. Give the real edit a stable `idempotencyKey`; retry a timed-out call with the same key and payload.
 6. Apply the same edits with the revision returned by the dry run (or a fresh `fb_status`) and no `dryRun`. Every call needs a fresh revision from `fb_status` or the previous mutation result.
 7. Call `fb_diff` and report the changed rules and properties to the user.
 8. Call `fb_save_state` after accepted edits. Call `fb_export_all` when the user wants game-ready files or asks to export.
@@ -48,6 +48,8 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 ## Errors and stop conditions
 
 - `STATE_CHANGED`: someone edited the page. Re-read `fb_status` and `fb_diff`; do not repeat the old call.
+- `RECOVERY_REQUIRED`: an earlier edit did not finish. Read `fb_status.pendingOperation`, inspect the page and snapshots, then call `fb_recover_operation` with `resolution` and `confirm: "RECOVER"`. Do not start a new edit first.
+- `IDEMPOTENCY_KEY_REUSED`: the same key was retried with a different payload. Do not change the payload; use a new key for a new edit.
 - `POSTCONDITION_FAILED`: the server already rolled back. Show the diff, do not retry, and stop.
 - `EDIT_FAILED`: a batch threw while applying; the bridge restored the pre-edit state when `rolledBack: true`. Re-read the rule and stop.
 - `ROLLBACK_FAILED`: the bridge could not restore the pre-edit state. Stop immediately, do not retry, and tell the user the page may be partially changed; use `fb_diff` and snapshots to inspect.
