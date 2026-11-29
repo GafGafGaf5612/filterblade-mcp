@@ -21,12 +21,13 @@ test("every non-edit mutation refuses while an operation is open", async () => {
   } as unknown as Bridge;
   try {
     const journal = new OperationJournal(root);
-    await journal.begin({
+    const open = await journal.begin({
       tool: "fb_edit_rules",
       requestHash: "gate",
       expectedRevision: "sha256:a",
       preRevision: "sha256:a",
     });
+    await journal.markApplying(open.record.opId);
     const session = new FilterBladeSession(readOnlyBridge, new StateStore(root));
     await assert.rejects(() => session.loadState("missing", "sha256:a"), /RECOVERY_REQUIRED/);
     await assert.rejects(() => session.revert("missing", "sha256:a"), /RECOVERY_REQUIRED/);

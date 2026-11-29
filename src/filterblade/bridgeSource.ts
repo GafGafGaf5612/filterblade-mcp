@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 16;
-export const BRIDGE_GLOBAL = "__fbBridge_v16";
+export const BRIDGE_VERSION = 17;
+export const BRIDGE_GLOBAL = "__fbBridge_v17";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -13,6 +13,16 @@ export const BRIDGE_SOURCE = String.raw`
 
   function app() {
     return typeof gFilterBlade !== "undefined" ? gFilterBlade : null;
+  }
+
+  async function withOperation(opId, run) {
+    const id = opId ? String(opId) : null;
+    if (id) window.__fbOperation = {busy: true, opId: id};
+    try {
+      return await run();
+    } finally {
+      if (id) window.__fbOperation = {busy: false, opId: id};
+    }
   }
 
   function filterVersion() {
@@ -399,34 +409,36 @@ export const BRIDGE_SOURCE = String.raw`
       return app().changeStorage.getAutoSave();
     },
 
-    async loadState(json, expectedRevision) {
-      const f = app();
-      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
-      if (expectedRevision != null) {
-        const currentRevision = await sha256(canonicalJson(f.changeStorage.getAutoSave()));
-        if (currentRevision !== expectedRevision) {
-          return {error: {code: "STATE_CHANGED", details: {currentRevision}}};
+    async loadState(json, expectedRevision, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        if (expectedRevision != null) {
+          const currentRevision = await sha256(canonicalJson(f.changeStorage.getAutoSave()));
+          if (currentRevision !== expectedRevision) {
+            return {error: {code: "STATE_CHANGED", details: {currentRevision}}};
+          }
         }
-      }
-      try {
-        if (f.changeStorage.setCurrentlyActiveSaveState) {
-          f.changeStorage.setCurrentlyActiveSaveState(null);
+        try {
+          if (f.changeStorage.setCurrentlyActiveSaveState) {
+            f.changeStorage.setCurrentlyActiveSaveState(null);
+          }
+          await f.fileSelectionHandler.handleCustomFile(json, "saveFile");
+        } catch (error) {
+          return {error: {code: "STATE_INVALID", message: String(error && error.message ? error.message : error)}};
         }
-        await f.fileSelectionHandler.handleCustomFile(json, "saveFile");
-      } catch (error) {
-        return {error: {code: "STATE_INVALID", message: String(error && error.message ? error.message : error)}};
-      }
-      const started = Date.now();
-      while (Date.now() - started < 120000) {
-        if (!f.changeStorage.isCurrentlyLoadingSaveState) break;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      const save = f.changeStorage.getAutoSave();
-      return {
-        revision: await sha256(canonicalJson(save)),
-        changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
-        saveState: save
-      };
+        const started = Date.now();
+        while (Date.now() - started < 120000) {
+          if (!f.changeStorage.isCurrentlyLoadingSaveState) break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const save = f.changeStorage.getAutoSave();
+        return {
+          revision: await sha256(canonicalJson(save)),
+          changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
+          saveState: save
+        };
+      });
     },
 
     async applyEdits(edits, options) {
@@ -694,32 +706,34 @@ export const BRIDGE_SOURCE = String.raw`
       return {ok: true};
     },
 
-    async exportVariants() {
-      const f = app();
-      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
-      const fh = f.fileSelectionHandler;
-      const current = fh.getCurrentFilterObject();
-      const initial = current.strictness;
-      const levels = current.filterBranch.strictnessLevels;
-      const files = [];
-      try {
-        for (let i = 0; i < levels.length; i++) {
-          await fh.selectFilter("strictness", levels[i]);
-          files.push({index: i, strictness: levels[i].name, text: f.filterData.compileFullText()});
+    async exportVariants(opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        const fh = f.fileSelectionHandler;
+        const current = fh.getCurrentFilterObject();
+        const initial = current.strictness;
+        const levels = current.filterBranch.strictnessLevels;
+        const files = [];
+        try {
+          for (let i = 0; i < levels.length; i++) {
+            await fh.selectFilter("strictness", levels[i]);
+            files.push({index: i, strictness: levels[i].name, text: f.filterData.compileFullText()});
+          }
+        } finally {
+          await fh.selectFilter("strictness", initial);
         }
-      } finally {
-        await fh.selectFilter("strictness", initial);
-      }
-      return {
-        files,
-        saveState: f.changeStorage.getAutoSave(),
-        branchName: current.filterBranch.name,
-        versions: {
-          app: f.aversion,
-          filter: filterVersion(),
-          optionFile: f.loggedGlobals ? (f.loggedGlobals.OptionFileVersion ?? null) : null
-        }
-      };
+        return {
+          files,
+          saveState: f.changeStorage.getAutoSave(),
+          branchName: current.filterBranch.name,
+          versions: {
+            app: f.aversion,
+            filter: filterVersion(),
+            optionFile: f.loggedGlobals ? (f.loggedGlobals.OptionFileVersion ?? null) : null
+          }
+        };
+      });
     },
 
     myFiltersList() {
@@ -785,101 +799,112 @@ export const BRIDGE_SOURCE = String.raw`
       return this.loadState(JSON.stringify(found.saveState), expectedRevision);
     },
 
-    async myFiltersSave(input) {
-      const f = app();
-      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
-      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
-        return {error: {code: "NOT_LOGGED_IN"}};
-      }
-      const current = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
-      if (!current) return {error: {code: "STATE_INVALID", message: "no autosave"}};
-      if (input.expectedRevision) {
-        const currentRevision = await sha256(canonicalJson(current));
-        if (currentRevision !== input.expectedRevision) {
-          return {error: {code: "STATE_CHANGED", details: {currentRevision}}};
+    async myFiltersSave(input, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+          return {error: {code: "NOT_LOGGED_IN"}};
         }
-      }
-      const now = Date.now();
-      const description = input.description || "";
-      const tags = input.tags || [];
-      let target;
-      if (input.mode === "create") {
-        target = Object.assign({}, current, {
-          isNull: true,
-          save_state_name: typeof randomString === "function" ? randomString(14, "aA#") : randomName(14),
-          display_name: input.name,
-          uuid: PoeOAuthUtils.uuid,
-          user_name: PoeOAuthUtils.userName,
-          tags: tags,
-          is_public: input.isPublic ? 1 : 0,
-          date_created: now,
-          date_modified: now,
-          iteration_count: 0,
-          meta_json_string: Object.assign({}, current.meta_json_string, {saveStateDescription: description})
-        });
-      } else {
-        const fresh = await this.myFiltersGet(input.saveStateName);
-        if (fresh.error) return fresh;
-        const existing = fresh.saveState;
-        if (!existing) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name: input.saveStateName}}};
-        if (input.expectedIterationCount != null && existing.iteration_count !== input.expectedIterationCount) {
-          return {error: {code: "CLOUD_CONFLICT", details: {expected: input.expectedIterationCount, actual: existing.iteration_count}}};
+        const current = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        if (!current) return {error: {code: "STATE_INVALID", message: "no autosave"}};
+        if (input.expectedRevision) {
+          const currentRevision = await sha256(canonicalJson(current));
+          if (currentRevision !== input.expectedRevision) {
+            return {error: {code: "STATE_CHANGED", details: {currentRevision}}};
+          }
         }
-        target = JSON.parse(JSON.stringify(existing));
-        target.isNull = false;
-        target.display_name = input.name || target.display_name;
-        target.saveStateContent = current.saveStateContent;
-        if (input.isPublic != null) target.is_public = input.isPublic ? 1 : 0;
-        if (input.tags != null) target.tags = tags;
-        target.date_modified = now;
-        target.meta_json_string = Object.assign({}, target.meta_json_string);
-        if (input.description != null) target.meta_json_string.saveStateDescription = description;
-      }
-      try {
-        await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
-      } catch (error) {
-        return {error: {code: "MY_FILTERS_SAVE_FAILED", message: String(error && error.message ? error.message : error)}};
-      }
-      return {
-        saveStateName: target.save_state_name,
-        iterationCount: target.iteration_count,
-        revision: await sha256(canonicalJson(current))
-      };
-    },
-
-    async myFiltersDelete(name, expectedIterationCount, confirm) {
-      const f = app();
-      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
-      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
-        return {error: {code: "NOT_LOGGED_IN"}};
-      }
-      if (confirm !== "DELETE") return {error: {code: "CONFIRM_REQUIRED"}};
-      const fresh = await this.myFiltersGet(name);
-      if (fresh.error) return fresh;
-      const existing = fresh.saveState;
-      if (!existing) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name}}};
-      if (expectedIterationCount != null && existing.iteration_count !== expectedIterationCount) {
-        return {error: {code: "CLOUD_CONFLICT", details: {expected: expectedIterationCount, actual: existing.iteration_count}}};
-      }
-      return new Promise((resolve) => {
-        BackendFacade.deleteProfileSaveState(
-          () => resolve({ok: true}),
-          (error, status) => resolve({error: {code: "MY_FILTERS_DELETE_FAILED", details: {error: String(error), status}}}),
-          PoeOAuthUtils.token,
-          name,
-          false,
-          PoeOAuthUtils.userName
-        );
+        const now = Date.now();
+        const description = input.description || "";
+        const tags = input.tags || [];
+        let target;
+        if (input.mode === "create") {
+          target = Object.assign({}, current, {
+            isNull: true,
+            save_state_name: typeof randomString === "function" ? randomString(14, "aA#") : randomName(14),
+            display_name: input.name,
+            uuid: PoeOAuthUtils.uuid,
+            user_name: PoeOAuthUtils.userName,
+            tags: tags,
+            is_public: input.isPublic ? 1 : 0,
+            date_created: now,
+            date_modified: now,
+            iteration_count: 0,
+            meta_json_string: Object.assign({}, current.meta_json_string, {saveStateDescription: description})
+          });
+        } else {
+          const fresh = await this.myFiltersGet(input.saveStateName);
+          if (fresh.error) return fresh;
+          const existing = fresh.saveState;
+          if (!existing) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name: input.saveStateName}}};
+          if (input.expectedIterationCount != null && existing.iteration_count !== input.expectedIterationCount) {
+            return {error: {code: "CLOUD_CONFLICT", details: {expected: input.expectedIterationCount, actual: existing.iteration_count}}};
+          }
+          target = JSON.parse(JSON.stringify(existing));
+          target.isNull = false;
+          target.display_name = input.name || target.display_name;
+          target.saveStateContent = current.saveStateContent;
+          if (input.isPublic != null) target.is_public = input.isPublic ? 1 : 0;
+          if (input.tags != null) target.tags = tags;
+          target.date_modified = now;
+          target.meta_json_string = Object.assign({}, target.meta_json_string);
+          if (input.description != null) target.meta_json_string.saveStateDescription = description;
+        }
+        try {
+          await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
+        } catch (error) {
+          return {error: {code: "MY_FILTERS_SAVE_FAILED", message: String(error && error.message ? error.message : error)}};
+        }
+        return {
+          saveStateName: target.save_state_name,
+          iterationCount: target.iteration_count,
+          revision: await sha256(canonicalJson(current))
+        };
       });
     },
 
-    async setStrictness(level) {
-      const f = app();
-      const levels = f.fileSelectionHandler.getCurrentFilterObject().filterBranch.strictnessLevels;
-      const target = levels.find((candidate) => candidate.name === level);
-      if (!target) return {error: {code: "STRICTNESS_NOT_FOUND", details: {level, levels: levels.map((candidate) => candidate.name)}}};
-      await f.fileSelectionHandler.selectFilter("strictness", target);
-      return {ok: true, strictness: level, levels: levels.map((candidate) => candidate.name)};
+    async myFiltersDelete(name, expectedIterationCount, confirm, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+          return {error: {code: "NOT_LOGGED_IN"}};
+        }
+        if (confirm !== "DELETE") return {error: {code: "CONFIRM_REQUIRED"}};
+        const fresh = await this.myFiltersGet(name);
+        if (fresh.error) return fresh;
+        const existing = fresh.saveState;
+        if (!existing) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name}}};
+        if (expectedIterationCount != null && existing.iteration_count !== expectedIterationCount) {
+          return {error: {code: "CLOUD_CONFLICT", details: {expected: expectedIterationCount, actual: existing.iteration_count}}};
+        }
+        return new Promise((resolve) => {
+          BackendFacade.deleteProfileSaveState(
+            () => resolve({ok: true}),
+            (error, status) => resolve({error: {code: "MY_FILTERS_DELETE_FAILED", details: {error: String(error), status}}}),
+            PoeOAuthUtils.token,
+            name,
+            false,
+            PoeOAuthUtils.userName
+          );
+        });
+      });
+    },
+
+    async setStrictness(level, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const levels = f.fileSelectionHandler.getCurrentFilterObject().filterBranch.strictnessLevels;
+        const target = levels.find((candidate) => candidate.name === level);
+        if (!target) return {error: {code: "STRICTNESS_NOT_FOUND", details: {level, levels: levels.map((candidate) => candidate.name)}}};
+        await f.fileSelectionHandler.selectFilter("strictness", target);
+        return {
+          ok: true,
+          strictness: level,
+          levels: levels.map((candidate) => candidate.name),
+          revision: await sha256(canonicalJson(f.changeStorage.getAutoSave()))
+        };
+      });
     },
 
     selfCheck() {
@@ -942,6 +967,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v16 = bridge;
+  window.__fbBridge_v17 = bridge;
 })();
 `;

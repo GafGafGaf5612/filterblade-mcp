@@ -83,7 +83,7 @@ export class OperationJournal {
         .filter(({record}) => record.idempotencyKey === input.idempotencyKey)
         .sort((left, right) => right.record.startedAt.localeCompare(left.record.startedAt))[0];
       if (previous) {
-        if (previous.record.requestHash !== input.requestHash) {
+        if (previous.record.requestHash !== input.requestHash || previous.record.tool !== input.tool) {
           throw new Error(`IDEMPOTENCY_KEY_REUSED: ${input.idempotencyKey}`);
         }
         if (previous.record.phase === "committed") {
@@ -201,16 +201,19 @@ export class OperationJournal {
     const touched: OperationRecord[] = [];
     for (const {file, record} of records) {
       if (isTerminal(record.phase)) continue;
+      // An explicit unknown means the outcome could not be inferred. Only a
+      // human-confirmed recovery may resolve it; a later revision must not
+      // silently turn it into a retryable failure.
+      if (record.phase === "unknown") continue;
       let next: OperationPhase;
-      if (record.revisionObservable === false) {
+      if (record.phase === "prepared") {
+        // No bridge call was sent yet, so no effect can exist.
+        next = "failed";
+      } else if (record.revisionObservable === false) {
         // Cloud-only tools leave the page revision unchanged. Only an
         // applied checkpoint proves the bridge call returned; anything
-        // earlier may or may not have reached the cloud.
-        next = record.phase === "applied"
-          ? "committed"
-          : record.phase === "prepared"
-            ? "failed"
-            : "unknown";
+        // later may or may not have reached the cloud.
+        next = record.phase === "applied" ? "committed" : "unknown";
       } else if (record.postRevision != null && currentRevision === record.postRevision) {
         next = "committed";
       } else if (currentRevision === record.preRevision) {

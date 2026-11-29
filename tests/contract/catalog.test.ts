@@ -101,8 +101,16 @@ test("catalog and status contract", {skip: !enabled}, async (t) => {
       assert.ok(result.warning.includes("persist"));
       assert.equal(await cdp!.evaluate<string>("window.__testState.strictness"), "Uber Plus Strict");
       const replay = await session.setStrictness("Soft", "strict-key");
+      assert.equal(replay.strictness, "Soft");
+      await session.setStrictness("Uber Plus Strict");
       const cached = await session.setStrictness("Soft", "strict-key");
-      assert.equal(cached.strictness, replay.strictness);
+      assert.equal(cached.strictness, "Soft");
+      assert.equal(await cdp!.evaluate<string>("window.__testState.strictness"), "Uber Plus Strict");
+      const records = (await session.listOperations(50)).filter(
+        (record) => record.idempotencyKey === "strict-key",
+      );
+      assert.equal(records.length, 1);
+      assert.equal(records[0]?.phase, "committed");
     });
   } finally {
     cdp?.close();

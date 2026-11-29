@@ -126,6 +126,19 @@ type BridgeStatus = z.infer<typeof bridgeStatusSchema>;
 
 type BridgeError = {error: {code: string; message?: string; details?: unknown}};
 
+class KnownNotAppliedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "KnownNotAppliedError";
+  }
+}
+
+type PageOperationHooks<T> = {
+  opId: string;
+  markSent: () => Promise<void>;
+  checkpoint: (result: T, postRevision: string) => Promise<void>;
+};
+
 function isBridgeError(value: unknown): value is BridgeError {
   return value != null && typeof value === "object" && "error" in value;
 }
@@ -133,11 +146,6 @@ function isBridgeError(value: unknown): value is BridgeError {
 function errorMessage(error: BridgeError["error"]): string {
   const details = error.details == null ? "" : ` ${JSON.stringify(error.details)}`;
   return `${error.code}: ${error.message ?? "bridge error"}${details}`;
-}
-
-function isKnownNotAppliedError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /^(STATE_CHANGED|STATE_BASE_MISMATCH|CLOUD_CONFLICT|CONFIRM_REQUIRED|EXPECTED_|RULE_NOT_FOUND|RULE_INACTIVE|FILTERBLADE_NOT_LOADED|SNAPSHOT_NOT_FOUND|STRICTNESS_NOT_FOUND|MY_FILTERS_NOT_FOUND|MY_FILTERS_REQUEST_FAILED)/.test(message);
 }
 
 function isKnownNotApplied(error: BridgeError["error"]): boolean {
@@ -406,12 +414,25 @@ export class FilterBladeSession {
   }
 
   private async assertPageIdle(): Promise<void> {
-    const pageOperation = await this.bridge
-      .call<{busy?: boolean; opId?: string | null}>("operationState")
-      .catch(() => ({busy: false, opId: null}));
+    const pageOperation = await this.bridge.call<{busy?: boolean; opId?: string | null}>("operationState");
     if (pageOperation && pageOperation.busy) {
       throw new Error(`OPERATION_IN_PROGRESS: ${pageOperation.opId ?? "unknown"}`);
     }
+  }
+
+  private mutationInFlight: string | null = null;
+
+  private acquireMutation(tool: string): () => void {
+    if (this.mutationInFlight) {
+      throw new Error(`OPERATION_IN_PROGRESS: ${this.mutationInFlight}`);
+    }
+    this.mutationInFlight = tool;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.mutationInFlight = null;
+    };
   }
 
   private async runPageOperation<T>(
@@ -422,7 +443,25 @@ export class FilterBladeSession {
       idempotencyKey?: string;
       revisionObservable?: boolean;
     },
-    run: (opId: string) => Promise<T>,
+    run: (hooks: PageOperationHooks<T>) => Promise<T>,
+  ): Promise<T> {
+    const release = this.acquireMutation(input.tool);
+    try {
+      return await this.runPageOperationLocked(input, run);
+    } finally {
+      release();
+    }
+  }
+
+  private async runPageOperationLocked<T>(
+    input: {
+      tool: string;
+      requestHash: string;
+      expectedRevision: string | null;
+      idempotencyKey?: string;
+      revisionObservable?: boolean;
+    },
+    run: (hooks: PageOperationHooks<T>) => Promise<T>,
   ): Promise<T> {
     await this.requireWritable(false, true);
     await this.assertPageIdle();
@@ -448,32 +487,50 @@ export class FilterBladeSession {
       });
       this.lastMutationBaseRevision = pre.revision;
       await this.operations.attachSnapshot(opId, pre.id);
-      await this.operations.markApplying(opId);
     } catch (error) {
       await this.operations.fail(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
       throw error;
     }
 
+    let sent = false;
     let applied = false;
+    let recordedRevision: string | null = null;
+    const hooks: PageOperationHooks<T> = {
+      opId,
+      markSent: async () => {
+        if (sent) return;
+        await this.operations.markApplying(opId);
+        sent = true;
+      },
+      checkpoint: async (result, postRevision) => {
+        if (applied) return;
+        await this.operations.checkpointApplied(opId, result, postRevision);
+        applied = true;
+        recordedRevision = postRevision;
+      },
+    };
+
     try {
-      const result = await run(opId);
-      const reported = result != null && typeof result === "object"
-        ? (result as {revision?: unknown}).revision
-        : null;
-      const postRevision = typeof reported === "string"
-        ? reported
-        : input.revisionObservable === false
-          ? preRevision
-          : revisionOf(await this.getState());
-      await this.operations.checkpointApplied(opId, result, postRevision);
-      applied = true;
-      await this.operations.complete(opId, result, postRevision);
+      const result = await run(hooks);
+      if (!applied) {
+        const reported = result != null && typeof result === "object"
+          ? (result as {revision?: unknown}).revision
+          : null;
+        const postRevision = typeof reported === "string"
+          ? reported
+          : input.revisionObservable === false
+            ? preRevision
+            : revisionOf(await this.getState());
+        await hooks.checkpoint(result, postRevision);
+      }
+      if (recordedRevision == null) throw new Error("OPERATION_REVISION_MISSING");
+      await this.operations.complete(opId, result, recordedRevision);
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (applied) {
         await this.operations.noteError(opId, message).catch(() => undefined);
-      } else if (isKnownNotAppliedError(error)) {
+      } else if (error instanceof KnownNotAppliedError || !sent) {
         await this.operations.fail(opId, message).catch(() => undefined);
       } else {
         await this.operations.markUnknown(opId, message).catch(() => undefined);
@@ -487,6 +544,15 @@ export class FilterBladeSession {
   }
 
   private async editRulesInternal(input: EditRulesInput, skipFingerprint: boolean): Promise<EditResult> {
+    const release = this.acquireMutation("fb_edit_rules");
+    try {
+      return await this.editRulesLocked(input, skipFingerprint);
+    } finally {
+      release();
+    }
+  }
+
+  private async editRulesLocked(input: EditRulesInput, skipFingerprint: boolean): Promise<EditResult> {
     if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
     if (!Array.isArray(input.edits) || input.edits.length === 0) throw new Error("EDITS_REQUIRED");
     await this.requireWritable(skipFingerprint, true);
@@ -652,7 +718,7 @@ export class FilterBladeSession {
       }),
       expectedRevision,
       ...(opts.idempotencyKey == null ? {} : {idempotencyKey: opts.idempotencyKey}),
-    }, () => this.loadStateInternal(path, expectedRevision, opts, false, true));
+    }, (hooks) => this.loadStateInternal(path, expectedRevision, opts, false, true, hooks));
   }
 
   private async loadStateInternal(
@@ -661,6 +727,7 @@ export class FilterBladeSession {
     opts: {allowBaseMismatch?: boolean},
     skipFingerprint: boolean,
     allowOpenOperation = false,
+    hooks?: PageOperationHooks<{revision: string; changeCount: number; warnings: string[]}>,
   ): Promise<{revision: string; changeCount: number; warnings: string[]}> {
     await this.requireWritable(skipFingerprint, allowOpenOperation);
     const parsed = await readSaveStateFile(assertInsideProject(this.store.root, path));
@@ -691,14 +758,16 @@ export class FilterBladeSession {
       parentRevision: expectedRevision,
     });
     this.lastMutationBaseRevision = preLoad.revision;
+    await hooks?.markSent();
 
     const raw = await this.bridge.call<
       {revision: string; changeCount: number; saveState: unknown} | BridgeError
-    >("loadState", [parsed.raw, expectedRevision], 120_000);
-    const loaded = await this.unwrapBridge<{revision: string; changeCount: number; saveState: unknown}>(
+    >("loadState", [parsed.raw, expectedRevision, hooks?.opId], 120_000);
+    const loaded = await this.unwrapMutation<{revision: string; changeCount: number; saveState: unknown}>(
       raw,
       "fb_load_state",
       expectedRevision,
+      ["FILTERBLADE_NOT_LOADED", "STATE_CHANGED"],
     );
     if (!isSaveState(loaded.saveState)) throw new Error("STATE_INVALID: load returned no saveState");
     const afterRevision = revisionOf(loaded.saveState);
@@ -710,12 +779,13 @@ export class FilterBladeSession {
     if (fileContent != null && pageContent != null && fileContent !== pageContent) {
       warnings.push(`load fixpoint mismatch: file ${fileContent}, page ${pageContent}`);
     }
-    const after = await this.status();
-    if (after.changeCount < before.changeCount) {
-      warnings.push(`dropped changes: before ${before.changeCount}, after ${after.changeCount}`);
+    if (loaded.changeCount < before.changeCount) {
+      warnings.push(`dropped changes: before ${before.changeCount}, after ${loaded.changeCount}`);
     }
+    const result = {revision: afterRevision, changeCount: loaded.changeCount, warnings};
+    await hooks?.checkpoint(result, afterRevision);
     await this.store.writeCurrent(loaded.saveState);
-    return {revision: afterRevision, changeCount: after.changeCount, warnings};
+    return result;
   }
 
   async listSnapshots(limit?: number): Promise<SnapshotMeta[]> {
@@ -762,12 +832,13 @@ export class FilterBladeSession {
       requestHash: revisionOf({snapshotId, expectedRevision}),
       expectedRevision,
       ...(idempotencyKey == null ? {} : {idempotencyKey}),
-    }, () => this.revertInternal(snapshotId, expectedRevision));
+    }, (hooks) => this.revertInternal(snapshotId, expectedRevision, hooks));
   }
 
   private async revertInternal(
     snapshotId: string,
     expectedRevision: string,
+    hooks?: PageOperationHooks<{revision: string; changeCount: number; diff: ChangeDiff[]; warnings: string[]}>,
   ): Promise<{revision: string; changeCount: number; diff: ChangeDiff[]; warnings: string[]}> {
     const snapshot = await this.store.readSnapshot(snapshotId);
     const before = await this.status();
@@ -787,13 +858,15 @@ export class FilterBladeSession {
       parentRevision: expectedRevision,
     });
     this.lastMutationBaseRevision = preRevert.revision;
+    await hooks?.markSent();
     const raw = await this.bridge.call<
       {revision: string; changeCount: number; saveState: unknown} | BridgeError
-    >("loadState", [JSON.stringify(snapshot), expectedRevision], 120_000);
-    const loaded = await this.unwrapBridge<{revision: string; changeCount: number; saveState: unknown}>(
+    >("loadState", [JSON.stringify(snapshot), expectedRevision, hooks?.opId], 120_000);
+    const loaded = await this.unwrapMutation<{revision: string; changeCount: number; saveState: unknown}>(
       raw,
       "fb_revert",
       expectedRevision,
+      ["FILTERBLADE_NOT_LOADED", "STATE_CHANGED"],
     );
     if (!isSaveState(loaded.saveState)) throw new Error("STATE_INVALID: revert returned no saveState");
     const afterState = loaded.saveState;
@@ -804,14 +877,15 @@ export class FilterBladeSession {
     if (snapshotContent != null && pageContent != null && snapshotContent !== pageContent) {
       warnings.push(`revert fixpoint mismatch: snapshot ${snapshotContent}, page ${pageContent}`);
     }
-    const after = await this.status();
-    await this.store.writeCurrent(afterState);
-    return {
+    const result = {
       revision: afterRevision,
-      changeCount: after.changeCount,
+      changeCount: loaded.changeCount,
       diff: diffSaveStates(current, afterState),
       warnings,
     };
+    await hooks?.checkpoint(result, afterRevision);
+    await this.store.writeCurrent(afterState);
+    return result;
   }
 
   private async exportAllInternal(
@@ -819,12 +893,21 @@ export class FilterBladeSession {
     tool: string,
     skipFingerprint: boolean,
     allowOpenOperation = false,
+    hooks?: PageOperationHooks<ExportResult>,
   ): Promise<ExportResult> {
     await this.requireWritable(skipFingerprint, allowOpenOperation);
+    await hooks?.markSent();
     const source = variantSourceSchema.parse(
-      unwrap<VariantSource>(await this.bridge.call<VariantSource | BridgeError>("exportVariants", [], 120_000)),
+      await this.unwrapMutation<VariantSource>(
+        await this.bridge.call<VariantSource | BridgeError>("exportVariants", [hooks?.opId], 120_000),
+        "fb_export_all",
+        "",
+        ["FILTERBLADE_NOT_LOADED"],
+      ),
     ) as VariantSource;
+    if (!isSaveState(source.saveState)) throw new Error("STATE_INVALID: export returned no saveState");
     const result = await exportVariants(this.store.root, source, input);
+    await hooks?.checkpoint(result, revisionOf(source.saveState));
     await this.store.writeCurrent(source.saveState);
     await this.store.saveSnapshot(source.saveState, {
       label: "export",
@@ -840,7 +923,7 @@ export class FilterBladeSession {
       requestHash: revisionOf(input),
       expectedRevision: null,
       ...(idempotencyKey == null ? {} : {idempotencyKey}),
-    }, () => this.exportAllInternal(input, "fb_export_all", false, true));
+    }, (hooks) => this.exportAllInternal(input, "fb_export_all", false, true, hooks));
   }
 
   async selfTest(): Promise<SelfTestResult> {
@@ -1101,6 +1184,22 @@ export class FilterBladeSession {
     return value as T;
   }
 
+  private async unwrapMutation<T>(
+    value: unknown,
+    tool: string,
+    expected: string,
+    preApplyCodes: readonly string[],
+  ): Promise<T> {
+    try {
+      return await this.unwrapBridge<T>(value, tool, expected);
+    } catch (error) {
+      if (isBridgeError(value) && preApplyCodes.includes(value.error.code)) {
+        throw new KnownNotAppliedError(error instanceof Error ? error.message : String(error));
+      }
+      throw error;
+    }
+  }
+
   private async ensureRevision(expected: string, tool: string): Promise<void> {
     const live = await this.status();
     if (live.revision === expected) return;
@@ -1129,7 +1228,7 @@ export class FilterBladeSession {
       }),
       expectedRevision,
       ...(opts.idempotencyKey == null ? {} : {idempotencyKey: opts.idempotencyKey}),
-    }, () => this.myFiltersLoadInternal(saveStateName, expectedRevision, expectedIterationCount, opts));
+    }, (hooks) => this.myFiltersLoadInternal(saveStateName, expectedRevision, expectedIterationCount, opts, hooks));
   }
 
   private async myFiltersLoadInternal(
@@ -1137,6 +1236,7 @@ export class FilterBladeSession {
     expectedRevision: string,
     expectedIterationCount: number,
     opts: {allowBaseMismatch?: boolean},
+    hooks?: PageOperationHooks<MyFiltersLoadResult>,
   ): Promise<MyFiltersLoadResult> {
     await this.ensureRevision(expectedRevision, "fb_my_filters_load");
     const found = unwrap<{saveState: unknown}>(
@@ -1165,15 +1265,17 @@ export class FilterBladeSession {
       parentRevision: expectedRevision,
     });
     this.lastMutationBaseRevision = pre.revision;
+    await hooks?.markSent();
 
-    const loaded = await this.unwrapBridge<{revision: string; changeCount: number; saveState: unknown}>(
+    const loaded = await this.unwrapMutation<{revision: string; changeCount: number; saveState: unknown}>(
       await this.bridge.call(
         "loadState",
-        [JSON.stringify(found.saveState), expectedRevision],
+        [JSON.stringify(found.saveState), expectedRevision, hooks?.opId],
         120_000,
       ),
       "fb_my_filters_load",
       expectedRevision,
+      ["FILTERBLADE_NOT_LOADED", "STATE_CHANGED"],
     );
     if (!isSaveState(loaded.saveState)) throw new Error("STATE_INVALID: cloud load returned no saveState");
     const afterRevision = revisionOf(loaded.saveState);
@@ -1185,12 +1287,18 @@ export class FilterBladeSession {
     if (fileContent != null && pageContent != null && fileContent !== pageContent) {
       warnings.push(`load fixpoint mismatch: cloud ${fileContent}, page ${pageContent}`);
     }
-    const after = await this.status();
-    if (after.changeCount < before.changeCount) {
-      warnings.push(`dropped changes: before ${before.changeCount}, after ${after.changeCount}`);
+    if (loaded.changeCount < before.changeCount) {
+      warnings.push(`dropped changes: before ${before.changeCount}, after ${loaded.changeCount}`);
     }
+    const result = {
+      revision: afterRevision,
+      changeCount: loaded.changeCount,
+      iterationCount: cloudIteration,
+      warnings,
+    };
+    await hooks?.checkpoint(result, afterRevision);
     await this.store.writeCurrent(loaded.saveState);
-    return {revision: afterRevision, changeCount: after.changeCount, iterationCount: cloudIteration, warnings};
+    return result;
   }
 
   async myFiltersSave(
@@ -1203,10 +1311,13 @@ export class FilterBladeSession {
       expectedRevision: input.expectedRevision,
       revisionObservable: false,
       ...(idempotencyKey == null ? {} : {idempotencyKey}),
-    }, () => this.myFiltersSaveInternal(input));
+    }, (hooks) => this.myFiltersSaveInternal(input, hooks));
   }
 
-  private async myFiltersSaveInternal(input: MyFiltersSaveInput): Promise<MyFiltersSaveResult> {
+  private async myFiltersSaveInternal(
+    input: MyFiltersSaveInput,
+    hooks?: PageOperationHooks<MyFiltersSaveResult>,
+  ): Promise<MyFiltersSaveResult> {
     if (input.mode === "update" && input.expectedIterationCount == null) {
       throw new Error("EXPECTED_ITERATION_COUNT_REQUIRED");
     }
@@ -1217,11 +1328,21 @@ export class FilterBladeSession {
       tool: "fb_my_filters_save",
       parentRevision: input.expectedRevision,
     });
+    await hooks?.markSent();
+    const raw = await this.bridge.call("myFiltersSave", [input, hooks?.opId], 120_000);
     const result = myFiltersSaveSchema.parse(
-      await this.unwrapBridge<MyFiltersSaveResult>(
-        await this.bridge.call("myFiltersSave", [input], 120_000),
+      await this.unwrapMutation<MyFiltersSaveResult>(
+        raw,
         "fb_my_filters_save",
         input.expectedRevision,
+        [
+          "FILTERBLADE_NOT_LOADED",
+          "NOT_LOGGED_IN",
+          "STATE_CHANGED",
+          "MY_FILTERS_NOT_FOUND",
+          "MY_FILTERS_REQUEST_FAILED",
+          "CLOUD_CONFLICT",
+        ],
       ),
     );
     const warnings: string[] = [];
@@ -1234,7 +1355,9 @@ export class FilterBladeSession {
     } catch (error) {
       warnings.push(`post-save snapshot failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    return warnings.length > 0 ? {...result, warnings} : result;
+    const final = warnings.length > 0 ? {...result, warnings} : result;
+    await hooks?.checkpoint(final, final.revision);
+    return final;
   }
 
   async myFiltersDelete(
@@ -1251,13 +1374,14 @@ export class FilterBladeSession {
       expectedRevision,
       revisionObservable: false,
       ...(idempotencyKey == null ? {} : {idempotencyKey}),
-    }, () => this.myFiltersDeleteInternal(saveStateName, expectedRevision, expectedIterationCount));
+    }, (hooks) => this.myFiltersDeleteInternal(saveStateName, expectedRevision, expectedIterationCount, hooks));
   }
 
   private async myFiltersDeleteInternal(
     saveStateName: string,
     expectedRevision: string,
     expectedIterationCount: number,
+    hooks?: PageOperationHooks<MyFiltersDeleteResult>,
   ): Promise<MyFiltersDeleteResult> {
     await this.ensureRevision(expectedRevision, "fb_my_filters_delete");
     const list = await this.myFiltersList();
@@ -1274,7 +1398,24 @@ export class FilterBladeSession {
     const backupPath = `${this.store.root}/state/snapshots/cloud-${safeName}-${Date.now()}.filterBladeSaveFile`;
     await writeSaveStateFile(backupPath, cloud.saveState);
 
-    unwrap(await this.bridge.call("myFiltersDelete", [saveStateName, expectedIterationCount, "DELETE"], 60_000));
+    await hooks?.markSent();
+    await this.unwrapMutation<{ok: true}>(
+      await this.bridge.call(
+        "myFiltersDelete",
+        [saveStateName, expectedIterationCount, "DELETE", hooks?.opId],
+        60_000,
+      ),
+      "fb_my_filters_delete",
+      expectedRevision,
+      [
+        "FILTERBLADE_NOT_LOADED",
+        "NOT_LOGGED_IN",
+        "CONFIRM_REQUIRED",
+        "MY_FILTERS_NOT_FOUND",
+        "MY_FILTERS_REQUEST_FAILED",
+        "CLOUD_CONFLICT",
+      ],
+    );
     const after = await this.myFiltersList();
     if (after.some((filter) => filter.saveStateName === saveStateName)) {
       throw new Error("MY_FILTERS_DELETE_FAILED: filter still present after delete");
@@ -1291,22 +1432,31 @@ export class FilterBladeSession {
       requestHash: revisionOf({level}),
       expectedRevision: null,
       ...(idempotencyKey == null ? {} : {idempotencyKey}),
-    }, () => this.setStrictnessInternal(level));
+    }, (hooks) => this.setStrictnessInternal(level, hooks));
   }
 
   private async setStrictnessInternal(
     level: string,
+    hooks?: PageOperationHooks<{strictness: string; levels: string[]; warning: string}>,
   ): Promise<{strictness: string; levels: string[]; warning: string}> {
-    const result = await this.bridge.call<{ok: true; strictness: string; levels: string[]}>(
+    await hooks?.markSent();
+    const raw = await this.bridge.call<{ok: true; strictness: string; levels: string[]; revision?: string}>(
       "setStrictness",
-      [level],
+      [level, hooks?.opId],
       30_000,
     );
-    unwrap(result);
-    return {
+    const result = await this.unwrapMutation<{ok: true; strictness: string; levels: string[]; revision?: string}>(
+      raw,
+      "fb_set_strictness",
+      "",
+      ["STRICTNESS_NOT_FOUND"],
+    );
+    const value = {
       strictness: level,
       levels: result.levels,
       warning: "This changes the working strictness; fb_save_state will persist it, fb_export_all restores the original.",
     };
+    if (typeof result.revision === "string") await hooks?.checkpoint(value, result.revision);
+    return value;
   }
 }

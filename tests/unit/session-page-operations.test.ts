@@ -1,0 +1,199 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {copyFile, mkdir, mkdtemp, rm} from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type {Bridge} from "../../src/filterblade/bridge.js";
+import {FilterBladeSession} from "../../src/filterblade/session.js";
+import {readSaveStateFile} from "../../src/filterblade/stateIO.js";
+import {revisionOf} from "../../src/core/revision.js";
+import {StateStore} from "../../src/state/store.js";
+
+const fixture = path.resolve("tests/fixtures/start.filterBladeSaveFile");
+
+type FakeOptions = {
+  loadState?: (args: unknown[]) => Promise<unknown>;
+  myFiltersSave?: (args: unknown[]) => Promise<unknown>;
+  operationState?: () => {busy: boolean; opId: string | null};
+};
+
+async function withSession(
+  fn: (
+    session: FilterBladeSession,
+    state: Record<string, unknown>,
+    calls: string[],
+    savePath: string,
+  ) => Promise<void>,
+  options: FakeOptions = {},
+): Promise<void> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "fb-page-ops-"));
+  try {
+    const savePath = path.join(root, "state", "fixture.filterBladeSaveFile");
+    await mkdir(path.dirname(savePath), {recursive: true});
+    await copyFile(fixture, savePath);
+    const parsed = await readSaveStateFile(fixture);
+    const state = parsed.outer;
+    const revision = revisionOf(state);
+    const calls: string[] = [];
+    const bridge = {
+      async call(method: string, args: unknown[] = []): Promise<unknown> {
+        calls.push(method);
+        if (method === "getState") return state;
+        if (method === "operationState") {
+          return options.operationState ? options.operationState() : {busy: false, opId: null};
+        }
+        if (method === "status") {
+          return {
+            loggedIn: true,
+            userName: "tester",
+            filterName: "NeverSink",
+            strictness: "Semi-Strict",
+            style: "Normal",
+            changeCount: 0,
+            revision,
+            appVersion: "test",
+            filterVersion: "0.10.4a.2026.333.13",
+            optionFileVersion: "test",
+          };
+        }
+        if (method === "listRules") return {rules: [], nextCursor: null};
+        if (method === "loadState") {
+          return options.loadState ? options.loadState(args) : {revision, changeCount: 0, saveState: state};
+        }
+        if (method === "myFiltersSave") {
+          return options.myFiltersSave ? options.myFiltersSave(args) : {saveStateName: "saved", iterationCount: 0, revision};
+        }
+        throw new Error(`UNEXPECTED_BRIDGE_CALL: ${method}`);
+      },
+      async fingerprint() {
+        return {
+          value: "sha256:test",
+          appVersion: "test",
+          filterVersion: "test",
+          optionFileVersion: "test",
+          indexToFilterIdentifier: [],
+        };
+      },
+    } as unknown as Bridge;
+    const session = new FilterBladeSession(bridge, new StateStore(root));
+    await fn(session, state, calls, savePath);
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+}
+
+test("a local failure after a load leaves an applied checkpoint", async () => {
+  await withSession(async (session, state, _calls, savePath) => {
+    const revision = revisionOf(state);
+    (session as unknown as {store: {writeCurrent: () => Promise<void>}}).store.writeCurrent = async () => {
+      throw new Error("DISK_FULL");
+    };
+    await assert.rejects(
+      () => session.loadState(savePath, revision, {allowBaseMismatch: true}),
+      /DISK_FULL/,
+    );
+    const operation = (await session.listOperations(5))[0];
+    assert.equal(operation?.tool, "fb_load_state");
+    assert.equal(operation?.phase, "applied");
+    assert.equal(operation?.postRevision, revision);
+    await session.reconcileOperations();
+    const reconciled = (await session.listOperations(5))[0];
+    assert.equal(reconciled?.phase, "committed");
+  });
+});
+
+test("an ambiguous cloud save stays unknown and blocks a retry", async () => {
+  await withSession(async (session, state) => {
+    const revision = revisionOf(state);
+    await assert.rejects(
+      () => session.myFiltersSave(
+        {mode: "create", name: "Test", expectedRevision: revision},
+        "cloud-key",
+      ),
+      /MY_FILTERS_SAVE_FAILED/,
+    );
+    const operation = (await session.listOperations(5))[0];
+    assert.equal(operation?.tool, "fb_my_filters_save");
+    assert.equal(operation?.phase, "unknown");
+    await assert.rejects(
+      () => session.myFiltersSave(
+        {mode: "create", name: "Test", expectedRevision: revision},
+        "cloud-key",
+      ),
+      /RECOVERY_REQUIRED/,
+    );
+  }, {
+    myFiltersSave: async () => ({error: {code: "MY_FILTERS_SAVE_FAILED", message: "connection reset"}}),
+  });
+});
+
+test("a timed-out load keeps the page busy and its unknown record open", async () => {
+  let busy = false;
+  let loadCalls = 0;
+  await withSession(async (session, state, _calls, savePath) => {
+    const revision = revisionOf(state);
+    await assert.rejects(
+      () => session.loadState(savePath, revision, {allowBaseMismatch: true, idempotencyKey: "timeout-key"}),
+      /CDP_TIMEOUT/,
+    );
+    assert.equal(loadCalls, 1);
+    let operation = (await session.listOperations(5))[0];
+    assert.equal(operation?.phase, "unknown");
+    await assert.rejects(
+      () => session.loadState(savePath, revision, {allowBaseMismatch: true, idempotencyKey: "timeout-key"}),
+      /OPERATION_IN_PROGRESS/,
+    );
+    busy = false;
+    await assert.rejects(
+      () => session.loadState(savePath, revision, {allowBaseMismatch: true, idempotencyKey: "timeout-key"}),
+      /RECOVERY_REQUIRED/,
+    );
+    operation = (await session.listOperations(5))[0];
+    assert.equal(operation?.phase, "unknown");
+    assert.equal(loadCalls, 1);
+  }, {
+    operationState: () => ({busy, opId: busy ? "live-op" : null}),
+    loadState: async () => {
+      loadCalls++;
+      busy = true;
+      throw new Error("CDP_TIMEOUT: page did not answer");
+    },
+  });
+});
+
+test("a bridge-reported pre-apply conflict is terminal failed", async () => {
+  await withSession(async (session, state) => {
+    const revision = revisionOf(state);
+    await assert.rejects(
+      () => session.myFiltersSave(
+        {mode: "update", name: "Test", saveStateName: "saved", expectedIterationCount: 9, expectedRevision: revision},
+        "conflict-key",
+      ),
+      /CLOUD_CONFLICT/,
+    );
+    const operation = (await session.listOperations(5))[0];
+    assert.equal(operation?.tool, "fb_my_filters_save");
+    assert.equal(operation?.phase, "failed");
+  }, {
+    myFiltersSave: async () => ({error: {code: "CLOUD_CONFLICT", details: {expected: 9, actual: 1}}}),
+  });
+});
+
+test("a pre-send revision failure is terminal failed", async () => {
+  let loadCalls = 0;
+  await withSession(async (session, _state, _calls, savePath) => {
+    const wrong = `sha256:${"0".repeat(64)}`;
+    await assert.rejects(
+      () => session.loadState(savePath, wrong, {allowBaseMismatch: true, idempotencyKey: "stale-key"}),
+      /STATE_CHANGED/,
+    );
+    const operation = (await session.listOperations(5))[0];
+    assert.equal(operation?.phase, "failed");
+    assert.equal(loadCalls, 0);
+  }, {
+    loadState: async () => {
+      loadCalls++;
+      throw new Error("SHOULD_NOT_BE_CALLED");
+    },
+  });
+});

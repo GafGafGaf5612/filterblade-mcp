@@ -76,10 +76,18 @@ test("state IO contract", {skip: !enabled}, async (t) => {
     });
 
     await t.test("loads by idempotency key", async () => {
-      const current = await session.status();
-      const first = await session.loadState(savedFile, current.revision, {idempotencyKey: "load-key"});
-      const second = await session.loadState(savedFile, first.revision, {idempotencyKey: "load-key"});
+      const before = await session.status();
+      await session.editRules({
+        expectedRevision: before.revision,
+        edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(4, 5, 6)"}}],
+      });
+      const changed = await session.status();
+      const first = await session.loadState(savedFile, changed.revision, {idempotencyKey: "load-key"});
+      const second = await session.loadState(savedFile, changed.revision, {idempotencyKey: "load-key"});
       assert.equal(second.revision, first.revision);
+      const records = (await session.listOperations(50)).filter((record) => record.idempotencyKey === "load-key");
+      assert.equal(records.length, 1);
+      assert.equal(records[0]?.phase, "committed");
     });
 
     await t.test("snapshots an existing target before overwriting it", async () => {
@@ -150,9 +158,20 @@ test("state IO contract", {skip: !enabled}, async (t) => {
       const snapshots = await session.listSnapshots(20);
       const target = snapshots.find((snapshot) => snapshot.label === "pre-edit");
       assert.ok(target);
-      const first = await session.revert(target.id, (await session.status()).revision, "revert-key");
-      const second = await session.revert(target.id, first.revision, "revert-key");
+      const before = await session.status();
+      await session.editRules({
+        expectedRevision: before.revision,
+        edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(9, 8, 7)"}}],
+      });
+      const changed = await session.status();
+      const first = await session.revert(target.id, changed.revision, "revert-key");
+      const second = await session.revert(target.id, changed.revision, "revert-key");
       assert.equal(second.revision, first.revision);
+      const records = (await session.listOperations(50)).filter(
+        (record) => record.idempotencyKey === "revert-key",
+      );
+      assert.equal(records.length, 1);
+      assert.equal(records[0]?.phase, "committed");
     });
 
     await t.test("diff reports the changed property", async () => {

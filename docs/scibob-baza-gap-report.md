@@ -183,9 +183,15 @@ only flat catalog rules and cannot list sections, move a rule, or change priorit
 - S0b1: while an operation is open, every mutation is blocked, including load, revert,
   strictness, export, and My Filters.
 - S0b2: load, revert, strictness, export, and My Filters save/load/delete now write the same
-  journal records and accept an `idempotencyKey`. My Filters save/delete are marked
-  `revisionObservable: false`, because they change cloud state without changing the page
-  revision; an interrupted call stays `unknown` until the cloud list is checked.
+  journal records and accept an `idempotencyKey`. The journal marks `applying` only when the
+  mutating bridge call is about to be sent; errors before that point are `failed`, errors after
+  it stay `unknown` until a checkpoint or explicit recovery. The bridge reports `busy` for these
+  calls, so a timed-out call cannot be reconciled while the page is still working.
+- My Filters save/delete are marked `revisionObservable: false`, because they change cloud state
+  without changing the page revision; an interrupted call stays `unknown` until the cloud list is
+  checked. An already-`unknown` record is never auto-resolved by a later revision.
+- `fb_self_test` is a maintenance path that restores its own pre-test state and is not journaled
+  as a single operation; run it alone.
 - Deferred to S0b3/S0c: async load/export jobs and dry-run on an isolated clone.
 
 ### B2-D3 proposed

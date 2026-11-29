@@ -48,12 +48,24 @@ test("OperationJournal replays an idempotency key and blocks an open operation",
       /IDEMPOTENCY_KEY_REUSED/,
     );
 
+    await assert.rejects(
+      () => journal.begin({
+        tool: "fb_load_state",
+        requestHash: "req-1",
+        idempotencyKey: "key-1",
+        expectedRevision: "sha256:a",
+        preRevision: "sha256:b",
+      }),
+      /IDEMPOTENCY_KEY_REUSED/,
+    );
+
     const open = await journal.begin({
       tool: "fb_edit_rules",
       requestHash: "req-3",
       expectedRevision: "sha256:a",
       preRevision: "sha256:a",
     });
+    await journal.markApplying(open.record.opId);
     await assert.rejects(
       () => journal.begin({
         tool: "fb_edit_rules",
@@ -64,9 +76,27 @@ test("OperationJournal replays an idempotency key and blocks an open operation",
       /RECOVERY_REQUIRED/,
     );
     await journal.reconcile("sha256:a");
+    assert.equal((await journal.listOpen()).length, 1);
+    await journal.recover(open.record.opId, "rolled_back");
     assert.deepEqual(await journal.listOpen(), []);
     const recent = await journal.listRecent(10);
     assert.ok(recent.some((record) => record.opId === open.record.opId && record.phase === "rolled_back"));
+  });
+});
+
+test("OperationJournal fails a prepared record without recovery", async () => {
+  await withRoot(async (root) => {
+    const journal = new OperationJournal(root);
+    const operation = await journal.begin({
+      tool: "fb_load_state",
+      requestHash: "req-prepared",
+      expectedRevision: "sha256:a",
+      preRevision: "sha256:a",
+    });
+    await journal.reconcile("sha256:b");
+    assert.deepEqual(await journal.listOpen(), []);
+    const recent = await journal.listRecent(10);
+    assert.ok(recent.some((record) => record.opId === operation.record.opId && record.phase === "failed"));
   });
 });
 
@@ -150,6 +180,10 @@ test("OperationJournal marks an unverifiable operation unknown until recovery", 
     const open = await journal.listOpen();
     assert.equal(open.length, 1);
     assert.equal(open[0]?.phase, "unknown");
+    await journal.reconcile("sha256:a");
+    const stillOpen = await journal.listOpen();
+    assert.equal(stillOpen.length, 1);
+    assert.equal(stillOpen[0]?.phase, "unknown");
     await journal.recover(operation.record.opId, "rolled_back");
     assert.deepEqual(await journal.listOpen(), []);
   });
