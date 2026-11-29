@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 13;
-export const BRIDGE_GLOBAL = "__fbBridge_v13";
+export const BRIDGE_VERSION = 14;
+export const BRIDGE_GLOBAL = "__fbBridge_v14";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -198,6 +198,19 @@ export const BRIDGE_SOURCE = String.raw`
       disableDropSound: disableDropSound === true ? true : null,
       order
     };
+  }
+
+  function entryConditions(entry) {
+    const appearances = new Set(typeof entry.getAppearanceIdents === "function" ? entry.getAppearanceIdents() : []);
+    const idents = typeof entry.getIdentList === "function" ? entry.getIdentList() : [];
+    return idents
+      .filter((ident) => typeof ident !== "string" ||
+        (ident !== "Show" && ident !== "Hide" && ident !== "ShowHide" && !appearances.has(ident)))
+      .map((ident) => typeof ident !== "string" ? ident : ({
+        ident,
+        operator: entry.get_Opera ? entry.get_Opera(ident) : "==",
+        value: safeDynamic(entry, ident)
+      }));
   }
 
   function entryFor(id) {
@@ -535,6 +548,27 @@ export const BRIDGE_SOURCE = String.raw`
       return {revision, entries};
     },
 
+    async getEntry(entryId) {
+      const f = app();
+      if (!f || !f.isLoaded || !f.filterData || !Array.isArray(f.filterData.filterEntries)) {
+        return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      }
+      const entries = f.filterData.filterEntries;
+      const order = entries.findIndex((entry) => String(entry && entry.entryId != null ? entry.entryId : "") === String(entryId));
+      if (order < 0) return {error: {code: "ENTRY_NOT_FOUND", details: {entryId}}};
+      const entry = entries[order];
+      const save = f.changeStorage.getAutoSave();
+      const revision = await sha256(canonicalJson(save));
+      const summary = entrySummary(entry, order, deltaKeys(save), targetMap(save));
+      let raw = "";
+      try {
+        raw = typeof entry.compileFullText === "function" ? entry.compileFullText(false, "filter") : "";
+      } catch (error) {
+        raw = "";
+      }
+      return {...summary, revision, conditions: entryConditions(entry), raw};
+    },
+
     listRules(filter) {
       const f = app();
       if (!f || !f.isLoaded || !f.loggedGlobals || !f.loggedGlobals.OptionBasedItems) {
@@ -862,6 +896,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v13 = bridge;
+  window.__fbBridge_v14 = bridge;
 })();
 `;

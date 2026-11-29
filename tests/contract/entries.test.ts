@@ -70,6 +70,19 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
       assert.equal(catalog.kind, "catalog");
     });
 
+    await t.test("returns structured details and raw text for a custom entry", async () => {
+      const details = await bridge.call<any>("getEntry", ["?CustomRuleA"]);
+      assert.match(details.revision, /^sha256:[0-9a-f]{64}$/);
+      assert.equal(details.entryId, "?CustomRuleA");
+      assert.ok(details.conditions.some((condition: any) => condition.ident === "Class"));
+      assert.ok(details.conditions.some((condition: any) => condition.ident === "HasExplicitMod"));
+      assert.ok(!details.conditions.some((condition: any) => condition.ident === "SetTextColor"));
+      assert.match(details.raw, /# FilterBlade: Conditional Entry/);
+
+      const missing = await bridge.call<any>("getEntry", ["?Nope"]);
+      assert.equal(missing.error.code, "ENTRY_NOT_FOUND");
+    });
+
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);
