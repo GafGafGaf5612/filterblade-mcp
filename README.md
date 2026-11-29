@@ -165,11 +165,13 @@ $env:FILTERBLADE_CONTRACT="1"; npm.cmd run test:contract
 
 Contract tests launch a real Chrome against a fake FilterBlade app and must run sequentially; `test:contract` already sets `--test-concurrency=1`.
 
-Live tests need a logged-in browser:
+Live tests attach to the Chrome DevTools port from `fb_status` (default 9222 if unset):
 
 ```powershell
-$env:FILTERBLADE_LIVE="1"; npm.cmd run test:live
+$env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<port from fb_status>"; npm.cmd run test:live
 ```
+
+They load the golden fixture into the live tab, run the golden export, one color edit round-trip, and `selfTest`; the self-test restores the pre-test state when possible.
 
 Optional live My Filters smoke test:
 

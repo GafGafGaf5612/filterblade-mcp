@@ -7,6 +7,7 @@ import {execFileSync} from "node:child_process";
 import {launchChrome} from "../../src/browser/launcher.js";
 import {CdpConnection, selectPageTarget, waitForAppPage} from "../../src/browser/cdp.js";
 import {Bridge} from "../../src/filterblade/bridge.js";
+import {BRIDGE_GLOBAL, BRIDGE_VERSION} from "../../src/filterblade/bridgeSource.js";
 import {loadVerifiedFingerprints} from "../../src/filterblade/fingerprint.js";
 import {startFakeApp} from "./fake-app/server.js";
 
@@ -42,7 +43,7 @@ test("bridge contract", {skip: !enabled}, async (t) => {
     await t.test("injects the bridge idempotently", async () => {
       await bridge.inject();
       await bridge.inject();
-      assert.equal(await cdp!.evaluate("window.__fbBridge_v1.version"), 1);
+      assert.equal(await cdp!.evaluate(`window["${BRIDGE_GLOBAL}"].version`), BRIDGE_VERSION);
     });
 
     await t.test("self-check passes on the fake app", async () => {

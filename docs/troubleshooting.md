@@ -159,10 +159,10 @@ $env:FILTERBLADE_CONTRACT="1"; npm.cmd run test:contract
 
 They must run sequentially; `test:contract` already passes `--test-concurrency=1`. Running two contract files in parallel can fight over Chrome and the fake app.
 
-Live tests need a real logged-in browser:
+Live tests need a real browser. The dedicated profile uses a random DevTools port, so pass the port reported by `fb_status` (the default is 9222):
 
 ```powershell
-$env:FILTERBLADE_LIVE="1"; npm.cmd run test:live
+$env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<port from fb_status>"; npm.cmd run test:live
 ```
 
 The optional My Filters live test also needs `FILTERBLADE_LIVE_MYFILTERS=1`.

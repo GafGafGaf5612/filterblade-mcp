@@ -1,7 +1,7 @@
 import {z} from "zod";
 import {revisionOf} from "../core/revision.js";
 import type {CdpConnection} from "../browser/cdp.js";
-import {BRIDGE_SOURCE, BRIDGE_VERSION} from "./bridgeSource.js";
+import {BRIDGE_GLOBAL, BRIDGE_SOURCE, BRIDGE_VERSION} from "./bridgeSource.js";
 
 const selfCheckSchema = z.object({
   ok: z.boolean(),
@@ -32,10 +32,12 @@ export class Bridge {
         continue;
       }
       const present = await this.cdp.evaluate<boolean>(
-        `typeof window.__fbBridge_v1 === "object" && window.__fbBridge_v1.version === ${BRIDGE_VERSION}`,
+        `typeof window["${BRIDGE_GLOBAL}"] === "object" && window["${BRIDGE_GLOBAL}"].version === ${BRIDGE_VERSION}`,
       ).catch(() => false);
       if (!present) await this.cdp.evaluate(BRIDGE_SOURCE);
-      const version = await this.cdp.evaluate<number | undefined>("window.__fbBridge_v1?.version").catch(() => undefined);
+      const version = await this.cdp.evaluate<number | undefined>(
+        `window["${BRIDGE_GLOBAL}"]?.version`,
+      ).catch(() => undefined);
       if (version === BRIDGE_VERSION) return;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -44,7 +46,7 @@ export class Bridge {
 
   async call<T = unknown>(method: string, args: unknown[] = []): Promise<T> {
     const result = await this.cdp.send<{result?: {objectId?: string}}>("Runtime.evaluate", {
-      expression: "window.__fbBridge_v1",
+      expression: `window["${BRIDGE_GLOBAL}"]`,
     });
     const objectId = result.result?.objectId;
     if (!objectId) throw new Error("BRIDGE_NOT_INJECTED");

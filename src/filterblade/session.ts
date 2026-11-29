@@ -1,8 +1,18 @@
+import {rm} from "node:fs/promises";
+import path from "node:path";
 import {assertInsideProject} from "../core/paths.js";
 import {revisionOf} from "../core/revision.js";
 import type {SnapshotMeta, StateStore} from "../state/store.js";
 import {diffSaveStates, textDiffOfChanges} from "./diff.js";
 import {exportVariants, type ExportInput, type ExportResult, type VariantSource} from "./exporter.js";
+import {recordVerifiedFingerprint} from "./fingerprint.js";
+import {
+  compareGoldenFiles,
+  expectedGoldenHashes,
+  GOLDEN_SAVE_STATE,
+  isSaveState,
+  type SelfTestResult,
+} from "./selftest.js";
 import type {
   MyFilterSummary,
   MyFiltersDeleteResult,
@@ -372,17 +382,90 @@ export class FilterBladeSession {
     };
   }
 
-  async exportAll(input: ExportInput = {}): Promise<ExportResult> {
-    if (this.options.fingerprintGate) await this.options.fingerprintGate.ensureWritable();
+  private async exportAllInternal(input: ExportInput, tool: string, enforceGate: boolean): Promise<ExportResult> {
+    if (enforceGate && this.options.fingerprintGate) await this.options.fingerprintGate.ensureWritable();
     const source = unwrap<VariantSource>(await this.bridge.call<VariantSource | BridgeError>("exportVariants"));
     const result = await exportVariants(this.store.root, source, input);
     await this.store.writeCurrent(source.saveState);
     await this.store.saveSnapshot(source.saveState, {
       label: "export",
-      tool: "fb_export_all",
+      tool,
       parentRevision: null,
     });
     return result;
+  }
+
+  async exportAll(input: ExportInput = {}): Promise<ExportResult> {
+    return this.exportAllInternal(input, "fb_export_all", true);
+  }
+
+  async selfTest(): Promise<SelfTestResult> {
+    let outDir: string | null = null;
+    let before: unknown = null;
+    let expectedHashes: string[] = [];
+    let fingerprintValue = "";
+
+    try {
+      const fingerprint = this.options.fingerprintGate
+        ? (await this.options.fingerprintGate.status()).fingerprint
+        : await this.bridge.fingerprint();
+      fingerprintValue = fingerprint.value;
+
+      const beforeStatus = await this.status();
+      before = await this.getState();
+      if (isSaveState(before)) {
+        await this.store.saveSnapshot(before, {
+          label: "pre-self-test",
+          tool: "fb_self_test",
+          parentRevision: beforeStatus.revision,
+        });
+      }
+
+      expectedHashes = await expectedGoldenHashes(this.store.root);
+      outDir = path.join(this.store.root, ".data", `self-test-${process.pid}-${Date.now()}`);
+      await this.loadState(GOLDEN_SAVE_STATE, (await this.status()).revision);
+      const exported = await this.exportAllInternal({outDir}, "fb_self_test", false);
+      const comparison = compareGoldenFiles(exported.files, expectedHashes);
+      if (!comparison.ok) {
+        return {
+          ok: false,
+          fingerprint: fingerprint.value,
+          exportedHashes: comparison.exportedHashes,
+          expectedHashes: comparison.expectedHashes,
+          reason: "GOLDEN_HASH_MISMATCH",
+        };
+      }
+
+      await recordVerifiedFingerprint(this.store.root, fingerprint.value);
+      return {
+        ok: true,
+        fingerprint: fingerprint.value,
+        exportedHashes: comparison.exportedHashes,
+        expectedHashes: comparison.expectedHashes,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const reason = /CDP_|BRIDGE_|DISCONNECTED|TARGET_NOT_FOUND|PAGE_NOT_READY|NOT_INJECTED/.test(message)
+        ? `SELF_TEST_REQUIRES_MANUAL: ${message}`
+        : `SELF_TEST_FAILED: ${message}`;
+      return {ok: false, fingerprint: fingerprintValue, exportedHashes: [], expectedHashes, reason};
+    } finally {
+      if (outDir) await rm(outDir, {recursive: true, force: true}).catch(() => undefined);
+      if (isSaveState(before)) {
+        try {
+          const raw = await this.bridge.call<{revision: string} | BridgeError>("loadState", [JSON.stringify(before)]);
+          unwrap(raw);
+          await this.store.writeCurrent(before);
+          await this.store.saveSnapshot(before, {
+            label: "post-self-test-restore",
+            tool: "fb_self_test",
+            parentRevision: null,
+          });
+        } catch {
+          // best effort: the verified golden state is still usable
+        }
+      }
+    }
   }
 
   private async ensureRevision(expected: string, tool: string): Promise<void> {

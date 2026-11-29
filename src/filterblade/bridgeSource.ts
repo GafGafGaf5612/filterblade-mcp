@@ -1,4 +1,5 @@
-export const BRIDGE_VERSION = 1;
+export const BRIDGE_VERSION = 2;
+export const BRIDGE_GLOBAL = "__fbBridge_v2";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -151,7 +152,7 @@ export const BRIDGE_SOURCE = String.raw`
   }
 
   const bridge = {
-    version: 1,
+    version: ${BRIDGE_VERSION},
 
     getState() {
       return app().changeStorage.getAutoSave();
@@ -186,9 +187,6 @@ export const BRIDGE_SOURCE = String.raw`
 
     async applyEdits(edits, options) {
       const f = app();
-      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
-        return {error: {code: "NOT_LOGGED_IN"}};
-      }
       const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
       const beforeRevision = await sha256(canonicalJson(before));
       if (options.expectedRevision !== beforeRevision) {
@@ -561,6 +559,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v1 = bridge;
+  window.__fbBridge_v2 = bridge;
 })();
 `;
