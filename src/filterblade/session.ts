@@ -2,6 +2,7 @@ import {assertInsideProject} from "../core/paths.js";
 import {revisionOf} from "../core/revision.js";
 import type {SnapshotMeta, StateStore} from "../state/store.js";
 import {diffSaveStates, textDiffOfChanges} from "./diff.js";
+import {exportVariants, type ExportInput, type ExportResult, type VariantSource} from "./exporter.js";
 import {
   readSaveStateFile,
   saveStateChangeCount,
@@ -361,6 +362,19 @@ export class FilterBladeSession {
       changeCount: after.changeCount,
       diff: diffSaveStates(current, snapshot),
     };
+  }
+
+  async exportAll(input: ExportInput = {}): Promise<ExportResult> {
+    if (this.options.fingerprintGate) await this.options.fingerprintGate.ensureWritable();
+    const source = unwrap<VariantSource>(await this.bridge.call<VariantSource | BridgeError>("exportVariants"));
+    const result = await exportVariants(this.store.root, source, input);
+    await this.store.writeCurrent(source.saveState);
+    await this.store.saveSnapshot(source.saveState, {
+      label: "export",
+      tool: "fb_export_all",
+      parentRevision: null,
+    });
+    return result;
   }
 
   async setStrictness(level: string): Promise<{strictness: string; levels: string[]; warning: string}> {

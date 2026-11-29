@@ -150,7 +150,13 @@
   window.gFilterBlade = {
     isLoaded: true,
     aversion: "test-1",
-    filterData: {filterEntries: entries, filterEntryStyles: {}},
+    filterData: {
+      filterEntries: entries,
+      filterEntryStyles: {},
+      compileFullText: function () {
+        return "FILTER " + window.__testState.strictness + "\n" + entries.map((entry) => entry.compileFullText()).join("\n");
+      }
+    },
     loggedGlobals: {OptionFileVersion: "test-options", OptionBasedItems: options},
     fileSelectionHandler: {
       getCurrentFilterObject: function () {

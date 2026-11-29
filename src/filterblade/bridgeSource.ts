@@ -331,6 +331,28 @@ export const BRIDGE_SOURCE = String.raw`
       return {ok: true};
     },
 
+    async exportVariants() {
+      const f = app();
+      const fh = f.fileSelectionHandler;
+      const initial = fh.getCurrentFilterObject().strictness;
+      const levels = fh.getCurrentFilterObject().filterBranch.strictnessLevels;
+      const files = [];
+      for (let i = 0; i < levels.length; i++) {
+        await fh.selectFilter("strictness", levels[i]);
+        files.push({index: i, strictness: levels[i].name, text: f.filterData.compileFullText()});
+      }
+      await fh.selectFilter("strictness", initial);
+      return {
+        files,
+        saveState: f.changeStorage.getAutoSave(),
+        versions: {
+          app: f.aversion,
+          filter: filterVersion(),
+          optionFile: f.loggedGlobals ? f.loggedGlobals.OptionFileVersion : null
+        }
+      };
+    },
+
     async setStrictness(level) {
       const f = app();
       const levels = f.fileSelectionHandler.getCurrentFilterObject().filterBranch.strictnessLevels;
