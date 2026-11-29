@@ -16,6 +16,23 @@ Stage A is the foundation: status, rule catalog, colors, font size, Show/Hide, r
 
 Not in Stage A: sounds, effects, minimap icons, DisableDropSound, global styles, tier lists, custom rules and conditions, PoE1. Those are later stages; the agent must not pretend they work.
 
+## Verified live (2026-11-29)
+
+- FilterBlade app `1.1.6997`, filter `0.10.4a.2026.333.9`, option file version not exposed (`unknown`).
+- Chrome `158.0.8127.88` on the dedicated profile.
+- Golden export: all seven strictness files matched the SHA-256 reference byte-for-byte.
+- Edit round-trip: a `Uniques Tier 1` text-color edit survived save, load, and export.
+- `fb_self_test`: passed through the live MCP server and recorded fingerprint `sha256:ba9748054b9a6256296a803e214d571e397d0a50d3e8f8155dd2d2f9bb811883`.
+- My Filters live smoke was not run in this pass because the dedicated profile is logged out; the fake-app contract suite covers list, create, update, load, conflict, and delete with backup.
+
+Known limitations:
+
+- `fb_self_test` reads `tests/fixtures/` from `FILTERBLADE_PROJECT_ROOT`; the repository must be present.
+- Live tests leave the golden fixture loaded in the tab. Load your own filter afterwards.
+- `Disable` is accepted by the schema but Stage A is validated only for Show/Hide.
+- My Filters is explicit cloud storage; it never syncs automatically and needs a manual login.
+- Stage B–D (appearance, tier lists, custom rules) are separate plans.
+
 ## Requirements
 
 - Windows 10/11 with Google Chrome.

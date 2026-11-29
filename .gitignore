@@ -7,3 +7,5 @@ dist/
 *.log
 /spike-out/
 .superpowers/
+/*.filter
+/*.filterBladeSaveFile
