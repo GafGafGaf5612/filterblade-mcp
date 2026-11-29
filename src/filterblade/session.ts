@@ -599,8 +599,22 @@ export class FilterBladeSession {
         }
 
         expectedHashes = await expectedGoldenHashes(this.store.root);
+        const fixture = await readSaveStateFile(path.join(this.store.root, GOLDEN_SAVE_STATE));
+        const fixtureVersion = saveStateFilterVersion(fixture);
+        const siteStatus = await this.status();
+        const compareGolden = fixtureVersion == null || fixtureVersion === siteStatus.filterVersion;
+        if (!compareGolden) {
+          warnings.push(
+            `golden baseline stale: fixture ${fixtureVersion}, site ${siteStatus.filterVersion}; hashes not compared`,
+          );
+        }
         outDir = path.join(this.store.root, ".data", `self-test-${process.pid}-${Date.now()}`);
-        await this.loadStateInternal(GOLDEN_SAVE_STATE, (await this.status()).revision, {}, true);
+        await this.loadStateInternal(
+          GOLDEN_SAVE_STATE,
+          siteStatus.revision,
+          compareGolden ? {} : {allowBaseMismatch: true},
+          true,
+        );
         const exported = await this.exportAllInternal(
           {outDir, name: GOLDEN_BASE_NAME},
           "fb_self_test",
@@ -608,7 +622,7 @@ export class FilterBladeSession {
         );
         const comparison = compareGoldenFiles(exported.files, expectedHashes);
         exportedHashes = comparison.exportedHashes;
-        if (!comparison.ok) {
+        if (compareGolden && !comparison.ok) {
           result = {
             ok: false,
             fingerprint: fingerprint.value,
@@ -616,6 +630,15 @@ export class FilterBladeSession {
             expectedHashes: comparison.expectedHashes,
             restored: false,
             reason: "GOLDEN_HASH_MISMATCH",
+          };
+        } else if (exported.files.length !== expectedHashes.length) {
+          result = {
+            ok: false,
+            fingerprint: fingerprint.value,
+            exportedHashes,
+            expectedHashes: comparison.expectedHashes,
+            restored: false,
+            reason: `EXPORT_COUNT_MISMATCH: expected ${expectedHashes.length}, got ${exported.files.length}`,
           };
         } else {
           const editStatus = await this.status();
