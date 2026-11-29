@@ -222,7 +222,11 @@ export class FilterBladeSession {
     this.operations = new OperationJournal(store.root);
   }
 
-  private async requireWritable(skipFingerprint = false): Promise<void> {
+  private async requireWritable(skipFingerprint = false, allowOpenOperation = false): Promise<void> {
+    if (!allowOpenOperation) {
+      const open = await this.operations.listOpen();
+      if (open.length > 0) throw new Error(`RECOVERY_REQUIRED: ${open[0]!.opId}`);
+    }
     if (!skipFingerprint && this.options.fingerprintGate) {
       await this.options.fingerprintGate.ensureWritable();
     }
@@ -403,7 +407,7 @@ export class FilterBladeSession {
   private async editRulesInternal(input: EditRulesInput, skipFingerprint: boolean): Promise<EditResult> {
     if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
     if (!Array.isArray(input.edits) || input.edits.length === 0) throw new Error("EDITS_REQUIRED");
-    await this.requireWritable(skipFingerprint);
+    await this.requireWritable(skipFingerprint, true);
     const pageOperation = await this.bridge
       .call<{busy?: boolean; opId?: string | null}>("operationState")
       .catch(() => ({busy: false, opId: null}));

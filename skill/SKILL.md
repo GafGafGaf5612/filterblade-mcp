@@ -48,7 +48,7 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 ## Errors and stop conditions
 
 - `STATE_CHANGED`: someone edited the page. Re-read `fb_status` and `fb_diff`; do not repeat the old call.
-- `RECOVERY_REQUIRED`: an earlier edit did not finish. Read `fb_status.pendingOperation`; if the browser is unavailable, use `fb_list_operations`. Inspect `preRevision`, `postRevision`, and the pre snapshot, then call `fb_recover_operation` with `resolution` and `confirm: "RECOVER"`. Do not start a new edit first.
+- `RECOVERY_REQUIRED`: an earlier edit did not finish. All mutations are blocked, including load, revert, strictness, export, and My Filters. Read `fb_status.pendingOperation`; if the browser is unavailable, use `fb_list_operations`. Inspect `preRevision`, `postRevision`, and the pre snapshot, then call `fb_recover_operation` with `resolution` and `confirm: "RECOVER"`. Do not start a new mutation first.
 - `IDEMPOTENCY_KEY_REUSED`: the same key was retried with a different payload. Do not change the payload; use a new key for a new edit.
 - `OPERATION_COMMITTED_NO_RESULT`: recovery marked the edit committed without a cached result. Treat the edit as applied; do not retry it with the same key.
 - `POSTCONDITION_FAILED`: the server already rolled back. Show the diff, do not retry, and stop.

@@ -180,6 +180,8 @@ only flat catalog rules and cannot list sections, move a rule, or change priorit
   `recoveryRequired`. `fb_list_operations` reads the journal without the browser.
 - `fb_recover_operation` resolves an unknown record after explicit `confirm: "RECOVER"` and
   records the observed revision for a committed recovery.
+- S0b1: while an operation is open, every mutation is blocked, including load, revert,
+  strictness, export, and My Filters. Journaling those paths themselves remains S0b2.
 - Deferred to S0b/S0c: async load/export jobs, journaling the other mutation paths, and dry-run
   on an isolated clone.
 
