@@ -9,7 +9,9 @@ const expectedTools = [
   "fb_diff",
   "fb_edit_rules",
   "fb_export_all",
+  "fb_get_entry",
   "fb_get_rule",
+  "fb_list_entries",
   "fb_list_rules",
   "fb_list_snapshots",
   "fb_load_state",
@@ -18,6 +20,7 @@ const expectedTools = [
   "fb_my_filters_load",
   "fb_my_filters_save",
   "fb_open",
+  "fb_resolve_entry",
   "fb_revert",
   "fb_save_state",
   "fb_self_test",
@@ -112,6 +115,21 @@ test("registers every stage A tool", async () => {
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name).sort();
     assert.deepEqual(names, [...expectedTools].sort());
+  });
+});
+
+test("fb_list_entries forwards the read filter", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_list_entries",
+      arguments: {kind: "custom", limit: 5},
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    assert.deepEqual(calls.find((call) => call.method === "listEntries")?.args[0], {
+      kind: "custom",
+      limit: 5,
+    });
   });
 });
 

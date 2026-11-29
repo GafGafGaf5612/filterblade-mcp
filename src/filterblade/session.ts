@@ -31,11 +31,17 @@ import {
 } from "./stateIO.js";
 import type {Bridge, Fingerprint} from "./bridge.js";
 import type {FingerprintGate} from "./fingerprint.js";
+import {EntryCatalog} from "./entryCatalog.js";
 import type {
   ChangeDiff,
   EditResult,
   EditRulesInput,
+  EntryDetails,
+  EntryKind,
+  ListEntriesFilter,
+  ListEntriesResult,
   ListRulesFilter,
+  ResolveEntryResult,
   RuleDetails,
   RuleSummary,
   Status,
@@ -192,12 +198,15 @@ export type SessionOptions = {
 
 export class FilterBladeSession {
   private lastMutationBaseRevision: string | null = null;
+  private readonly entries: EntryCatalog;
 
   constructor(
     private readonly bridge: Bridge,
     private readonly store: StateStore,
     private readonly options: SessionOptions = {},
-  ) {}
+  ) {
+    this.entries = new EntryCatalog(bridge);
+  }
 
   private async requireWritable(skipFingerprint = false): Promise<void> {
     if (!skipFingerprint && this.options.fingerprintGate) {
@@ -301,6 +310,18 @@ export class FilterBladeSession {
   async getRule(id: string): Promise<RuleDetails> {
     const result = await this.bridge.call<RuleDetails>("getRule", [id]);
     return ruleDetailsSchema.parse(unwrap(result)) as RuleDetails;
+  }
+
+  async listEntries(filter: ListEntriesFilter = {}): Promise<ListEntriesResult> {
+    return this.entries.list(filter);
+  }
+
+  async getEntry(entryId: string): Promise<EntryDetails> {
+    return this.entries.get(entryId);
+  }
+
+  async resolveEntry(name: string, kind?: EntryKind): Promise<ResolveEntryResult> {
+    return this.entries.resolve(name, kind);
   }
 
   async getState(): Promise<unknown> {

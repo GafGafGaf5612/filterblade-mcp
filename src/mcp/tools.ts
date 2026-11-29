@@ -2,7 +2,7 @@ import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
 import {z} from "zod";
 import type {FilterBladeSession} from "../filterblade/session.js";
 import type {MyFiltersSaveInput} from "../filterblade/myfilters.js";
-import type {EditOp, ListRulesFilter} from "../filterblade/types.js";
+import type {EditOp, ListEntriesFilter, ListRulesFilter} from "../filterblade/types.js";
 
 export type ToolHooks = {
   onToolStart?: () => void;
@@ -26,6 +26,8 @@ const colorSchema = z
   .min(1)
   .max(64)
   .regex(/^(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\)|[a-zA-Z]+)$/, "expected a hex, rgb/rgba, or named CSS color");
+
+const entryKindSchema = z.enum(["catalog", "custom", "tier", "section", "filler", "comment", "unknown"]);
 
 export function createServer(session: FilterBladeSession, hooks: ToolHooks = {}): McpServer {
   const server = new McpServer({name: "filterblade-mcp", version: "0.1.0"});
@@ -113,6 +115,57 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       annotations: {readOnlyHint: true},
     },
     (args) => handle(() => session.getRule(args.id)),
+  );
+
+  server.registerTool(
+    "fb_list_entries",
+    {
+      title: "List all entries",
+      description:
+        "Read every entry kind (catalog, custom, tier, section, filler, comment) with stable entryIds, appearance, section, style subscription, and delta flags. Cursors are bound to the revision.",
+      inputSchema: {
+        kind: z.union([entryKindSchema, z.literal("all")]).optional(),
+        query: z.string().min(1).optional(),
+        section: z.string().min(1).optional(),
+        activeOnly: z.boolean().optional(),
+        hasDelta: z.boolean().optional(),
+        hasSound: z.boolean().optional(),
+        hasEffect: z.boolean().optional(),
+        hasMinimap: z.boolean().optional(),
+        disableDropSound: z.boolean().optional(),
+        cursor: z.string().min(1).optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.listEntries(args as ListEntriesFilter)),
+  );
+
+  server.registerTool(
+    "fb_get_entry",
+    {
+      title: "Get one entry",
+      description:
+        "Read one entry by its stable entryId, including structured conditions, raw filter text, appearance, section, and capabilities.",
+      inputSchema: {entryId: z.string().min(1)},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.getEntry(args.entryId)),
+  );
+
+  server.registerTool(
+    "fb_resolve_entry",
+    {
+      title: "Resolve an entry name",
+      description:
+        "Resolve a display name to stable entry candidates. Returns every match and marks the result ambiguous instead of choosing one.",
+      inputSchema: {
+        name: z.string().min(1),
+        kind: entryKindSchema.optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.resolveEntry(args.name, args.kind)),
   );
 
   server.registerTool(
