@@ -20,6 +20,7 @@ const expectedTools = [
   "fb_my_filters_load",
   "fb_my_filters_save",
   "fb_open",
+  "fb_recover_operation",
   "fb_resolve_entry",
   "fb_revert",
   "fb_save_state",
@@ -68,6 +69,11 @@ function fakeSession(): {session: FilterBladeSession; calls: Call[]} {
       calls.push({method: "myFiltersDelete", args});
       if (args[3] !== "DELETE") throw new Error("CONFIRM_REQUIRED");
       return {deleted: true, backupPath: "backup"};
+    },
+    async recoverOperation(...args: unknown[]) {
+      calls.push({method: "recoverOperation", args});
+      if (args[2] !== "RECOVER") throw new Error("CONFIRM_REQUIRED");
+      return {ok: true};
     },
   };
   const proxy = new Proxy(base, {
@@ -130,6 +136,48 @@ test("fb_list_entries forwards the read filter", async () => {
       kind: "custom",
       limit: 5,
     });
+  });
+});
+
+test("fb_recover_operation forwards the confirmed recovery", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const given = await client.callTool({
+      name: "fb_recover_operation",
+      arguments: {opId: "op-1", resolution: "rolled_back", confirm: "RECOVER"},
+    });
+    assert.equal((given as {isError?: boolean}).isError, undefined);
+    assert.deepEqual(calls.find((call) => call.method === "recoverOperation")?.args, [
+      "op-1",
+      "rolled_back",
+      "RECOVER",
+    ]);
+
+    const blocked = await client.callTool({
+      name: "fb_recover_operation",
+      arguments: {opId: "op-1", resolution: "rolled_back", confirm: "NOPE"},
+    });
+    assert.equal((blocked as {isError?: boolean}).isError, true);
+    assert.match(firstText(blocked), /CONFIRM_REQUIRED/);
+  });
+});
+
+test("fb_edit_rules forwards an idempotency key", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_edit_rules",
+      arguments: {
+        expectedRevision: "sha256:test",
+        idempotencyKey: "key-1",
+        edits: [{id: "Uniques Tier 1", visibility: "Hide"}],
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    assert.equal(
+      (calls.find((call) => call.method === "editRules")?.args[0] as {idempotencyKey?: string}).idempotencyKey,
+      "key-1",
+    );
   });
 });
 

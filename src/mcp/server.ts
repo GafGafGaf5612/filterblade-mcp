@@ -157,6 +157,14 @@ async function startSession(projectRoot: string): Promise<StartedSession> {
       profile: profileDir,
       tabCheck: async () => (await listPageTargets(endpoint)).filter((candidate) => isFilterBladeUrl(candidate.url)).length,
     });
+    try {
+      const recovery = await session.reconcileOperations();
+      if (recovery.open.length > 0) {
+        log(`RECOVERY_REQUIRED: ${recovery.open.map((operation) => operation.opId).join(", ")}`);
+      }
+    } catch (error) {
+      log(`operation reconciliation failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
     return {cdp, session, port, profileDir, launched};
   } catch (error) {
     cdp.close();

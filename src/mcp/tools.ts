@@ -118,6 +118,21 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_recover_operation",
+    {
+      title: "Recover an unfinished edit",
+      description:
+        "Resolve an unfinished operation after inspecting the page. Requires the exact confirm token RECOVER. Use rolled_back when the page still matches the pre-edit state and committed when it matches the post-edit state.",
+      inputSchema: {
+        opId: z.string().min(1),
+        resolution: z.enum(["rolled_back", "committed"]),
+        confirm: z.string().min(1),
+      },
+    },
+    (args) => handle(() => session.recoverOperation(args.opId, args.resolution, args.confirm)),
+  );
+
+  server.registerTool(
     "fb_list_entries",
     {
       title: "List all entries",
@@ -176,6 +191,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         "Apply color, font-size, or Show/Hide/Disable edits in one batch. Requires expectedRevision from fb_status. Use dryRun first.",
       inputSchema: {
         expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
         dryRun: z.boolean().optional(),
         allowInactive: z.boolean().optional(),
         edits: z
@@ -201,6 +217,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         session.editRules({
           expectedRevision: args.expectedRevision,
           edits: args.edits as EditOp[],
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
           ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
           ...(args.allowInactive == null ? {} : {allowInactive: args.allowInactive}),
         }),
