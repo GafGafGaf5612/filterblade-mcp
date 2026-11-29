@@ -100,6 +100,9 @@ test("catalog and status contract", {skip: !enabled}, async (t) => {
       assert.equal(result.strictness, "Uber Plus Strict");
       assert.ok(result.warning.includes("persist"));
       assert.equal(await cdp!.evaluate<string>("window.__testState.strictness"), "Uber Plus Strict");
+      const replay = await session.setStrictness("Soft", "strict-key");
+      const cached = await session.setStrictness("Soft", "strict-key");
+      assert.equal(cached.strictness, replay.strictness);
     });
   } finally {
     cdp?.close();

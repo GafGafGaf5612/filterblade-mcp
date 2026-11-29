@@ -25,7 +25,8 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 6. Apply the same edits with the revision returned by the dry run (or a fresh `fb_status`) and no `dryRun`. Every call needs a fresh revision from `fb_status` or the previous mutation result.
 7. Call `fb_diff` and report the changed rules and properties to the user.
 8. Call `fb_save_state` after accepted edits. Call `fb_export_all` when the user wants game-ready files or asks to export.
-9. For undo, use `fb_list_snapshots` and then `fb_revert` with the chosen `snapshotId` and the current `expectedRevision`.
+9. `fb_load_state`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, and the My Filters mutations accept the same `idempotencyKey`. Retry a timed-out mutation with the same key and arguments; a My Filters load can take about a minute.
+10. For undo, use `fb_list_snapshots` and then `fb_revert` with the chosen `snapshotId` and the current `expectedRevision`.
 
 A dry run restores the live filter content. FilterBlade may still refresh the outer save metadata (`date_modified`/user fields), so the revision in the dry-run result can differ from the starting revision. Use the returned revision for the real edit. If the user edits the page manually between steps, the next call fails with `STATE_CHANGED`; that is expected.
 
@@ -48,7 +49,7 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 ## Errors and stop conditions
 
 - `STATE_CHANGED`: someone edited the page. Re-read `fb_status` and `fb_diff`; do not repeat the old call.
-- `RECOVERY_REQUIRED`: an earlier edit did not finish. All mutations are blocked, including load, revert, strictness, export, and My Filters. Read `fb_status.pendingOperation`; if the browser is unavailable, use `fb_list_operations`. Inspect `preRevision`, `postRevision`, and the pre snapshot, then call `fb_recover_operation` with `resolution` and `confirm: "RECOVER"`. Do not start a new mutation first.
+- `RECOVERY_REQUIRED`: an earlier mutation did not finish. All mutations are blocked, including load, revert, strictness, export, and My Filters. Read `fb_status.pendingOperation`; if the browser is unavailable, use `fb_list_operations`. Inspect `preRevision`, `postRevision`, and the pre snapshot, then call `fb_recover_operation` with `resolution` and `confirm: "RECOVER"`. Do not start a new mutation first. For an interrupted My Filters save/delete, check `fb_my_filters_list` first: the page revision cannot prove whether the cloud call landed.
 - `IDEMPOTENCY_KEY_REUSED`: the same key was retried with a different payload. Do not change the payload; use a new key for a new edit.
 - `OPERATION_COMMITTED_NO_RESULT`: recovery marked the edit committed without a cached result. Treat the edit as applied; do not retry it with the same key.
 - `POSTCONDITION_FAILED`: the server already rolled back. Show the diff, do not retry, and stop.

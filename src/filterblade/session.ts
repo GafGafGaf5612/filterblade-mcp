@@ -135,6 +135,11 @@ function errorMessage(error: BridgeError["error"]): string {
   return `${error.code}: ${error.message ?? "bridge error"}${details}`;
 }
 
+function isKnownNotAppliedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /^(STATE_CHANGED|STATE_BASE_MISMATCH|CLOUD_CONFLICT|CONFIRM_REQUIRED|EXPECTED_|RULE_NOT_FOUND|RULE_INACTIVE|FILTERBLADE_NOT_LOADED|SNAPSHOT_NOT_FOUND|STRICTNESS_NOT_FOUND|MY_FILTERS_NOT_FOUND|MY_FILTERS_REQUEST_FAILED)/.test(message);
+}
+
 function isKnownNotApplied(error: BridgeError["error"]): boolean {
   if (["STATE_CHANGED", "RULE_NOT_FOUND", "RULE_INACTIVE", "FILTERBLADE_NOT_LOADED", "STATE_INVALID"].includes(error.code)) {
     return true;
@@ -400,6 +405,83 @@ export class FilterBladeSession {
     return unwrap(result);
   }
 
+  private async assertPageIdle(): Promise<void> {
+    const pageOperation = await this.bridge
+      .call<{busy?: boolean; opId?: string | null}>("operationState")
+      .catch(() => ({busy: false, opId: null}));
+    if (pageOperation && pageOperation.busy) {
+      throw new Error(`OPERATION_IN_PROGRESS: ${pageOperation.opId ?? "unknown"}`);
+    }
+  }
+
+  private async runPageOperation<T>(
+    input: {
+      tool: string;
+      requestHash: string;
+      expectedRevision: string | null;
+      idempotencyKey?: string;
+      revisionObservable?: boolean;
+    },
+    run: (opId: string) => Promise<T>,
+  ): Promise<T> {
+    await this.requireWritable(false, true);
+    await this.assertPageIdle();
+    const before = await this.getState();
+    const preRevision = revisionOf(before);
+    const started = await this.operations.begin({
+      tool: input.tool,
+      requestHash: input.requestHash,
+      idempotencyKey: input.idempotencyKey ?? null,
+      revisionObservable: input.revisionObservable ?? true,
+      expectedRevision: input.expectedRevision,
+      preRevision,
+    });
+    if (started.cachedResult !== undefined) return started.cachedResult as T;
+    const opId = started.record.opId;
+
+    let pre;
+    try {
+      pre = await this.store.saveSnapshot(before, {
+        label: `pre-${input.tool}`,
+        tool: input.tool,
+        parentRevision: input.expectedRevision,
+      });
+      this.lastMutationBaseRevision = pre.revision;
+      await this.operations.attachSnapshot(opId, pre.id);
+      await this.operations.markApplying(opId);
+    } catch (error) {
+      await this.operations.fail(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+      throw error;
+    }
+
+    let applied = false;
+    try {
+      const result = await run(opId);
+      const reported = result != null && typeof result === "object"
+        ? (result as {revision?: unknown}).revision
+        : null;
+      const postRevision = typeof reported === "string"
+        ? reported
+        : input.revisionObservable === false
+          ? preRevision
+          : revisionOf(await this.getState());
+      await this.operations.checkpointApplied(opId, result, postRevision);
+      applied = true;
+      await this.operations.complete(opId, result, postRevision);
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (applied) {
+        await this.operations.noteError(opId, message).catch(() => undefined);
+      } else if (isKnownNotAppliedError(error)) {
+        await this.operations.fail(opId, message).catch(() => undefined);
+      } else {
+        await this.operations.markUnknown(opId, message).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
   async editRules(input: EditRulesInput): Promise<EditResult> {
     return this.editRulesInternal(input, false);
   }
@@ -408,12 +490,7 @@ export class FilterBladeSession {
     if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
     if (!Array.isArray(input.edits) || input.edits.length === 0) throw new Error("EDITS_REQUIRED");
     await this.requireWritable(skipFingerprint, true);
-    const pageOperation = await this.bridge
-      .call<{busy?: boolean; opId?: string | null}>("operationState")
-      .catch(() => ({busy: false, opId: null}));
-    if (pageOperation && pageOperation.busy) {
-      throw new Error(`OPERATION_IN_PROGRESS: ${pageOperation.opId ?? "unknown"}`);
-    }
+    await this.assertPageIdle();
 
     const before = await this.getState();
     const beforeRevision = revisionOf(before);
@@ -564,9 +641,18 @@ export class FilterBladeSession {
   async loadState(
     path: string,
     expectedRevision: string,
-    opts: {allowBaseMismatch?: boolean} = {},
+    opts: {allowBaseMismatch?: boolean; idempotencyKey?: string} = {},
   ): Promise<{revision: string; changeCount: number; warnings: string[]}> {
-    return this.loadStateInternal(path, expectedRevision, opts, false);
+    return this.runPageOperation({
+      tool: "fb_load_state",
+      requestHash: revisionOf({
+        path,
+        expectedRevision,
+        allowBaseMismatch: !!opts.allowBaseMismatch,
+      }),
+      expectedRevision,
+      ...(opts.idempotencyKey == null ? {} : {idempotencyKey: opts.idempotencyKey}),
+    }, () => this.loadStateInternal(path, expectedRevision, opts, false, true));
   }
 
   private async loadStateInternal(
@@ -574,8 +660,9 @@ export class FilterBladeSession {
     expectedRevision: string,
     opts: {allowBaseMismatch?: boolean},
     skipFingerprint: boolean,
+    allowOpenOperation = false,
   ): Promise<{revision: string; changeCount: number; warnings: string[]}> {
-    await this.requireWritable(skipFingerprint);
+    await this.requireWritable(skipFingerprint, allowOpenOperation);
     const parsed = await readSaveStateFile(assertInsideProject(this.store.root, path));
     const before = await this.status();
     if (before.revision !== expectedRevision) {
@@ -668,8 +755,20 @@ export class FilterBladeSession {
   async revert(
     snapshotId: string,
     expectedRevision: string,
+    idempotencyKey?: string,
   ): Promise<{revision: string; changeCount: number; diff: ChangeDiff[]; warnings: string[]}> {
-    await this.requireWritable();
+    return this.runPageOperation({
+      tool: "fb_revert",
+      requestHash: revisionOf({snapshotId, expectedRevision}),
+      expectedRevision,
+      ...(idempotencyKey == null ? {} : {idempotencyKey}),
+    }, () => this.revertInternal(snapshotId, expectedRevision));
+  }
+
+  private async revertInternal(
+    snapshotId: string,
+    expectedRevision: string,
+  ): Promise<{revision: string; changeCount: number; diff: ChangeDiff[]; warnings: string[]}> {
     const snapshot = await this.store.readSnapshot(snapshotId);
     const before = await this.status();
     if (before.revision !== expectedRevision) {
@@ -715,8 +814,13 @@ export class FilterBladeSession {
     };
   }
 
-  private async exportAllInternal(input: ExportInput, tool: string, skipFingerprint: boolean): Promise<ExportResult> {
-    await this.requireWritable(skipFingerprint);
+  private async exportAllInternal(
+    input: ExportInput,
+    tool: string,
+    skipFingerprint: boolean,
+    allowOpenOperation = false,
+  ): Promise<ExportResult> {
+    await this.requireWritable(skipFingerprint, allowOpenOperation);
     const source = variantSourceSchema.parse(
       unwrap<VariantSource>(await this.bridge.call<VariantSource | BridgeError>("exportVariants", [], 120_000)),
     ) as VariantSource;
@@ -730,8 +834,13 @@ export class FilterBladeSession {
     return result;
   }
 
-  async exportAll(input: ExportInput = {}): Promise<ExportResult> {
-    return this.exportAllInternal(input, "fb_export_all", false);
+  async exportAll(input: ExportInput = {}, idempotencyKey?: string): Promise<ExportResult> {
+    return this.runPageOperation({
+      tool: "fb_export_all",
+      requestHash: revisionOf(input),
+      expectedRevision: null,
+      ...(idempotencyKey == null ? {} : {idempotencyKey}),
+    }, () => this.exportAllInternal(input, "fb_export_all", false, true));
   }
 
   async selfTest(): Promise<SelfTestResult> {
@@ -1008,9 +1117,27 @@ export class FilterBladeSession {
     saveStateName: string,
     expectedRevision: string,
     expectedIterationCount: number,
-    opts: {allowBaseMismatch?: boolean} = {},
+    opts: {allowBaseMismatch?: boolean; idempotencyKey?: string} = {},
   ): Promise<MyFiltersLoadResult> {
-    await this.requireWritable();
+    return this.runPageOperation({
+      tool: "fb_my_filters_load",
+      requestHash: revisionOf({
+        saveStateName,
+        expectedRevision,
+        expectedIterationCount,
+        allowBaseMismatch: !!opts.allowBaseMismatch,
+      }),
+      expectedRevision,
+      ...(opts.idempotencyKey == null ? {} : {idempotencyKey: opts.idempotencyKey}),
+    }, () => this.myFiltersLoadInternal(saveStateName, expectedRevision, expectedIterationCount, opts));
+  }
+
+  private async myFiltersLoadInternal(
+    saveStateName: string,
+    expectedRevision: string,
+    expectedIterationCount: number,
+    opts: {allowBaseMismatch?: boolean},
+  ): Promise<MyFiltersLoadResult> {
     await this.ensureRevision(expectedRevision, "fb_my_filters_load");
     const found = unwrap<{saveState: unknown}>(
       await this.bridge.call("myFiltersGet", [saveStateName], 60_000),
@@ -1066,8 +1193,20 @@ export class FilterBladeSession {
     return {revision: afterRevision, changeCount: after.changeCount, iterationCount: cloudIteration, warnings};
   }
 
-  async myFiltersSave(input: MyFiltersSaveInput): Promise<MyFiltersSaveResult> {
-    await this.requireWritable();
+  async myFiltersSave(
+    input: MyFiltersSaveInput,
+    idempotencyKey?: string,
+  ): Promise<MyFiltersSaveResult> {
+    return this.runPageOperation({
+      tool: "fb_my_filters_save",
+      requestHash: revisionOf(input),
+      expectedRevision: input.expectedRevision,
+      revisionObservable: false,
+      ...(idempotencyKey == null ? {} : {idempotencyKey}),
+    }, () => this.myFiltersSaveInternal(input));
+  }
+
+  private async myFiltersSaveInternal(input: MyFiltersSaveInput): Promise<MyFiltersSaveResult> {
     if (input.mode === "update" && input.expectedIterationCount == null) {
       throw new Error("EXPECTED_ITERATION_COUNT_REQUIRED");
     }
@@ -1103,9 +1242,23 @@ export class FilterBladeSession {
     expectedRevision: string,
     expectedIterationCount: number,
     confirm: "DELETE",
+    idempotencyKey?: string,
   ): Promise<MyFiltersDeleteResult> {
     if (confirm !== "DELETE") throw new Error("CONFIRM_REQUIRED");
-    await this.requireWritable();
+    return this.runPageOperation({
+      tool: "fb_my_filters_delete",
+      requestHash: revisionOf({saveStateName, expectedRevision, expectedIterationCount}),
+      expectedRevision,
+      revisionObservable: false,
+      ...(idempotencyKey == null ? {} : {idempotencyKey}),
+    }, () => this.myFiltersDeleteInternal(saveStateName, expectedRevision, expectedIterationCount));
+  }
+
+  private async myFiltersDeleteInternal(
+    saveStateName: string,
+    expectedRevision: string,
+    expectedIterationCount: number,
+  ): Promise<MyFiltersDeleteResult> {
     await this.ensureRevision(expectedRevision, "fb_my_filters_delete");
     const list = await this.myFiltersList();
     const found = list.find((filter) => filter.saveStateName === saveStateName);
@@ -1129,8 +1282,21 @@ export class FilterBladeSession {
     return {deleted: true, backupPath};
   }
 
-  async setStrictness(level: string): Promise<{strictness: string; levels: string[]; warning: string}> {
-    await this.requireWritable();
+  async setStrictness(
+    level: string,
+    idempotencyKey?: string,
+  ): Promise<{strictness: string; levels: string[]; warning: string}> {
+    return this.runPageOperation({
+      tool: "fb_set_strictness",
+      requestHash: revisionOf({level}),
+      expectedRevision: null,
+      ...(idempotencyKey == null ? {} : {idempotencyKey}),
+    }, () => this.setStrictnessInternal(level));
+  }
+
+  private async setStrictnessInternal(
+    level: string,
+  ): Promise<{strictness: string; levels: string[]; warning: string}> {
     const result = await this.bridge.call<{ok: true; strictness: string; levels: string[]}>(
       "setStrictness",
       [level],

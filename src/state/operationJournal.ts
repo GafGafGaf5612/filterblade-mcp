@@ -17,6 +17,8 @@ export type OperationRecord = {
   requestHash: string;
   idempotencyKey: string | null;
   phase: OperationPhase;
+  /** True when the tool changes the page revision, so reconciliation can infer the outcome. */
+  revisionObservable: boolean;
   expectedRevision: string | null;
   preRevision: string;
   preSnapshotId: string | null;
@@ -31,6 +33,7 @@ export type BeginOperationInput = {
   tool: string;
   requestHash: string;
   idempotencyKey?: string | null;
+  revisionObservable?: boolean;
   expectedRevision: string | null;
   preRevision: string;
 };
@@ -109,6 +112,7 @@ export class OperationJournal {
       requestHash: input.requestHash,
       idempotencyKey: input.idempotencyKey ?? null,
       phase: "prepared",
+      revisionObservable: input.revisionObservable ?? true,
       expectedRevision: input.expectedRevision,
       preRevision: input.preRevision,
       preSnapshotId: null,
@@ -198,10 +202,19 @@ export class OperationJournal {
     for (const {file, record} of records) {
       if (isTerminal(record.phase)) continue;
       let next: OperationPhase;
-      if (currentRevision === record.preRevision) {
-        next = "rolled_back";
+      if (record.revisionObservable === false) {
+        // Cloud-only tools leave the page revision unchanged. Only an
+        // applied checkpoint proves the bridge call returned; anything
+        // earlier may or may not have reached the cloud.
+        next = record.phase === "applied"
+          ? "committed"
+          : record.phase === "prepared"
+            ? "failed"
+            : "unknown";
       } else if (record.postRevision != null && currentRevision === record.postRevision) {
         next = "committed";
+      } else if (currentRevision === record.preRevision) {
+        next = "rolled_back";
       } else {
         next = "unknown";
       }

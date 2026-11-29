@@ -62,8 +62,8 @@ function fakeSession(): {session: FilterBladeSession; calls: Call[]} {
       calls.push({method: "status", args: []});
       return status;
     },
-    async myFiltersSave(input: unknown) {
-      calls.push({method: "myFiltersSave", args: [input]});
+    async myFiltersSave(...args: unknown[]) {
+      calls.push({method: "myFiltersSave", args});
       return {saveStateName: "created-name", iterationCount: 0, revision: "sha256:cloud"};
     },
     async myFiltersDelete(...args: unknown[]) {
@@ -220,7 +220,7 @@ test("fb_my_filters_save passes create input through", async () => {
   await withClient(session, async (client) => {
     const result = await client.callTool({
       name: "fb_my_filters_save",
-      arguments: {mode: "create", name: "Test", expectedRevision: "sha256:test"},
+      arguments: {mode: "create", name: "Test", expectedRevision: "sha256:test", idempotencyKey: "save-key"},
     });
     assert.equal((result as {isError?: boolean}).isError, undefined);
     const parsed = JSON.parse(firstText(result)) as {saveStateName: string; iterationCount: number};
@@ -232,6 +232,65 @@ test("fb_my_filters_save passes create input through", async () => {
       name: "Test",
       expectedRevision: "sha256:test",
     });
+    assert.equal(call?.args[1], "save-key");
+  });
+});
+
+test("journaled state mutations forward idempotency keys", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    await client.callTool({
+      name: "fb_load_state",
+      arguments: {path: "state/x.filterBladeSaveFile", expectedRevision: "sha256:test", idempotencyKey: "load-key"},
+    });
+    await client.callTool({
+      name: "fb_revert",
+      arguments: {snapshotId: "snap-1", expectedRevision: "sha256:test", idempotencyKey: "revert-key"},
+    });
+    await client.callTool({
+      name: "fb_set_strictness",
+      arguments: {level: "Soft", idempotencyKey: "strict-key"},
+    });
+    await client.callTool({
+      name: "fb_export_all",
+      arguments: {outDir: "exports", name: "Demo", idempotencyKey: "export-key"},
+    });
+    await client.callTool({
+      name: "fb_my_filters_load",
+      arguments: {
+        saveStateName: "saved-1",
+        expectedRevision: "sha256:test",
+        expectedIterationCount: 0,
+        idempotencyKey: "cloud-load-key",
+      },
+    });
+    const byMethod = (method: string) => calls.find((call) => call.method === method);
+    assert.equal(byMethod("loadState")?.args[2] && (byMethod("loadState")!.args[2] as {idempotencyKey: string}).idempotencyKey, "load-key");
+    assert.equal(byMethod("revert")?.args[2], "revert-key");
+    assert.equal(byMethod("setStrictness")?.args[1], "strict-key");
+    assert.equal(byMethod("exportAll")?.args[1], "export-key");
+    assert.equal(
+      byMethod("myFiltersLoad")?.args[3] && (byMethod("myFiltersLoad")!.args[3] as {idempotencyKey: string}).idempotencyKey,
+      "cloud-load-key",
+    );
+  });
+});
+
+test("fb_my_filters_delete forwards an idempotency key", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_my_filters_delete",
+      arguments: {
+        saveStateName: "saved-1",
+        expectedRevision: "sha256:test",
+        expectedIterationCount: 0,
+        confirm: "DELETE",
+        idempotencyKey: "delete-key",
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    assert.equal(calls.find((call) => call.method === "myFiltersDelete")?.args[4], "delete-key");
   });
 });
 

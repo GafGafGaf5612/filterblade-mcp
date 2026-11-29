@@ -8,14 +8,17 @@ import {FilterBladeSession} from "../../src/filterblade/session.js";
 import {OperationJournal} from "../../src/state/operationJournal.js";
 import {StateStore} from "../../src/state/store.js";
 
-const refusingBridge = {
-  async call(): Promise<never> {
-    throw new Error("BRIDGE_CALLED");
-  },
-} as unknown as Bridge;
-
 test("every non-edit mutation refuses while an operation is open", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "fb-recovery-gate-"));
+  const calls: string[] = [];
+  const readOnlyBridge = {
+    async call(method: string): Promise<unknown> {
+      calls.push(method);
+      if (method === "getState") return {content: "{}"};
+      if (method === "operationState") return {busy: false, opId: null};
+      throw new Error(`UNEXPECTED_BRIDGE_CALL: ${method}`);
+    },
+  } as unknown as Bridge;
   try {
     const journal = new OperationJournal(root);
     await journal.begin({
@@ -24,7 +27,7 @@ test("every non-edit mutation refuses while an operation is open", async () => {
       expectedRevision: "sha256:a",
       preRevision: "sha256:a",
     });
-    const session = new FilterBladeSession(refusingBridge, new StateStore(root));
+    const session = new FilterBladeSession(readOnlyBridge, new StateStore(root));
     await assert.rejects(() => session.loadState("missing", "sha256:a"), /RECOVERY_REQUIRED/);
     await assert.rejects(() => session.revert("missing", "sha256:a"), /RECOVERY_REQUIRED/);
     await assert.rejects(() => session.setStrictness("Soft"), /RECOVERY_REQUIRED/);
@@ -40,6 +43,10 @@ test("every non-edit mutation refuses while an operation is open", async () => {
     await assert.rejects(
       () => session.myFiltersDelete("saved", "sha256:a", 0, "DELETE"),
       /RECOVERY_REQUIRED/,
+    );
+    assert.ok(
+      calls.every((method) => method === "getState" || method === "operationState"),
+      `unexpected mutation calls: ${calls.join(", ")}`,
     );
   } finally {
     await rm(root, {recursive: true, force: true});

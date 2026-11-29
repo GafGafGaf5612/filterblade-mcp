@@ -97,6 +97,19 @@ test("OperationJournal reconciles an applied checkpoint after restart", async ()
       preRevision: "sha256:b",
     });
     assert.deepEqual(replay.cachedResult, {ok: true});
+
+    // A successful no-op (dryRun or export) records postRevision == preRevision.
+    // The applied checkpoint must win over the pre-revision guess.
+    const noop = await restarted.begin({
+      tool: "fb_export_all",
+      requestHash: "req-noop",
+      expectedRevision: null,
+      preRevision: "sha256:b",
+    });
+    await restarted.checkpointApplied(noop.record.opId, {files: []}, "sha256:b");
+    await restarted.reconcile("sha256:b");
+    const afterNoop = await restarted.listRecent(10);
+    assert.ok(afterNoop.some((record) => record.opId === noop.record.opId && record.phase === "committed"));
   });
 });
 
@@ -139,6 +152,52 @@ test("OperationJournal marks an unverifiable operation unknown until recovery", 
     assert.equal(open[0]?.phase, "unknown");
     await journal.recover(operation.record.opId, "rolled_back");
     assert.deepEqual(await journal.listOpen(), []);
+  });
+});
+
+test("OperationJournal does not infer a cloud-only outcome from an unchanged revision", async () => {
+  await withRoot(async (root) => {
+    const journal = new OperationJournal(root);
+    const applying = await journal.begin({
+      tool: "fb_my_filters_save",
+      requestHash: "cloud-1",
+      idempotencyKey: "cloud-key-1",
+      revisionObservable: false,
+      expectedRevision: "sha256:a",
+      preRevision: "sha256:a",
+    });
+    assert.equal(applying.record.revisionObservable, false);
+    await journal.markApplying(applying.record.opId);
+    await journal.reconcile("sha256:a");
+    const open = await journal.listOpen();
+    assert.equal(open.length, 1);
+    assert.equal(open[0]?.phase, "unknown");
+    await journal.recover(applying.record.opId, "rolled_back");
+
+    const applied = await journal.begin({
+      tool: "fb_my_filters_save",
+      requestHash: "cloud-2",
+      idempotencyKey: "cloud-key-2",
+      revisionObservable: false,
+      expectedRevision: "sha256:a",
+      preRevision: "sha256:a",
+    });
+    await journal.checkpointApplied(applied.record.opId, {saveStateName: "saved"}, "sha256:a");
+    await journal.reconcile("sha256:a");
+    assert.deepEqual(await journal.listOpen(), []);
+    const recent = await journal.listRecent(10);
+    assert.ok(recent.some((record) => record.opId === applied.record.opId && record.phase === "committed"));
+
+    const prepared = await journal.begin({
+      tool: "fb_my_filters_delete",
+      requestHash: "cloud-3",
+      revisionObservable: false,
+      expectedRevision: "sha256:a",
+      preRevision: "sha256:a",
+    });
+    await journal.reconcile("sha256:a");
+    const after = await journal.listRecent(10);
+    assert.ok(after.some((record) => record.opId === prepared.record.opId && record.phase === "failed"));
   });
 });
 

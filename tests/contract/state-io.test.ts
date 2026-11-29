@@ -75,6 +75,13 @@ test("state IO contract", {skip: !enabled}, async (t) => {
       assert.equal(loaded.revision, saved.revision);
     });
 
+    await t.test("loads by idempotency key", async () => {
+      const current = await session.status();
+      const first = await session.loadState(savedFile, current.revision, {idempotencyKey: "load-key"});
+      const second = await session.loadState(savedFile, first.revision, {idempotencyKey: "load-key"});
+      assert.equal(second.revision, first.revision);
+    });
+
     await t.test("snapshots an existing target before overwriting it", async () => {
       const existing = await readSaveStateFile(savedFile);
       const existingRevision = revisionOf(existing.outer);
@@ -137,6 +144,15 @@ test("state IO contract", {skip: !enabled}, async (t) => {
       assert.ok(targetSnapshot);
       const reverted = await session.revert(targetSnapshot.id, (await session.status()).revision);
       assert.equal(reverted.revision, before.revision);
+    });
+
+    await t.test("reverts by idempotency key", async () => {
+      const snapshots = await session.listSnapshots(20);
+      const target = snapshots.find((snapshot) => snapshot.label === "pre-edit");
+      assert.ok(target);
+      const first = await session.revert(target.id, (await session.status()).revision, "revert-key");
+      const second = await session.revert(target.id, first.revision, "revert-key");
+      assert.equal(second.revision, first.revision);
     });
 
     await t.test("diff reports the changed property", async () => {

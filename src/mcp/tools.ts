@@ -255,6 +255,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       inputSchema: {
         path: z.string().min(1),
         expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
         allowBaseMismatch: z.boolean().optional(),
       },
     },
@@ -263,7 +264,10 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         session.loadState(
           args.path,
           args.expectedRevision,
-          args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch},
+          {
+            ...(args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch}),
+            ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+          },
         ),
       ),
   );
@@ -277,14 +281,18 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       inputSchema: {
         outDir: z.string().min(1).optional(),
         name: z.string().min(1).optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
       },
     },
     (args) =>
       handle(() =>
-        session.exportAll({
-          ...(args.outDir == null ? {} : {outDir: args.outDir}),
-          ...(args.name == null ? {} : {name: args.name}),
-        }),
+        session.exportAll(
+          {
+            ...(args.outDir == null ? {} : {outDir: args.outDir}),
+            ...(args.name == null ? {} : {name: args.name}),
+          },
+          args.idempotencyKey,
+        ),
       ),
   );
 
@@ -322,9 +330,10 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       inputSchema: {
         snapshotId: z.string().min(1),
         expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
       },
     },
-    (args) => handle(() => session.revert(args.snapshotId, args.expectedRevision)),
+    (args) => handle(() => session.revert(args.snapshotId, args.expectedRevision, args.idempotencyKey)),
   );
 
   server.registerTool(
@@ -355,9 +364,12 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       title: "Set strictness",
       description:
         "Switch the working strictness level. A later fb_save_state persists it; fb_export_all restores the original level.",
-      inputSchema: {level: z.string().min(1)},
+      inputSchema: {
+        level: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
     },
-    (args) => handle(() => session.setStrictness(args.level)),
+    (args) => handle(() => session.setStrictness(args.level, args.idempotencyKey)),
   );
 
   server.registerTool(
@@ -380,6 +392,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         saveStateName: z.string().min(1),
         expectedRevision: z.string().min(1),
         expectedIterationCount: z.number().int().min(0),
+        idempotencyKey: z.string().min(1).max(200).optional(),
         allowBaseMismatch: z.boolean().optional(),
       },
     },
@@ -389,7 +402,10 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           args.saveStateName,
           args.expectedRevision,
           args.expectedIterationCount,
-          args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch},
+          {
+            ...(args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch}),
+            ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+          },
         ),
       ),
   );
@@ -409,6 +425,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         tags: z.array(z.number().int()).optional(),
         expectedRevision: z.string().min(1),
         expectedIterationCount: z.number().int().min(0).optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
       },
     },
     (args) =>
@@ -431,7 +448,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
             ? {}
             : {expectedIterationCount: args.expectedIterationCount}),
         };
-        return session.myFiltersSave(input);
+        return session.myFiltersSave(input, args.idempotencyKey);
       }),
   );
 
@@ -446,6 +463,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         expectedRevision: z.string().min(1),
         expectedIterationCount: z.number().int().min(0),
         confirm: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
       },
       annotations: {destructiveHint: true},
     },
@@ -456,6 +474,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           args.expectedRevision,
           args.expectedIterationCount,
           args.confirm as "DELETE",
+          args.idempotencyKey,
         ),
       ),
   );

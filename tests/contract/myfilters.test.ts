@@ -70,9 +70,22 @@ test("my filters contract", {skip: !enabled}, async (t) => {
         isPublic: true,
         tags: [7],
         expectedRevision: current.revision,
-      });
+      }, "create-key");
       createdName = created.saveStateName;
       assert.equal(created.iterationCount, 0);
+      const replay = await session.myFiltersSave({
+        mode: "create",
+        name: "Test",
+        description: "created by the contract test",
+        isPublic: true,
+        tags: [7],
+        expectedRevision: current.revision,
+      }, "create-key");
+      assert.equal(replay.saveStateName, created.saveStateName);
+      assert.equal(
+        (await session.myFiltersList()).filter((filter) => filter.displayName === "Test").length,
+        1,
+      );
       const updated = await session.myFiltersSave({
         mode: "update",
         name: "Test",
@@ -114,9 +127,11 @@ test("my filters contract", {skip: !enabled}, async (t) => {
         () => session.myFiltersDelete("saved-1", current.revision, 0, "yes" as "DELETE"),
         /CONFIRM_REQUIRED/,
       );
-      const result = await session.myFiltersDelete("saved-1", current.revision, 0, "DELETE");
+      const result = await session.myFiltersDelete("saved-1", current.revision, 0, "DELETE", "delete-key");
       assert.equal(result.deleted, true);
       assert.ok(result.backupPath.includes("cloud-saved-1"));
+      const replay = await session.myFiltersDelete("saved-1", current.revision, 0, "DELETE", "delete-key");
+      assert.deepEqual(replay, result);
       const list = await session.myFiltersList();
       assert.equal(list.some((filter) => filter.saveStateName === "saved-1"), false);
     });
