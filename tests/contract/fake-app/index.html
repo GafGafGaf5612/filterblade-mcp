@@ -3,20 +3,111 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: []};
+  window.__testState = {jumps: [], calls: [], strictness: "Semi-Strict"};
+
+  function color(value) {
+    return value == null ? null : "rgb(" + value.slice(0, 3).join(", ") + ")";
+  }
+
+  function makeEntry(config) {
+    const values = {
+      SetTextColor: config.textColor ?? null,
+      SetBorderColor: config.borderColor ?? null,
+      SetBackgroundColor: config.backgroundColor ?? null,
+      SetFontSize: config.fontSize ?? null,
+      ShowHide: config.showHide ?? "Show"
+    };
+    return {
+      entryId: config.entryId,
+      tierTagType: config.type,
+      tierTagTier: config.tier,
+      conditional: false,
+      getDisplayName: () => config.name,
+      getDynamicValue: (ident) => values[ident] ?? null,
+      getIdentList: () => config.conditions ?? [],
+      isActive_ForUser: () => config.active,
+      getStrictnessInfo: () => config.inactiveReason ?? "",
+      isValueChanged: () => ({isChanged_SaveState: false}),
+      getAppearanceIdents: () => ["SetFontSize", "SetTextColor", "SetBorderColor", "SetBackgroundColor", "PlayAlertSound"],
+      compileFullText: () => config.raw ?? ""
+    };
+  }
+
+  const entries = [
+    makeEntry({entryId: 355, name: "Uniques Tier 1", type: "uniques", tier: "t1", active: true, showHide: "Show", textColor: ["255", "0", "0", "255"], borderColor: ["255", "0", "0", "255"], backgroundColor: ["255", "255", "255", "255"], fontSize: 45, conditions: [{ident: "Rarity", operator: "==", value: ["Unique"]}], raw: "Show # $type->uniques $tier->t1\n\tRarity Unique\n\tSetTextColor 255 0 0 255"}),
+    makeEntry({entryId: 357, name: "Uniques Tier 3", type: "uniques", tier: "t3", active: false, showHide: "Show", textColor: ["0", "240", "190", "255"], borderColor: ["0", "240", "190", "255"], backgroundColor: ["20", "20", "0", "255"], fontSize: 40, conditions: [{ident: "Rarity", operator: "==", value: ["Unique"]}], inactiveReason: "Disabled starting with Uber Plus Strict", raw: "Show # $type->uniques $tier->t3\n\tRarity Unique\n\tSetTextColor 0 240 190 255"}),
+    makeEntry({entryId: 900, name: "Gold Pile: Medium", type: "gold", tier: "stack1", active: true, showHide: "Hide", textColor: null, borderColor: null, backgroundColor: null, fontSize: null, conditions: [], raw: "Hide # $type->gold $tier->stack1"})
+  ];
+
+  const byTag = {};
+  for (const entry of entries) byTag[entry.tierTagType + ";" + entry.tierTagTier] = entry;
+
+  const options = {};
+  for (const entry of entries) {
+    options[entry.getDisplayName()] = {
+      stats: {},
+      utilStats: {
+        cName: {value: entry.getDisplayName(), isExpanded: false},
+        source: {value: "OptFileQuickSearch", isExpanded: false},
+        cVers: {value: "0.0", isExpanded: false},
+        itemTag: {value: entry.tierTagType + ";" + entry.tierTagTier, isExpanded: false}
+      }
+    };
+  }
+
+  const levels = ["Soft", "Regular", "Semi-Strict", "Strict", "Very Strict", "Uber Strict", "Uber Plus Strict"];
+  const saveState = {
+    display_name: "Test Filter",
+    is_preset: false,
+    date_modified: 1,
+    saveStateContent: JSON.stringify({
+      version: 1,
+      filterName: "test-filter",
+      strictness: {name: "Semi-Strict"},
+      style: "Normal",
+      metaData: {filterVersion: "test-filter"},
+      changeGroups: []
+    }),
+    meta_json_string: {changeCount: 0, lastGameType: "Poe2"},
+    tags: []
+  };
+
   window.gFilterBlade = {
     isLoaded: true,
     aversion: "test-1",
-    filterData: {filterEntries: [], filterEntryStyles: {}},
-    loggedGlobals: {OptionFileVersion: "test-options", OptionBasedItems: {}},
-    fileSelectionHandler: {},
-    changeStorage: {},
-    downloadScreen: {}
+    filterData: {filterEntries: entries, filterEntryStyles: {}},
+    loggedGlobals: {OptionFileVersion: "test-options", OptionBasedItems: options},
+    fileSelectionHandler: {
+      getCurrentFilterObject: function () {
+        return {
+          filterBranch: {name: "test-filter", displayName: "Test Filter", strictnessLevels: levels.map((name) => ({name}))},
+          strictness: {name: window.__testState.strictness},
+          style: {name: "Normal"},
+          fullName: "Test Filter"
+        };
+      },
+      selectFilter: async function (kind, value) {
+        if (kind === "strictness") window.__testState.strictness = value.name;
+      }
+    },
+    changeStorage: {
+      getAutoSave: function () { return saveState; },
+      getCurrentlyLoadedSaveState: function () { return null; },
+      countChanges: function () { return 0; }
+    },
+    downloadScreen: {},
+    customizeTree: {
+      jumpToEntry: function (entry) { window.__testState.jumps.push(entry.getDisplayName()); }
+    }
   };
   window.getCurrentFilterVersion = function () { return "test-filter"; };
+  window.PoeOAuthUtils = {isLoggedIn: () => true, userName: "tester", uuid: "uuid-test", token: "secret"};
   window.FilterSearch = {
-    getEntryByItem_Default: function () { return null; },
-    getEntryByTagId: function () { return null; }
+    getEntryByItem_Default: function (item) {
+      const tag = item && item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : null;
+      return tag ? byTag[tag] : null;
+    },
+    getEntryByTagId: function (tag) { return byTag[tag] ?? null; }
   };
   window.VisualEditor = function () {};
   VisualEditor.indexToFilterIdentifier = [

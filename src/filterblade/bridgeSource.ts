@@ -20,8 +20,164 @@ export const BRIDGE_SOURCE = String.raw`
     }
   }
 
+  function canonicalJson(value) {
+    if (value === null) return "null";
+    if (typeof value === "string") return JSON.stringify(value);
+    if (typeof value === "number") return Number.isFinite(value) ? JSON.stringify(value) : "null";
+    if (typeof value === "boolean") return value ? "true" : "false";
+    if (typeof value === "undefined") return "null";
+    if (typeof value === "bigint") return JSON.stringify(value.toString());
+    if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+    if (typeof value === "object") {
+      const keys = Object.keys(value).sort();
+      const parts = [];
+      for (const key of keys) {
+        if (value[key] === undefined) continue;
+        parts.push(JSON.stringify(key) + ":" + canonicalJson(value[key]));
+      }
+      return "{" + parts.join(",") + "}";
+    }
+    return "null";
+  }
+
+  async function sha256(text) {
+    const data = new TextEncoder().encode(text);
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    return "sha256:" + Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  function color(value) {
+    if (!Array.isArray(value) || value.length < 3) return null;
+    const [r, g, b, a] = value;
+    if (a == null || Number(a) === 255) return "rgb(" + r + ", " + g + ", " + b + ")";
+    return "rgba(" + r + ", " + g + ", " + b + ", " + (Number(a) / 255) + ")";
+  }
+
+  function styleOf(entry) {
+    const fontSize = entry.getDynamicValue("SetFontSize");
+    return {
+      textColor: color(entry.getDynamicValue("SetTextColor")),
+      borderColor: color(entry.getDynamicValue("SetBorderColor")),
+      backgroundColor: color(entry.getDynamicValue("SetBackgroundColor")),
+      fontSize: fontSize == null || fontSize === "" ? null : Number(fontSize)
+    };
+  }
+
+  function hasDelta(entry) {
+    const idents = typeof entry.getAppearanceIdents === "function" ? entry.getAppearanceIdents() : [];
+    return idents.some((ident) => entry.isValueChanged && entry.isValueChanged(ident).isChanged_SaveState) ||
+      !!entry.isValueChanged && !!entry.isValueChanged("ShowHide").isChanged_SaveState;
+  }
+
+  function entryFor(id) {
+    const f = app();
+    const item = f && f.loggedGlobals ? f.loggedGlobals.OptionBasedItems[id] : null;
+    const entry = item && typeof FilterSearch !== "undefined" ? FilterSearch.getEntryByItem_Default(item) : null;
+    return {item, entry};
+  }
+
   const bridge = {
     version: 1,
+
+    async status() {
+      const f = app();
+      const save = f.changeStorage.getAutoSave();
+      const current = f.fileSelectionHandler.getCurrentFilterObject();
+      return {
+        loggedIn: typeof PoeOAuthUtils !== "undefined" && PoeOAuthUtils.isLoggedIn(),
+        userName: typeof PoeOAuthUtils !== "undefined" ? (PoeOAuthUtils.userName ?? null) : null,
+        filterName: current.filterBranch.name,
+        strictness: current.strictness.name,
+        style: current.style.name,
+        changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
+        revision: await sha256(canonicalJson(save)),
+        appVersion: f.aversion ?? null,
+        filterVersion: filterVersion(),
+        optionFileVersion: f.loggedGlobals ? (f.loggedGlobals.OptionFileVersion ?? null) : null
+      };
+    },
+
+    listRules(filter) {
+      const options = app().loggedGlobals.OptionBasedItems;
+      const query = filter && filter.query ? String(filter.query).toLowerCase() : null;
+      let rules = [];
+      for (const [id, item] of Object.entries(options)) {
+        const entry = FilterSearch.getEntryByItem_Default(item);
+        if (!entry) continue;
+        const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
+        rules.push({
+          id,
+          itemTag: tag,
+          entryId: entry.entryId,
+          name: entry.getDisplayName(),
+          type: entry.tierTagType,
+          tier: entry.tierTagTier,
+          showHide: entry.getDynamicValue("ShowHide"),
+          activeAtCurrentStrictness: entry.isActive_ForUser(),
+          inactiveReason: entry.getStrictnessInfo() || null,
+          hasDelta: hasDelta(entry),
+          style: styleOf(entry)
+        });
+      }
+      if (query) rules = rules.filter((rule) => (rule.name + " " + rule.itemTag).toLowerCase().includes(query));
+      if (filter && filter.type) rules = rules.filter((rule) => rule.type === filter.type);
+      if (filter && filter.tier) rules = rules.filter((rule) => rule.tier === filter.tier);
+      if (filter && filter.activeOnly) rules = rules.filter((rule) => rule.activeAtCurrentStrictness);
+      if (filter && filter.hasDelta) rules = rules.filter((rule) => rule.hasDelta);
+      rules.sort((a, b) => a.name.localeCompare(b.name));
+      const offset = filter && filter.cursor ? Number(filter.cursor) : 0;
+      const limit = Math.max(1, Math.min(filter && filter.limit ? Number(filter.limit) : 50, 100));
+      const page = rules.slice(offset, offset + limit);
+      return {rules: page, nextCursor: offset + limit < rules.length ? String(offset + limit) : null};
+    },
+
+    getRule(id) {
+      const {item, entry} = entryFor(id);
+      if (!item || !entry) return {error: {code: "RULE_NOT_FOUND", details: {id}}};
+      const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
+      const idents = entry.getIdentList();
+      const conditions = idents.map((ident) => {
+        if (typeof ident !== "string") return ident;
+        return {
+          ident,
+          operator: entry.get_Opera ? entry.get_Opera(ident) : "==",
+          value: entry.getDynamicValue(ident)
+        };
+      });
+      return {
+        id,
+        itemTag: tag,
+        entryId: entry.entryId,
+        name: entry.getDisplayName(),
+        type: entry.tierTagType,
+        tier: entry.tierTagTier,
+        showHide: entry.getDynamicValue("ShowHide"),
+        activeAtCurrentStrictness: entry.isActive_ForUser(),
+        inactiveReason: entry.getStrictnessInfo() || null,
+        hasDelta: hasDelta(entry),
+        style: styleOf(entry),
+        baseStyle: styleOf(entry),
+        conditions,
+        raw: entry.compileFullText(false, "filter"),
+        delta: []
+      };
+    },
+
+    openRule(id) {
+      const {item, entry} = entryFor(id);
+      if (!item || !entry) return {error: {code: "RULE_NOT_FOUND", details: {id}}};
+      app().customizeTree.jumpToEntry(entry, item);
+      return {ok: true};
+    },
+
+    async setStrictness(level) {
+      const f = app();
+      const levels = f.fileSelectionHandler.getCurrentFilterObject().filterBranch.strictnessLevels;
+      const target = levels.find((candidate) => candidate.name === level);
+      if (!target) return {error: {code: "STRICTNESS_NOT_FOUND", details: {level, levels: levels.map((candidate) => candidate.name)}}};
+      await f.fileSelectionHandler.selectFilter("strictness", target);
+      return {ok: true, strictness: level, levels: levels.map((candidate) => candidate.name)};
+    },
 
     selfCheck() {
       const missing = [];
