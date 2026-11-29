@@ -1,9 +1,9 @@
 node_modules/
 dist/
-state/
-filters/
-.data/
+/state/
+/filters/
+/.data/
 .env
 *.log
-spike-out/
+/spike-out/
 .superpowers/
