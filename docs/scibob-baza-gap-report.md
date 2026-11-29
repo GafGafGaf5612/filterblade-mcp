@@ -1,7 +1,7 @@
 # `scibob baza` gap report
 
 Date: 2026-11-29
-Scope: Stage A MCP against a real 1.6 MB user filter. No Stage B-D implementation.
+Scope: Stage A MCP against a real 1.6 MB user filter. Stage B1 read-model is implemented; write stages B2-D3 are not.
 
 ## 1. Filter shape
 
@@ -152,7 +152,22 @@ allowed to differ and compare semantic content instead of exact bytes.
 `Target` changes and `ConditionalEntryPriorityIndex` changes (281 of them). Stage A treats
 only flat catalog rules and cannot list sections, move a rule, or change priority.
 
-## 4. Proposed Stage B: appearance and stable ids
+## 4. Stage B: appearance and stable ids
+
+### B1 implemented: read-only full catalog
+
+- `fb_list_entries` reads all entry kinds by stable `entryId`, with `kind`, `conditional`,
+  `active`, `priority`, `section`, `styleCombo`, `hasDelta`, `capabilities`, effective style,
+  sound, effect, minimap, and `DisableDropSound`. On this filter it returns 1,575 entries:
+  511 catalog, 284 custom, 47 tier, 64 section, 615 filler, 54 comment.
+- `fb_get_entry` returns structured conditions and raw text for any entry.
+- `fb_resolve_entry` returns every name match and marks duplicates as ambiguous.
+- The Node catalog caches summaries per revision; cursors are revision-bound and return
+  `CURSOR_STALE` after a manual edit.
+- Writes remain Stage A only (text/border/background color, font size, Show/Hide on catalog
+  rules).
+
+### B2-D3 proposed
 
 Extend the existing rule tools rather than add parallel ones.
 
@@ -335,6 +350,7 @@ Return the 64 section entries and their waypoints; move a rule by `Target` and r
 ## 8. Suggested order
 
 1. Stage B stable ids + full appearance read/write + clearing + style combo handling.
+   - B1 read-only catalog: implemented.
 2. Stage C tier lists and BTM.
 3. Stage D custom rules, conditions, sections, and ordering.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud

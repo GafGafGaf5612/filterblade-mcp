@@ -1,6 +1,6 @@
 ---
 name: poe2-lootfilter
-description: Edit Path of Exile 2 loot filters through a live FilterBlade session with the filterblade MCP server. Use for rule colors, font sizes, Show/Hide, diffs, snapshots, revert, exporting all strictnesses, and explicit My Filters cloud saves.
+description: Edit Path of Exile 2 loot filters through a live FilterBlade session with the filterblade MCP server. Use for reading the full entry catalog, rule colors, font sizes, Show/Hide, diffs, snapshots, revert, exporting all strictnesses, and explicit My Filters cloud saves.
 ---
 
 # PoE2 loot filter through FilterBlade
@@ -12,7 +12,8 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 - In OpenCode Code Mode, tools are grouped under the server name: `tools.filterblade.fb_status(...)`, `tools.filterblade.fb_edit_rules(...)`, and so on.
 - In clients without Code Mode, call the same tools directly by name: `fb_status`, `fb_edit_rules`, and so on.
 - Stage A tools: `fb_status`, `fb_open`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
-- Stage A edits: text color, border color, background color, font size, and Show/Hide visibility. Sounds, effects, minimap icons, DisableDropSound, global styles, tier lists, and custom rules are later stages. Do not claim they work or fake them with direct file edits.
+- Full read-only entry catalog: `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`. They cover catalog, custom, tier, section, filler, and comment entries by stable `entryId`, including conditions, style subscriptions, sound, effect, minimap, and `DisableDropSound`. Use them for inspection even though writes are still Stage A only.
+- Stage A edits: text color, border color, background color, font size, and Show/Hide visibility. Sounds, effects, minimap icons, DisableDropSound, global styles, tier lists, and custom-rule edits are later stages. Do not claim they work or fake them with direct file edits.
 
 ## Mandatory workflow
 
@@ -36,6 +37,13 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 - Batch related edits into one `fb_edit_rules` call so they share one revision and one rollback boundary.
 - Do not add `allowInactive: true` unless the user explicitly agrees after you explain that FilterBlade may drop the change on reload. Prefer switching strictness with `fb_set_strictness`.
 - `fb_set_strictness` changes the working level. A later `fb_save_state` persists it; `fb_export_all` restores the original working level.
+
+## Entry catalog
+
+- `fb_list_entries` is the complete read model. Use `kind`, `section`, `hasSound`, `hasEffect`, `hasMinimap`, `hasDelta`, and `disableDropSound` filters instead of guessing names.
+- `fb_get_entry` takes the stable `entryId`, not a display name. It returns conditions, raw text, style, section, and appearance.
+- Call `fb_resolve_entry` before referring to a rule by name. If `ambiguous` is true, show the candidates and ask; never choose the first match.
+- Stage A writes still accept only catalog rule ids. A name or `entryId` that appears only in the full catalog is read-only until a later stage.
 
 ## Errors and stop conditions
 

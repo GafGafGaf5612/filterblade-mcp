@@ -124,8 +124,11 @@ The server does not install files into the game folder automatically.
 |---|---|
 | `fb_status` | Browser, login, filter, strictness, revision, checkpoint, unsaved state, at-risk rules |
 | `fb_open` | Focus the page and re-inject the bridge; optionally open a rule |
-| `fb_list_rules` | Search and page through rules with activity and style |
-| `fb_get_rule` | Conditions, effective style, delta flag, raw entry |
+| `fb_list_entries` | Read all entry kinds with stable ids, appearance, section, style subscription, and revision-bound cursors |
+| `fb_get_entry` | Read one entry by stable `entryId`, including conditions and raw text |
+| `fb_resolve_entry` | Resolve a display name to all matching `entryId` candidates without choosing one |
+| `fb_list_rules` | Search and page through catalog rules with activity and style |
+| `fb_get_rule` | Conditions, effective style, delta flag, raw entry for a catalog rule |
 | `fb_edit_rules` | Batch color, font-size, and Show/Hide edits; supports `dryRun` |
 | `fb_diff` | Structured and text diff against the last mutation base or a snapshot |
 | `fb_save_state` | Write and verify the local checkpoint |
