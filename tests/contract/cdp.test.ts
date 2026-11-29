@@ -32,6 +32,8 @@ test("evaluates in a real Chrome page", {skip: !enabled}, async () => {
     const target = await selectPageTarget(`http://127.0.0.1:${launched.port}`, "about:blank");
     cdp = await CdpConnection.connect(target.webSocketDebuggerUrl);
     assert.equal(await cdp.evaluate("1+1"), 2);
+    assert.ok(launched.port > 0);
+    assert.equal(await cdp.evaluate("navigator.webdriver"), false);
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {spawn} from "node:child_process";
@@ -52,6 +53,18 @@ export async function readDevToolsPort(profileDir: string): Promise<{port: numbe
   return {port, browserWsPath: pathLine};
 }
 
+async function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
 async function isPortReachable(port: number): Promise<boolean> {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
@@ -73,7 +86,9 @@ export async function launchChrome(options: {
   const portFile = path.join(options.profileDir, "DevToolsActivePort");
   const previousPortFile = await fsp.readFile(portFile, "utf8").catch(() => null);
   const startedAt = Date.now();
-  const port = options.port ?? 0;
+  // Port 0 makes Chrome set navigator.webdriver=true, which breaks Cloudflare
+  // Turnstile on the PoE OAuth page. Pick a free explicit port instead.
+  const port = options.port != null && options.port > 0 ? options.port : await findFreePort();
   const args = [
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${options.profileDir}`,
@@ -92,16 +107,17 @@ export async function launchChrome(options: {
 
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
+    let stale = false;
     try {
       const text = await fsp.readFile(portFile, "utf8");
       const info = await fsp.stat(portFile);
-      const stale = previousPortFile === text && info.mtimeMs < startedAt - 1000;
-      if (!stale) {
-        const {port: actualPort} = await readDevToolsPort(options.profileDir);
-        if (await isPortReachable(actualPort)) return {pid, port: actualPort};
-      }
+      stale = previousPortFile === text && info.mtimeMs < startedAt - 1000;
     } catch {
-      // the file is not there yet
+      // a fixed port may not write the file immediately, or at all
+    }
+    if (!stale) {
+      const actualPort = (await readDevToolsPort(options.profileDir).catch(() => ({port}))).port;
+      if (actualPort === port && (await isPortReachable(port))) return {pid, port};
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
