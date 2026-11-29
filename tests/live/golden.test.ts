@@ -65,6 +65,7 @@ test("live FilterBlade", {skip: !live}, async (t) => {
     await t.test("self-test verifies the golden fixture and records the fingerprint", async () => {
       const result = await session.selfTest();
       assert.equal(result.ok, true, result.reason);
+      assert.equal(result.goldenCompared, true);
       assert.equal(result.exportedHashes.length, 7);
       assert.deepEqual(result.exportedHashes, result.expectedHashes);
       assert.equal(result.restored, true, result.warnings?.join("; "));

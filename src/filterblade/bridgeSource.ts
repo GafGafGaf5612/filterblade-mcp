@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 6;
-export const BRIDGE_GLOBAL = "__fbBridge_v6";
+export const BRIDGE_VERSION = 7;
+export const BRIDGE_GLOBAL = "__fbBridge_v7";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -594,19 +594,34 @@ export const BRIDGE_SOURCE = String.raw`
       if (!f) missing.push("gFilterBlade");
       if (!f || !f.isLoaded) missing.push("gFilterBlade.isLoaded");
       if (!f || !f.fileSelectionHandler) missing.push("gFilterBlade.fileSelectionHandler");
+      if (f && f.fileSelectionHandler && typeof f.fileSelectionHandler.handleCustomFile !== "function") {
+        missing.push("gFilterBlade.fileSelectionHandler.handleCustomFile");
+      }
+      if (f && f.fileSelectionHandler && typeof f.fileSelectionHandler.selectFilter !== "function") {
+        missing.push("gFilterBlade.fileSelectionHandler.selectFilter");
+      }
       if (!f || !f.changeStorage) missing.push("gFilterBlade.changeStorage");
+      if (f && f.changeStorage && typeof f.changeStorage.getAutoSave !== "function") {
+        missing.push("gFilterBlade.changeStorage.getAutoSave");
+      }
       if (!f || !f.filterData) missing.push("gFilterBlade.filterData");
       if (!f || !f.downloadScreen) missing.push("gFilterBlade.downloadScreen");
       if (typeof FilterSearch === "undefined") missing.push("FilterSearch");
       if (typeof FilterSearch !== "undefined" && typeof FilterSearch.getEntryByItem_Default !== "function") {
         missing.push("FilterSearch.getEntryByItem_Default");
       }
+      if (typeof FilterSearch !== "undefined" && typeof FilterSearch.getEntryByTagId !== "function") {
+        missing.push("FilterSearch.getEntryByTagId");
+      }
       if (typeof VisualEditor === "undefined") missing.push("VisualEditor");
       if (typeof VisualEditor !== "undefined") {
         if (!Array.isArray(VisualEditor.indexToFilterIdentifier) ||
             VisualEditor.indexToFilterIdentifier.length !== expectedIdents.length ||
-            expectedIdents.some((ident) => !VisualEditor.indexToFilterIdentifier.includes(ident))) {
+            expectedIdents.some((ident, index) => VisualEditor.indexToFilterIdentifier[index] !== ident)) {
           missing.push("VisualEditor.indexToFilterIdentifier");
+        }
+        if (!VisualEditor.prototype || typeof VisualEditor.prototype.set_Value !== "function") {
+          missing.push("VisualEditor.prototype.set_Value");
         }
       }
       if (!f || !f.loggedGlobals || !f.loggedGlobals.OptionBasedItems) {
@@ -633,6 +648,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v6 = bridge;
+  window.__fbBridge_v7 = bridge;
 })();
 `;

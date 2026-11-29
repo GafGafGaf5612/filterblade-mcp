@@ -22,6 +22,7 @@ export type SelfTestResult = {
   exportedHashes: string[];
   expectedHashes: string[];
   restored: boolean;
+  goldenCompared?: boolean;
   warnings?: string[];
   reason?: string;
 };

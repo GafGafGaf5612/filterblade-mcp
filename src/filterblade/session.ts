@@ -206,6 +206,7 @@ export class FilterBladeSession {
     if (this.options.tabCheck) {
       const count = await this.options.tabCheck();
       if (count > 1) throw new Error(`MULTIPLE_APP_TABS: found ${count} FilterBlade tabs`);
+      if (count === 0) throw new Error("FILTERBLADE_NOT_LOADED: no FilterBlade tab with the expected origin");
     }
   }
 
@@ -562,6 +563,8 @@ export class FilterBladeSession {
     let before: unknown = null;
     let hadBeforeState = false;
     let restored = false;
+    let goldenCompared = false;
+    let shouldRecord = false;
     let expectedHashes: string[] = [];
     let exportedHashes: string[] = [];
     let fingerprintValue = "";
@@ -603,18 +606,22 @@ export class FilterBladeSession {
         const fixtureVersion = saveStateFilterVersion(fixture);
         const siteStatus = await this.status();
         const compareGolden = fixtureVersion == null || fixtureVersion === siteStatus.filterVersion;
+        goldenCompared = compareGolden;
         if (!compareGolden) {
           warnings.push(
-            `golden baseline stale: fixture ${fixtureVersion}, site ${siteStatus.filterVersion}; hashes not compared`,
+            `golden baseline stale: fixture ${fixtureVersion}, site ${siteStatus.filterVersion}; run npm.cmd run golden:update`,
           );
         }
         outDir = path.join(this.store.root, ".data", `self-test-${process.pid}-${Date.now()}`);
-        await this.loadStateInternal(
+        const loaded = await this.loadStateInternal(
           GOLDEN_SAVE_STATE,
           siteStatus.revision,
           compareGolden ? {} : {allowBaseMismatch: true},
           true,
         );
+        if (loaded.warnings.length > 0) {
+          warnings.push(...loaded.warnings);
+        }
         const exported = await this.exportAllInternal(
           {outDir, name: GOLDEN_BASE_NAME},
           "fb_self_test",
@@ -622,7 +629,16 @@ export class FilterBladeSession {
         );
         const comparison = compareGoldenFiles(exported.files, expectedHashes);
         exportedHashes = comparison.exportedHashes;
-        if (compareGolden && !comparison.ok) {
+        if (!compareGolden) {
+          result = {
+            ok: false,
+            fingerprint: fingerprint.value,
+            exportedHashes,
+            expectedHashes: comparison.expectedHashes,
+            restored: false,
+            reason: `GOLDEN_BASELINE_STALE: fixture ${fixtureVersion}, site ${siteStatus.filterVersion}`,
+          };
+        } else if (!comparison.ok) {
           result = {
             ok: false,
             fingerprint: fingerprint.value,
@@ -648,7 +664,12 @@ export class FilterBladeSession {
               edits: [
                 {
                   id: "Uniques Tier 1",
-                  style: {textColor: "rgb(255, 215, 0)"},
+                  style: {
+                    textColor: "rgb(255, 215, 0)",
+                    borderColor: "rgb(0, 255, 0)",
+                    backgroundColor: "rgb(0, 0, 0)",
+                    fontSize: 30,
+                  },
                   visibility: "Hide",
                 },
               ],
@@ -656,17 +677,23 @@ export class FilterBladeSession {
             true,
           );
           const rule = await this.getRule("Uniques Tier 1");
-          if (rule.style.textColor !== "rgb(255, 215, 0)" || rule.showHide !== "Hide") {
+          const editOk =
+            rule.style.textColor === "rgb(255, 215, 0)" &&
+            rule.style.borderColor === "rgb(0, 255, 0)" &&
+            rule.style.backgroundColor === "rgb(0, 0, 0)" &&
+            rule.style.fontSize === 30 &&
+            rule.showHide === "Hide";
+          if (!editOk) {
             result = {
               ok: false,
               fingerprint: fingerprint.value,
               exportedHashes,
               expectedHashes: comparison.expectedHashes,
               restored: false,
-              reason: `EDIT_CHECK_FAILED: textColor=${rule.style.textColor}, showHide=${rule.showHide}`,
+              reason: `EDIT_CHECK_FAILED: ${JSON.stringify(rule.style)} showHide=${rule.showHide}`,
             };
           } else {
-            await recordVerifiedFingerprint(this.store.root, fingerprint.value);
+            shouldRecord = true;
             result = {
               ok: true,
               fingerprint: fingerprint.value,
@@ -694,6 +721,15 @@ export class FilterBladeSession {
       if (outDir) await rm(outDir, {recursive: true, force: true}).catch(() => undefined);
       if (isSaveState(before)) {
         try {
+          const current = await this.getState();
+          if (isSaveState(current) && contentRevision(current) !== contentRevision(before)) {
+            const currentRevision = (await this.status()).revision;
+            await this.store.saveSnapshot(current, {
+              label: "pre-self-test-restore",
+              tool: "fb_self_test",
+              parentRevision: currentRevision,
+            });
+          }
           const currentRevision = (await this.status()).revision;
           const raw = await this.bridge.call<{revision: string} | BridgeError>(
             "loadState",
@@ -701,13 +737,19 @@ export class FilterBladeSession {
             120_000,
           );
           unwrap(raw);
-          await this.store.writeCurrent(before);
-          await this.store.saveSnapshot(before, {
-            label: "post-self-test-restore",
-            tool: "fb_self_test",
-            parentRevision: null,
-          });
-          restored = true;
+          const restoredState = await this.getState();
+          restored =
+            isSaveState(restoredState) && contentRevision(restoredState) === contentRevision(before);
+          if (!restored) {
+            warnings.push("restored content does not match the pre-test state");
+          } else {
+            await this.store.writeCurrent(before);
+            await this.store.saveSnapshot(before, {
+              label: "post-self-test-restore",
+              tool: "fb_self_test",
+              parentRevision: null,
+            });
+          }
         } catch (error) {
           warnings.push(`restore failed: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -729,9 +771,21 @@ export class FilterBladeSession {
           reason: `SELF_TEST_RESTORE_FAILED: ${warnings.join("; ") || "unknown"}`,
         };
       }
+      if (result.ok && shouldRecord && (!hadBeforeState || restored)) {
+        try {
+          await recordVerifiedFingerprint(this.store.root, fingerprintValue);
+        } catch (error) {
+          result = {
+            ...result,
+            ok: false,
+            reason: `VERIFY_RECORD_FAILED: ${error instanceof Error ? error.message : String(error)}`,
+          };
+        }
+      }
       result = {
         ...result,
         restored,
+        goldenCompared,
         ...(warnings.length > 0 ? {warnings} : {}),
       };
     }
@@ -806,7 +860,11 @@ export class FilterBladeSession {
     this.lastMutationBaseRevision = pre.revision;
 
     const loaded = await this.unwrapBridge<{revision: string; changeCount: number; saveState: unknown}>(
-      await this.bridge.call("myFiltersLoad", [saveStateName, expectedRevision], 120_000),
+      await this.bridge.call(
+        "loadState",
+        [JSON.stringify(found.saveState), expectedRevision],
+        120_000,
+      ),
       "fb_my_filters_load",
       expectedRevision,
     );

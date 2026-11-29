@@ -52,6 +52,17 @@ export async function readDevToolsPort(profileDir: string): Promise<{port: numbe
   return {port, browserWsPath: pathLine};
 }
 
+async function isPortReachable(port: number): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+      signal: AbortSignal.timeout(1000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function launchChrome(options: {
   profileDir: string;
   url: string;
@@ -59,6 +70,9 @@ export async function launchChrome(options: {
 }): Promise<{pid: number; port: number}> {
   const chrome = findChrome();
   await fsp.mkdir(options.profileDir, {recursive: true});
+  const portFile = path.join(options.profileDir, "DevToolsActivePort");
+  const previousPortFile = await fsp.readFile(portFile, "utf8").catch(() => null);
+  const startedAt = Date.now();
   const port = options.port ?? 0;
   const args = [
     `--remote-debugging-port=${port}`,
@@ -79,18 +93,26 @@ export async function launchChrome(options: {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     try {
-      const {port: actualPort} = await readDevToolsPort(options.profileDir);
-      return {pid, port: actualPort};
+      const text = await fsp.readFile(portFile, "utf8");
+      const info = await fsp.stat(portFile);
+      const stale = previousPortFile === text && info.mtimeMs < startedAt - 1000;
+      if (!stale) {
+        const {port: actualPort} = await readDevToolsPort(options.profileDir);
+        if (await isPortReachable(actualPort)) return {pid, port: actualPort};
+      }
     } catch {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // the file is not there yet
     }
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
   try {
     process.kill(pid, "SIGKILL");
   } catch {
     // the child already exited or is not signalable
   }
-  throw new Error("BROWSER_START_FAILED: DevToolsActivePort did not appear within 15s");
+  throw new Error(
+    `BROWSER_START_FAILED: DevToolsActivePort did not become live within 15s for ${options.profileDir}; close Chrome using that profile and retry`,
+  );
 }
 
 export function assertSingleAppTab(targets: Array<{url: string}>): void {

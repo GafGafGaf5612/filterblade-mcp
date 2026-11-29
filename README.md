@@ -61,7 +61,7 @@ Use `npm.cmd` in PowerShell if the `npm` shim is blocked by execution policy.
         "command": ["node", "dist/mcp/server.js"],
         "cwd": ".",
         "protocol": "legacy",
-        "timeout": {"startup": 135000}
+        "timeout": {"startup": 140000}
       }
     }
   }
@@ -83,11 +83,16 @@ In OpenCode, config changes apply live; use `/reload` if the server does not app
 1. Start the server through OpenCode, or run `npm.cmd start` in a terminal.
 2. Call `fb_status`. The first call launches a visible Chrome window with a dedicated profile at `%LOCALAPPDATA%\poe2-filter-agent\chrome-profile` and opens `https://www.filterblade.xyz/?game=Poe2`.
 3. Log in with PoE OAuth manually in that window.
-4. Call `fb_self_test` once. It checks the bridge symbols, loads the golden fixture, exports all seven strictnesses, compares hashes, applies a color and visibility edit check, restores the previous state when possible, and records the app fingerprint in `state/verified-fingerprints.json`. Until verification succeeds, every state-changing operation is blocked with `APP_CHANGED_UNVERIFIED`.
-5. Load your working filter:
+4. Call `fb_self_test` once. It checks the bridge symbols, loads the golden fixture, exports all seven strictnesses, compares hashes, applies a color/border/background/font/visibility edit check, restores the previous state, verifies the restored content, and only then records the app fingerprint in `state/verified-fingerprints.json`. Until verification succeeds, every state-changing operation is blocked with `APP_CHANGED_UNVERIFIED`.
+5. If FilterBlade bumps its filter version, self-test returns `GOLDEN_BASELINE_STALE` and does not record the new fingerprint. Regenerate the baseline with `FILTERBLADE_LIVE=1` and `FILTERBLADE_CDP_PORT` set:
+   ```powershell
+   $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<port from fb_status>"; npm.cmd run golden:update
+   ```
+   Then run `fb_self_test` again.
+6. Load your working filter:
    - local file: `fb_load_state` with the save file and the current `expectedRevision`;
    - cloud copy: `fb_my_filters_list`, then `fb_my_filters_load`.
-6. Ask the agent for edits. Review with `fb_diff`, persist with `fb_save_state`, and generate game files with `fb_export_all`.
+7. Ask the agent for edits. Review with `fb_diff`, persist with `fb_save_state`, and generate game files with `fb_export_all`.
 
 The browser is detached and is not killed when the MCP server exits. You can keep editing by hand in the same window.
 
