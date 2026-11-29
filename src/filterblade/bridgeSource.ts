@@ -150,6 +150,33 @@ export const BRIDGE_SOURCE = String.raw`
       return app().changeStorage.getAutoSave();
     },
 
+    saveState() {
+      return app().changeStorage.getAutoSave();
+    },
+
+    async loadState(json) {
+      const f = app();
+      try {
+        if (f.changeStorage.setCurrentlyActiveSaveState) {
+          f.changeStorage.setCurrentlyActiveSaveState(null);
+        }
+        await f.fileSelectionHandler.handleCustomFile(json, "saveFile");
+      } catch (error) {
+        return {error: {code: "STATE_INVALID", message: String(error && error.message ? error.message : error)}};
+      }
+      const started = Date.now();
+      while (Date.now() - started < 20000) {
+        if (!f.changeStorage.isCurrentlyLoadingSaveState) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const save = f.changeStorage.getAutoSave();
+      return {
+        revision: await sha256(canonicalJson(save)),
+        changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
+        saveState: save
+      };
+    },
+
     async applyEdits(edits, options) {
       const f = app();
       if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {

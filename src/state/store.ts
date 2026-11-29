@@ -42,6 +42,14 @@ export class StateStore {
     this.currentPath = path.join(this.stateDir, "current.filterBladeSaveFile");
   }
 
+  get root(): string {
+    return this.projectRoot;
+  }
+
+  get currentFile(): string {
+    return this.currentPath;
+  }
+
   private async ensureDirs(): Promise<void> {
     await fs.mkdir(this.snapshotsDir, {recursive: true});
   }

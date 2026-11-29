@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false};
+  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, dropOnLoad: false};
 
   function makeEntry(config) {
     const values = {
@@ -167,6 +167,17 @@
       handleCustomFile: async function (raw, kind) {
         if (kind !== "saveFile") throw new Error("unsupported file kind");
         saveState = JSON.parse(raw);
+        if (window.__testState.dropOnLoad) {
+          const content = JSON.parse(saveState.saveStateContent);
+          for (const group of content.changeGroups || []) {
+            if (group.groupChanges && group.groupChanges.length > 0) {
+              group.groupChanges.pop();
+              break;
+            }
+          }
+          saveState.saveStateContent = JSON.stringify(content);
+          saveState.meta_json_string.changeCount = (content.changeGroups || []).reduce((sum, group) => sum + (group.groupChanges ? group.groupChanges.length : 0), 0);
+        }
         resetEntries();
         applyContent();
         window.__testState.changes = [];

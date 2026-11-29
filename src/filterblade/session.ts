@@ -1,5 +1,13 @@
+import {assertInsideProject} from "../core/paths.js";
 import {revisionOf} from "../core/revision.js";
-import type {StateStore} from "../state/store.js";
+import type {SnapshotMeta, StateStore} from "../state/store.js";
+import {diffSaveStates, textDiffOfChanges} from "./diff.js";
+import {
+  readSaveStateFile,
+  saveStateChangeCount,
+  saveStateFilterVersion,
+  writeSaveStateFile,
+} from "./stateIO.js";
 import type {Bridge, Fingerprint} from "./bridge.js";
 import type {FingerprintGate} from "./fingerprint.js";
 import type {
@@ -49,6 +57,24 @@ function unwrapData<T>(value: unknown): T {
   return value as T;
 }
 
+function changeCountOf(state: unknown): number {
+  if (state == null || typeof state !== "object") return 0;
+  const meta = (state as {meta_json_string?: unknown}).meta_json_string;
+  if (meta != null && typeof meta === "object") {
+    const count = (meta as {changeCount?: unknown}).changeCount;
+    if (typeof count === "number" && Number.isFinite(count)) return count;
+  }
+  try {
+    return saveStateChangeCount({
+      raw: JSON.stringify(state),
+      outer: state as Record<string, unknown>,
+      content: JSON.parse((state as {saveStateContent?: string}).saveStateContent ?? "{}") as Record<string, unknown>,
+    });
+  } catch {
+    return 0;
+  }
+}
+
 function strictnessFromSaveState(current: unknown): string | null {
   if (current == null || typeof current !== "object") return null;
   const content = (current as {saveStateContent?: unknown}).saveStateContent;
@@ -71,6 +97,8 @@ export type SessionOptions = {
 };
 
 export class FilterBladeSession {
+  private lastMutationBaseRevision: string | null = null;
+
   constructor(
     private readonly bridge: Bridge,
     private readonly store: StateStore,
@@ -164,6 +192,7 @@ export class FilterBladeSession {
       tool: "fb_edit_rules",
       parentRevision: null,
     });
+    this.lastMutationBaseRevision = pre.revision;
 
     const raw = await this.bridge.call<
       | {data: {beforeRevision: string; revision: string; changes: ChangeDiff[]; dryRun: boolean; saveState: unknown}}
@@ -201,6 +230,137 @@ export class FilterBladeSession {
     });
     await this.store.writeCurrent(data.saveState);
     return {revision: data.revision, changes: data.changes, snapshot: post.id, dryRun: false};
+  }
+
+  async saveState(path?: string): Promise<{path: string; revision: string; changeCount: number; roundTrip: "ok"}> {
+    const state = await this.getState();
+    const revision = revisionOf(state);
+    const target = path ? assertInsideProject(this.store.root, path) : this.store.currentFile;
+    await this.store.writeCurrent(state);
+    if (target !== this.store.currentFile) await writeSaveStateFile(target, state);
+    await this.store.saveSnapshot(state, {
+      label: "save-state",
+      tool: "fb_save_state",
+      parentRevision: null,
+    });
+    const reparsed = await readSaveStateFile(target);
+    if (revisionOf(reparsed.outer) !== revision) throw new Error("ROUNDTRIP_FAILED");
+    return {path: target, revision, changeCount: changeCountOf(state), roundTrip: "ok"};
+  }
+
+  async loadState(
+    path: string,
+    expectedRevision: string,
+    opts: {allowBaseMismatch?: boolean} = {},
+  ): Promise<{revision: string; changeCount: number; warnings: string[]}> {
+    const parsed = await readSaveStateFile(assertInsideProject(this.store.root, path));
+    const before = await this.status();
+    if (before.revision !== expectedRevision) {
+      const current = await this.getState();
+      await this.store.saveSnapshot(current, {
+        label: `human@${new Date().toISOString()}`,
+        tool: "fb_load_state",
+        parentRevision: expectedRevision,
+      });
+      throw new Error("STATE_CHANGED");
+    }
+
+    const warnings: string[] = [];
+    const baseVersion = saveStateFilterVersion(parsed);
+    if (baseVersion != null && baseVersion !== before.filterVersion) {
+      if (!opts.allowBaseMismatch) {
+        throw new Error(`STATE_BASE_MISMATCH: file ${baseVersion}, site ${before.filterVersion}`);
+      }
+      warnings.push(`base version mismatch: file ${baseVersion}, site ${before.filterVersion}`);
+    }
+
+    const current = await this.getState();
+    const preLoad = await this.store.saveSnapshot(current, {
+      label: "pre-load",
+      tool: "fb_load_state",
+      parentRevision: expectedRevision,
+    });
+    this.lastMutationBaseRevision = preLoad.revision;
+
+    const raw = await this.bridge.call<{revision: string; changeCount: number} | BridgeError>("loadState", [
+      parsed.raw,
+    ]);
+    unwrap(raw);
+    const after = await this.status();
+    if (after.changeCount < before.changeCount) {
+      warnings.push(`dropped changes: before ${before.changeCount}, after ${after.changeCount}`);
+    }
+    await this.store.writeCurrent(parsed.outer);
+    return {revision: after.revision, changeCount: after.changeCount, warnings};
+  }
+
+  async listSnapshots(limit?: number): Promise<SnapshotMeta[]> {
+    return this.store.listSnapshots(limit);
+  }
+
+  async diff(input: {fromSnapshotId?: string} = {}): Promise<{
+    fromRevision: string;
+    toRevision: string;
+    changes: ChangeDiff[];
+    textDiff: string;
+  }> {
+    let from: unknown;
+    if (input.fromSnapshotId) {
+      from = await this.store.readSnapshot(input.fromSnapshotId);
+    } else if (this.lastMutationBaseRevision) {
+      const base = (await this.store.listSnapshots()).find(
+        (snapshot) => snapshot.revision === this.lastMutationBaseRevision,
+      );
+      if (!base) throw new Error("SNAPSHOT_NOT_FOUND");
+      from = await this.store.readSnapshot(base.id);
+    } else {
+      const latest = (await this.store.listSnapshots(1))[0];
+      if (!latest) throw new Error("SNAPSHOT_NOT_FOUND");
+      from = await this.store.readSnapshot(latest.id);
+    }
+    const to = await this.getState();
+    const changes = diffSaveStates(from, to);
+    return {
+      fromRevision: revisionOf(from),
+      toRevision: revisionOf(to),
+      changes,
+      textDiff: textDiffOfChanges(changes),
+    };
+  }
+
+  async revert(
+    snapshotId: string,
+    expectedRevision: string,
+  ): Promise<{revision: string; changeCount: number; diff: ChangeDiff[]}> {
+    const snapshot = await this.store.readSnapshot(snapshotId);
+    const before = await this.status();
+    if (before.revision !== expectedRevision) {
+      const current = await this.getState();
+      await this.store.saveSnapshot(current, {
+        label: `human@${new Date().toISOString()}`,
+        tool: "fb_revert",
+        parentRevision: expectedRevision,
+      });
+      throw new Error("STATE_CHANGED");
+    }
+    const current = await this.getState();
+    const preRevert = await this.store.saveSnapshot(current, {
+      label: "pre-revert",
+      tool: "fb_revert",
+      parentRevision: expectedRevision,
+    });
+    this.lastMutationBaseRevision = preRevert.revision;
+    const raw = await this.bridge.call<{revision: string; changeCount: number} | BridgeError>("loadState", [
+      JSON.stringify(snapshot),
+    ]);
+    unwrap(raw);
+    const after = await this.status();
+    await this.store.writeCurrent(snapshot);
+    return {
+      revision: after.revision,
+      changeCount: after.changeCount,
+      diff: diffSaveStates(current, snapshot),
+    };
   }
 
   async setStrictness(level: string): Promise<{strictness: string; levels: string[]; warning: string}> {
