@@ -63,6 +63,18 @@ test("bridge contract", {skip: !enabled}, async (t) => {
       await cdp!.evaluate("window.VisualEditor = window.__savedVE");
     });
 
+    await t.test("fingerprint ignores the loaded filter version", async () => {
+      const before = await bridge.fingerprint();
+      await cdp!.evaluate("window.__savedFilterVersion = getCurrentFilterVersion; getCurrentFilterVersion = () => 'another-filter-version'");
+      try {
+        const after = await bridge.fingerprint();
+        assert.equal(after.filterVersion, "another-filter-version");
+        assert.equal(after.value, before.value);
+      } finally {
+        await cdp!.evaluate("getCurrentFilterVersion = window.__savedFilterVersion");
+      }
+    });
+
     await t.test("unknown fingerprint is not verified", async () => {
       const prints = await loadVerifiedFingerprints(projectRoot);
       const fingerprint = await bridge.fingerprint();

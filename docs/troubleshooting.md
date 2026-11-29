@@ -114,9 +114,9 @@ Chrome is running, but the page did not finish loading or `gFilterBlade` never a
 
 The live FilterBlade build does not match any fingerprint in `state/verified-fingerprints.json`.
 
-1. Call `fb_self_test`.
+1. Call `fb_self_test`. It can run while any filter is loaded; it restores that filter's content afterwards.
 2. If it passes (`goldenCompared: true`, `restored: true`), the new fingerprint is recorded only after the restore is verified. If `restored` is false, look at `warnings` and reload your own filter before continuing.
-3. If it returns `GOLDEN_BASELINE_STALE`, the fixture filter version differs from the site. Regenerate the baseline and expected files from the live browser, then run self-test again:
+3. If it returns `GOLDEN_HASH_MISMATCH`, the FilterBlade app build changed. Regenerate the baseline and expected files from the live browser, then run self-test again:
 
    ```powershell
    $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<port from fb_status>"; npm.cmd run golden:update

@@ -229,8 +229,20 @@ export class FilterBladeSession {
 
     let atRiskRules: string[] = [];
     try {
-      const page = await this.listRules({hasDelta: true});
-      atRiskRules = page.rules.filter((rule) => !rule.activeAtCurrentStrictness).map((rule) => rule.id);
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const page = await this.listRules({
+          hasDelta: true,
+          limit: 100,
+          ...(cursor == null ? {} : {cursor}),
+        });
+        atRiskRules.push(
+          ...page.rules.filter((rule) => !rule.activeAtCurrentStrictness).map((rule) => rule.id),
+        );
+        cursor = page.nextCursor;
+        pages++;
+      } while (cursor != null && pages < 10 && atRiskRules.length < 1000);
     } catch {
       atRiskRules = [];
     }
@@ -602,21 +614,15 @@ export class FilterBladeSession {
         }
 
         expectedHashes = await expectedGoldenHashes(this.store.root);
-        const fixture = await readSaveStateFile(path.join(this.store.root, GOLDEN_SAVE_STATE));
-        const fixtureVersion = saveStateFilterVersion(fixture);
         const siteStatus = await this.status();
-        const compareGolden = fixtureVersion == null || fixtureVersion === siteStatus.filterVersion;
-        goldenCompared = compareGolden;
-        if (!compareGolden) {
-          warnings.push(
-            `golden baseline stale: fixture ${fixtureVersion}, site ${siteStatus.filterVersion}; run npm.cmd run golden:update`,
-          );
-        }
+        goldenCompared = true;
         outDir = path.join(this.store.root, ".data", `self-test-${process.pid}-${Date.now()}`);
+        // The fixture pins the exact save state under test; the user may have
+        // a different filter (and version) loaded when they run the self-test.
         const loaded = await this.loadStateInternal(
           GOLDEN_SAVE_STATE,
           siteStatus.revision,
-          compareGolden ? {} : {allowBaseMismatch: true},
+          {allowBaseMismatch: true},
           true,
         );
         if (loaded.warnings.length > 0) {
@@ -629,16 +635,7 @@ export class FilterBladeSession {
         );
         const comparison = compareGoldenFiles(exported.files, expectedHashes);
         exportedHashes = comparison.exportedHashes;
-        if (!compareGolden) {
-          result = {
-            ok: false,
-            fingerprint: fingerprint.value,
-            exportedHashes,
-            expectedHashes: comparison.expectedHashes,
-            restored: false,
-            reason: `GOLDEN_BASELINE_STALE: fixture ${fixtureVersion}, site ${siteStatus.filterVersion}`,
-          };
-        } else if (!comparison.ok) {
+        if (!comparison.ok) {
           result = {
             ok: false,
             fingerprint: fingerprint.value,

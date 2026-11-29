@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 8;
-export const BRIDGE_GLOBAL = "__fbBridge_v8";
+export const BRIDGE_VERSION = 12;
+export const BRIDGE_GLOBAL = "__fbBridge_v12";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -95,6 +95,28 @@ export const BRIDGE_SOURCE = String.raw`
     }
   }
 
+  function changeRuleNames(value) {
+    const names = [];
+    const items = value && Array.isArray(value.items) ? value.items : [];
+    for (const item of items) {
+      if (!item || !item.utilStats) continue;
+      if (item.utilStats.cName) names.push(String(item.utilStats.cName));
+      if (item.utilStats.itemTag && item.utilStats.itemTag.value) names.push(String(item.utilStats.itemTag.value));
+    }
+    return names.length > 0 ? names : ["global"];
+  }
+
+  function deltaKeys(save) {
+    const keys = new Set();
+    const content = parseContent(save);
+    for (const group of content && content.changeGroups ? content.changeGroups : []) {
+      for (const change of group.groupChanges ? group.groupChanges : []) {
+        for (const name of changeRuleNames(change.changeValue || {})) keys.add(name);
+      }
+    }
+    return keys;
+  }
+
   function changeMap(save) {
     const map = new Map();
     const content = parseContent(save);
@@ -141,14 +163,17 @@ export const BRIDGE_SOURCE = String.raw`
     }[ident] || ident;
   }
 
-  function diffChanges(before, after) {
+  function diffChanges(before, after, effectiveBefore) {
     const beforeMap = changeMap(before);
     const afterMap = changeMap(after);
     const changes = [];
     for (const [key, value] of afterMap) {
       if (!beforeMap.has(key) || JSON.stringify(beforeMap.get(key)) !== JSON.stringify(value)) {
         const [ruleId, ident] = key.split("|");
-        changes.push({ruleId, property: friendlyProperty(ident), identifier: ident, from: beforeMap.has(key) ? beforeMap.get(key) : null, to: value});
+        const from = beforeMap.has(key)
+          ? beforeMap.get(key)
+          : (effectiveBefore && effectiveBefore.has(key) ? effectiveBefore.get(key) : null);
+        changes.push({ruleId, property: friendlyProperty(ident), identifier: ident, from, to: value});
       }
     }
     for (const [key, value] of beforeMap) {
@@ -171,7 +196,7 @@ export const BRIDGE_SOURCE = String.raw`
       }
       await f.fileSelectionHandler.handleCustomFile(JSON.stringify(raw), "saveFile");
       const started = Date.now();
-      while (Date.now() - started < 15000) {
+      while (Date.now() - started < 120000) {
         if (!f.changeStorage.isCurrentlyLoadingSaveState) break;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
@@ -217,7 +242,7 @@ export const BRIDGE_SOURCE = String.raw`
         return {error: {code: "STATE_INVALID", message: String(error && error.message ? error.message : error)}};
       }
       const started = Date.now();
-      while (Date.now() - started < 20000) {
+      while (Date.now() - started < 120000) {
         if (!f.changeStorage.isCurrentlyLoadingSaveState) break;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
@@ -247,6 +272,25 @@ export const BRIDGE_SOURCE = String.raw`
           return {error: {code: "RULE_INACTIVE", details: {id: edit.id, reason: entry.getStrictnessInfo()}}};
         }
         planned.push({edit, item, entry});
+      }
+
+      const effectiveBefore = new Map();
+      for (const {edit, item, entry} of planned) {
+        const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
+        const style = styleOf(entry);
+        const values = {
+          SetTextColor: style.textColor,
+          SetBorderColor: style.borderColor,
+          SetBackgroundColor: style.backgroundColor,
+          SetFontSize: style.fontSize,
+          ShowHide: entry.getDynamicValue("ShowHide")
+        };
+        const names = [edit.id, tag, item.utilStats && item.utilStats.cName].filter(Boolean);
+        for (const name of names) {
+          for (const [ident, value] of Object.entries(values)) {
+            effectiveBefore.set(name + "|" + ident, value);
+          }
+        }
       }
 
       const allowed = new Set();
@@ -294,7 +338,7 @@ export const BRIDGE_SOURCE = String.raw`
 
       const after = f.changeStorage.getAutoSave();
       const afterRevision = await sha256(canonicalJson(after));
-      const changes = diffChanges(before, after);
+      const changes = diffChanges(before, after, effectiveBefore);
       const unexpected = changes.filter((change) => !allowed.has(change.ruleId + "|" + change.property));
       if (unexpected.length > 0) {
         const restored = await restoreState(before);
@@ -310,7 +354,16 @@ export const BRIDGE_SOURCE = String.raw`
         if (!restored.ok) {
           return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
         }
-        return {data: {beforeRevision, revision: beforeRevision, changes, dryRun: true, saveState: before}};
+        const restoredSave = f.changeStorage.getAutoSave();
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(restoredSave)),
+            changes,
+            dryRun: true,
+            saveState: restoredSave
+          }
+        };
       }
       return {data: {beforeRevision, revision: afterRevision, changes, dryRun: false, saveState: after}};
     },
@@ -341,6 +394,7 @@ export const BRIDGE_SOURCE = String.raw`
       }
       const options = f.loggedGlobals.OptionBasedItems;
       const query = filter && filter.query ? String(filter.query).toLowerCase() : null;
+      const deltas = deltaKeys(f.changeStorage.getAutoSave());
       let rules = [];
       for (const [id, item] of Object.entries(options)) {
         const entry = FilterSearch.getEntryByItem_Default(item);
@@ -356,7 +410,7 @@ export const BRIDGE_SOURCE = String.raw`
           showHide: entry.getDynamicValue("ShowHide"),
           activeAtCurrentStrictness: entry.isActive_ForUser(),
           inactiveReason: entry.getStrictnessInfo() || null,
-          hasDelta: hasDelta(entry),
+          hasDelta: deltas.has(id) || deltas.has(tag) || hasDelta(entry),
           style: styleOf(entry)
         });
       }
@@ -378,15 +432,16 @@ export const BRIDGE_SOURCE = String.raw`
       const {item, entry} = entryFor(id);
       if (!item || !entry) return {error: {code: "RULE_NOT_FOUND", details: {id}}};
       const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
+      const appearances = new Set(typeof entry.getAppearanceIdents === "function" ? entry.getAppearanceIdents() : []);
       const idents = entry.getIdentList();
-      const conditions = idents.map((ident) => {
-        if (typeof ident !== "string") return ident;
-        return {
+      const conditions = idents
+        .filter((ident) => typeof ident !== "string" || (ident !== "Show" && ident !== "ShowHide" && !appearances.has(ident)))
+        .map((ident) => typeof ident !== "string" ? ident : ({
           ident,
           operator: entry.get_Opera ? entry.get_Opera(ident) : "==",
           value: entry.getDynamicValue(ident)
-        };
-      });
+        }));
+      const deltas = deltaKeys(f.changeStorage.getAutoSave());
       return {
         id,
         itemTag: tag,
@@ -397,7 +452,7 @@ export const BRIDGE_SOURCE = String.raw`
         showHide: entry.getDynamicValue("ShowHide"),
         activeAtCurrentStrictness: entry.isActive_ForUser(),
         inactiveReason: entry.getStrictnessInfo() || null,
-        hasDelta: hasDelta(entry),
+        hasDelta: deltas.has(id) || deltas.has(tag) || hasDelta(entry),
         style: styleOf(entry),
         conditions,
         raw: entry.compileFullText(false, "filter")
@@ -446,18 +501,27 @@ export const BRIDGE_SOURCE = String.raw`
       }
       return new Promise((resolve) => {
         BackendFacade.getAllProfileSaveStates(
-          (list) => resolve({
-            filters: (list || []).map((state) => ({
-              saveStateName: state.save_state_name,
-              displayName: state.display_name,
-              iterationCount: state.iteration_count,
-              dateModified: state.date_modified,
-              isPublic: !!state.is_public,
-              gameType: state.meta_json_string && state.meta_json_string.gameType ? state.meta_json_string.gameType : (state.meta_json_string && state.meta_json_string.lastGameType) || "",
-              baseFilter: state.meta_json_string && state.meta_json_string.baseFilter ? state.meta_json_string.baseFilter : "",
-              tags: state.tags || []
-            }))
-          }),
+          (payload) => {
+            const list = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.value) ? payload.value : []);
+            resolve({
+              filters: list
+                .filter((state) => state && state.save_state_name && state.isNull !== true)
+                .map((state) => ({
+                  saveStateName: String(state.save_state_name),
+                  displayName: String(state.display_name || state.save_state_name || ""),
+                  iterationCount: Number(state.iteration_count) || 0,
+                  dateModified: typeof state.date_modified === "number" ? state.date_modified : 0,
+                  isPublic: !!state.is_public,
+                  gameType: state.meta_json_string && state.meta_json_string.gameType
+                    ? String(state.meta_json_string.gameType)
+                    : String((state.meta_json_string && state.meta_json_string.lastGameType) || ""),
+                  baseFilter: state.meta_json_string && state.meta_json_string.baseFilter
+                    ? String(state.meta_json_string.baseFilter)
+                    : "",
+                  tags: Array.isArray(state.tags) ? state.tags : []
+                }))
+            });
+          },
           (error, status) => resolve({error: {code: "MY_FILTERS_REQUEST_FAILED", details: {error: String(error), status}}}),
           PoeOAuthUtils.token,
           false
@@ -650,6 +714,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v8 = bridge;
+  window.__fbBridge_v12 = bridge;
 })();
 `;

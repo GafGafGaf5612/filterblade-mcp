@@ -18,15 +18,15 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 
 1. Call `fb_status` first and read `loggedIn`, `verified`, `multipleTabs`, `revision`, `savedRevision`, `unsavedChanges`, `strictness`, and `atRiskRules`.
 2. If `loggedIn` is false, ask the user to log in in the visible Chrome window and stop. Never ask for the password, token, or cookies.
-3. If `verified` is false, call `fb_self_test`. If it still is not verified, stay read-only and explain what changed. Check `goldenCompared`, `restored`, and `warnings`: `GOLDEN_BASELINE_STALE` means the fixture version does not match the site and the fingerprint was deliberately not recorded; the user must run `npm.cmd run golden:update` with the live browser and then re-run self-test. A failed restore means the tab may still hold the golden fixture.
+3. If `verified` is false, call `fb_self_test`. It can run with any filter loaded and restores that filter's content. If it still is not verified, stay read-only and explain what changed. Check `goldenCompared`, `restored`, and `warnings`: `GOLDEN_HASH_MISMATCH` means the app build changed and the fingerprint was deliberately not recorded; the user must run `npm.cmd run golden:update` with the live browser and then re-run self-test. A failed restore means the tab may still hold the golden fixture.
 4. Identify the rule with `fb_list_rules` and confirm it with `fb_get_rule`. Do not invent rule ids. Use `query`, `type`, `tier`, `activeOnly`, `hasDelta`, `limit`, and `cursor`; follow `nextCursor` when the list is paginated.
 5. Run `fb_edit_rules` with `dryRun: true` and the current `expectedRevision`. Inspect the returned changes.
-6. Apply the same edits with the current `expectedRevision` and no `dryRun`. Every call needs a fresh revision from `fb_status` or the previous mutation result.
+6. Apply the same edits with the revision returned by the dry run (or a fresh `fb_status`) and no `dryRun`. Every call needs a fresh revision from `fb_status` or the previous mutation result.
 7. Call `fb_diff` and report the changed rules and properties to the user.
 8. Call `fb_save_state` after accepted edits. Call `fb_export_all` when the user wants game-ready files or asks to export.
 9. For undo, use `fb_list_snapshots` and then `fb_revert` with the chosen `snapshotId` and the current `expectedRevision`.
 
-A dry run leaves the live revision unchanged. If the user edits the page manually between steps, the next call fails with `STATE_CHANGED`; that is expected.
+A dry run restores the live filter content. FilterBlade may still refresh the outer save metadata (`date_modified`/user fields), so the revision in the dry-run result can differ from the starting revision. Use the returned revision for the real edit. If the user edits the page manually between steps, the next call fails with `STATE_CHANGED`; that is expected.
 
 ## Editing rules
 
@@ -44,8 +44,7 @@ A dry run leaves the live revision unchanged. If the user edits the page manuall
 - `EDIT_FAILED`: a batch threw while applying; the bridge restored the pre-edit state when `rolledBack: true`. Re-read the rule and stop.
 - `ROLLBACK_FAILED`: the bridge could not restore the pre-edit state. Stop immediately, do not retry, and tell the user the page may be partially changed; use `fb_diff` and snapshots to inspect.
 - `RULE_INACTIVE`: the rule is inactive at this strictness. Offer to switch strictness; never enable `allowInactive` silently.
-- `APP_CHANGED_UNVERIFIED`: stop mutations and run `fb_self_test`. If it returns `GOLDEN_BASELINE_STALE` or `goldenCompared: false`, do not treat the build as verified; ask the user to regenerate the baseline. If it returns `SELF_TEST_RESTORE_FAILED` or `VERIFY_RECORD_FAILED`, stay read-only and report the warnings.
-- `GOLDEN_BASELINE_STALE`: the golden fixture belongs to another filter version. The server skips hash comparison and does not record the fingerprint. Ask the user to run `golden:update` against the live browser, then retry.
+- `APP_CHANGED_UNVERIFIED`: stop mutations and run `fb_self_test`. If it returns `GOLDEN_HASH_MISMATCH` or `goldenCompared: false`, do not treat the build as verified; ask the user to regenerate the baseline. If it returns `SELF_TEST_RESTORE_FAILED` or `VERIFY_RECORD_FAILED`, stay read-only and report the warnings.
 - `CLOUD_CONFLICT`: the cloud copy changed. Do not overwrite it; show both iteration counts and ask.
 - `CONFIRM_REQUIRED`: deletion needs the literal `confirm: "DELETE"` and an explicit user request.
 - `STATE_BASE_MISMATCH`: the save file belongs to a different filter version. Do not pass `allowBaseMismatch` without the user's informed consent.

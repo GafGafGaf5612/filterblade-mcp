@@ -52,9 +52,13 @@ test("editor contract", {skip: !enabled}, async (t) => {
       assert.equal(result.dryRun, false);
       assert.equal(result.changes[0]?.property, "textColor");
       assert.equal(result.changes[0]?.ruleId, "Uniques Tier 1");
+      assert.equal(result.changes[0]?.from, "rgb(255, 0, 0)");
       assert.notEqual(result.revision, before.revision);
       const rule = await session.getRule("Uniques Tier 1");
       assert.equal(rule.style.textColor, "rgb(255, 215, 0)");
+      assert.equal(rule.hasDelta, true);
+      const deltas = await session.listRules({hasDelta: true});
+      assert.ok(deltas.rules.some((entry) => entry.id === "Uniques Tier 1"));
     });
 
     await t.test("rejects a stale revision and records a human snapshot", async () => {

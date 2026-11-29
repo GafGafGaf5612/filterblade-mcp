@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, dropOnLoad: false, failOnRuleId: null};
+  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false};
 
   function makeEntry(config) {
     const values = {
@@ -117,7 +117,7 @@
 
   window.BackendFacade = {
     getAllProfileSaveStates: function (callback, error, token, isPreset) {
-      callback(cloudList);
+      callback(window.__testState.wrapCloudList ? {value: cloudList} : cloudList);
     },
     getProfileSaveState: function (callback, error, a, b, name, isPreset, token) {
       const found = cloudList.find((candidate) => candidate.save_state_name === name);

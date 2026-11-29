@@ -18,12 +18,12 @@ Not in Stage A: sounds, effects, minimap icons, DisableDropSound, global styles,
 
 ## Verified live (2026-11-29)
 
-- FilterBlade app `1.1.6997`, filter `0.10.4a.2026.333.13`, option file version not exposed (`unknown`).
+- FilterBlade app `1.1.6997`; the golden fixture uses filter `0.10.4a.2026.333.13`, option file version not exposed (`unknown`).
 - Chrome `158.0.8127.88` on the dedicated profile.
 - Golden export: all seven strictness files matched the SHA-256 reference byte-for-byte.
 - Edit round-trip: a `Uniques Tier 1` text-color edit survived save, load, and export.
-- `fb_self_test`: passed through the live MCP server and recorded fingerprint `sha256:e8e0430fe0935479645cf07ab7f650dea9144af92050e992fbad1f897b58ae59`.
-- My Filters live smoke was not run in this pass because the dedicated profile is logged out; the fake-app contract suite covers list, create, update, load, conflict, and delete with backup.
+- `fb_self_test`: passed and recorded fingerprint `sha256:752dfeb2299fab73f2453f218afd4ee43b3ee9f19f86be326c365e562b5c2ec9`.
+- My Filters live read/load passed with the logged-in profile; create/update/delete remain covered by the fake-app contract suite.
 
 Known limitations:
 
@@ -88,7 +88,7 @@ In OpenCode, config changes apply live; use `/reload` if the server does not app
 2. Call `fb_status`. The first call launches a visible Chrome window with a dedicated profile at `%LOCALAPPDATA%\poe2-filter-agent\chrome-profile` and opens `https://www.filterblade.xyz/?game=Poe2`.
 3. Log in with PoE OAuth manually in that window.
 4. Call `fb_self_test` once. It checks the bridge symbols, loads the golden fixture, exports all seven strictnesses, compares hashes, applies a color/border/background/font/visibility edit check, restores the previous state, verifies the restored content, and only then records the app fingerprint in `state/verified-fingerprints.json`. Until verification succeeds, every state-changing operation is blocked with `APP_CHANGED_UNVERIFIED`.
-5. If FilterBlade bumps its filter version, self-test returns `GOLDEN_BASELINE_STALE` and does not record the new fingerprint. Regenerate the baseline with `FILTERBLADE_LIVE=1` and `FILTERBLADE_CDP_PORT` set:
+5. If FilterBlade changes its app build, self-test returns `GOLDEN_HASH_MISMATCH` and does not record the new fingerprint. Regenerate the baseline with `FILTERBLADE_LIVE=1` and `FILTERBLADE_CDP_PORT` set:
    ```powershell
    $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<port from fb_status>"; npm.cmd run golden:update
    ```
@@ -163,7 +163,7 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 - `POSTCONDITION_FAILED` means the rollback already happened. Do not retry; inspect the diff.
 - `EDIT_FAILED` or `ROLLBACK_FAILED` means a batch failed while applying; the page is either restored or explicitly marked as not restored. Do not retry until the state is re-read.
 - `RULE_INACTIVE` means the rule is inactive at the current strictness. Switch strictness or explicitly opt in with `allowInactive`; FilterBlade may drop the change on reload otherwise.
-- `APP_CHANGED_UNVERIFIED` means the page fingerprint is not in the verified list. Read-only tools still work; run `fb_self_test` before mutating.
+- `APP_CHANGED_UNVERIFIED` means the page fingerprint is not in the verified list. The fingerprint covers the FilterBlade app build and appearance-ident table, not the currently loaded filter, so switching filters does not invalidate it. Read-only tools still work; run `fb_self_test` before mutating.
 - `STATE_BASE_MISMATCH` means the save file belongs to another filter version. Do not pass `allowBaseMismatch` without the user's consent.
 - One MCP server per project/browser: `.data/filterblade-mcp.lock` holds the pid and is reclaimed when the pid is dead.
 

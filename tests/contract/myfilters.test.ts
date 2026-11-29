@@ -50,6 +50,17 @@ test("my filters contract", {skip: !enabled}, async (t) => {
       assert.equal(list[0]?.displayName, "Saved Filter");
     });
 
+    await t.test("unwraps the real cloud value envelope", async () => {
+      await cdp!.evaluate("window.__testState.wrapCloudList = true");
+      try {
+        const list = await session.myFiltersList();
+        assert.equal(list.length, 1);
+        assert.equal(list[0]?.saveStateName, "saved-1");
+      } finally {
+        await cdp!.evaluate("window.__testState.wrapCloudList = false");
+      }
+    });
+
     await t.test("creates and updates a filter", async () => {
       const current = await session.status();
       const created = await session.myFiltersSave({

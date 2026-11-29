@@ -23,14 +23,14 @@ test("live FilterBlade", {skip: !live}, async (t) => {
     const session = new FilterBladeSession(bridge, new StateStore(projectRoot));
     await session.open();
     const initial = await session.status();
-    await session.loadState(FIXTURE, initial.revision);
+    await session.loadState(FIXTURE, initial.revision, {allowBaseMismatch: true});
 
     await t.test("golden export matches the reference seven files", async () => {
       await mkdir(path.join(projectRoot, ".data"), {recursive: true});
       const out = await mkdtemp(path.join(projectRoot, ".data", "live-golden-"));
       try {
         const current = await session.status();
-        const loaded = await session.loadState(FIXTURE, current.revision);
+        const loaded = await session.loadState(FIXTURE, current.revision, {allowBaseMismatch: true});
         assert.equal(loaded.warnings.some((warning) => warning.includes("fixpoint")), false, loaded.warnings.join("; "));
         const result = await session.exportAll({outDir: out, name: GOLDEN_BASE_NAME});
         assert.equal(result.files.length, 7);
@@ -58,8 +58,23 @@ test("live FilterBlade", {skip: !live}, async (t) => {
         assert.equal(rule.style.textColor, "rgb(255, 215, 0)");
       } finally {
         const current = await session.status();
-        await session.loadState(FIXTURE, current.revision);
+        await session.loadState(FIXTURE, current.revision, {allowBaseMismatch: true});
       }
+    });
+
+    await t.test("dryRun returns the actual restored revision", async () => {
+      const before = await session.status();
+      const dry = await session.editRules({
+        expectedRevision: before.revision,
+        dryRun: true,
+        edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(1, 2, 3)"}, visibility: "Hide"}],
+      });
+      const after = await session.status();
+      assert.equal(dry.revision, after.revision);
+      assert.ok(dry.changes.some((change) => change.property === "textColor"));
+      const rule = await session.getRule("Uniques Tier 1");
+      assert.notEqual(rule.style.textColor, "rgb(1, 2, 3)");
+      assert.notEqual(rule.showHide, "Hide");
     });
 
     await t.test("self-test verifies the golden fixture and records the fingerprint", async () => {

@@ -89,6 +89,15 @@ export class Bridge {
 
   async fingerprint(): Promise<Fingerprint> {
     const raw = fingerprintSchema.parse(await this.call("fingerprint"));
-    return {...raw, value: revisionOf(raw)};
+    // The loaded filter version is user state, not site state. Including it
+    // would invalidate verification whenever the user loads another filter.
+    return {
+      ...raw,
+      value: revisionOf({
+        appVersion: raw.appVersion,
+        optionFileVersion: raw.optionFileVersion,
+        indexToFilterIdentifier: raw.indexToFilterIdentifier,
+      }),
+    };
   }
 }
