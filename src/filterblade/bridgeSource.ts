@@ -77,6 +77,13 @@ export const BRIDGE_SOURCE = String.raw`
     return {item, entry};
   }
 
+  function randomName(length) {
+    const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+    let out = "";
+    for (let i = 0; i < length; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+    return out;
+  }
+
   function parseContent(save) {
     try {
       return JSON.parse(save.saveStateContent);
@@ -351,6 +358,153 @@ export const BRIDGE_SOURCE = String.raw`
           optionFile: f.loggedGlobals ? f.loggedGlobals.OptionFileVersion : null
         }
       };
+    },
+
+    myFiltersList() {
+      const f = app();
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return Promise.resolve({error: {code: "NOT_LOGGED_IN"}});
+      }
+      return new Promise((resolve) => {
+        BackendFacade.getAllProfileSaveStates(
+          (list) => resolve({
+            filters: (list || []).map((state) => ({
+              saveStateName: state.save_state_name,
+              displayName: state.display_name,
+              iterationCount: state.iteration_count,
+              dateModified: state.date_modified,
+              isPublic: !!state.is_public,
+              gameType: state.meta_json_string && state.meta_json_string.gameType ? state.meta_json_string.gameType : (state.meta_json_string && state.meta_json_string.lastGameType) || "",
+              baseFilter: state.meta_json_string && state.meta_json_string.baseFilter ? state.meta_json_string.baseFilter : "",
+              tags: state.tags || []
+            }))
+          }),
+          (error, status) => resolve({error: {code: "MY_FILTERS_REQUEST_FAILED", details: {error: String(error), status}}}),
+          PoeOAuthUtils.token,
+          false
+        );
+      });
+    },
+
+    myFiltersGet(name) {
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return Promise.resolve({error: {code: "NOT_LOGGED_IN"}});
+      }
+      return new Promise((resolve) => {
+        BackendFacade.getProfileSaveState(
+          (state) => {
+            if (typeof BackendFacade.receiveProfileSaveState === "function") {
+              BackendFacade.receiveProfileSaveState(state);
+            }
+            resolve({saveState: state});
+          },
+          (error, status) => resolve({error: {code: "MY_FILTERS_NOT_FOUND", details: {name, error: String(error), status}}}),
+          null,
+          null,
+          name,
+          false,
+          PoeOAuthUtils.token
+        );
+      });
+    },
+
+    async myFiltersLoad(name) {
+      const found = await this.myFiltersGet(name);
+      if (found.error) return found;
+      const f = app();
+      try {
+        if (f.changeStorage.setCurrentlyActiveSaveState) f.changeStorage.setCurrentlyActiveSaveState(null);
+        await f.fileSelectionHandler.handleCustomFile(JSON.stringify(found.saveState), "saveFile");
+      } catch (error) {
+        return {error: {code: "STATE_INVALID", message: String(error && error.message ? error.message : error)}};
+      }
+      const started = Date.now();
+      while (Date.now() - started < 20000) {
+        if (!f.changeStorage.isCurrentlyLoadingSaveState) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const save = f.changeStorage.getAutoSave();
+      return {
+        revision: await sha256(canonicalJson(save)),
+        changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
+        saveState: save
+      };
+    },
+
+    async myFiltersSave(input) {
+      const f = app();
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return {error: {code: "NOT_LOGGED_IN"}};
+      }
+      const current = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+      const now = Date.now();
+      const description = input.description || "";
+      const tags = input.tags || [];
+      let target;
+      if (input.mode === "create") {
+        target = Object.assign({}, current, {
+          isNull: true,
+          save_state_name: typeof randomString === "function" ? randomString(14, "aA#") : randomName(14),
+          display_name: input.name,
+          uuid: PoeOAuthUtils.uuid,
+          user_name: PoeOAuthUtils.userName,
+          tags: tags,
+          is_public: input.isPublic ? 1 : 0,
+          date_created: now,
+          date_modified: now,
+          iteration_count: 0,
+          meta_json_string: Object.assign({}, current.meta_json_string, {saveStateDescription: description})
+        });
+      } else {
+        const list = f.changeUI && f.changeUI.profileSaveStateUI ? f.changeUI.profileSaveStateUI.saveStateDataList : [];
+        const existing = (list || []).find((candidate) => candidate.save_state_name === input.saveStateName);
+        if (!existing) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name: input.saveStateName}}};
+        if (input.expectedIterationCount != null && existing.iteration_count !== input.expectedIterationCount) {
+          return {error: {code: "CLOUD_CONFLICT", details: {expected: input.expectedIterationCount, actual: existing.iteration_count}}};
+        }
+        target = JSON.parse(JSON.stringify(existing));
+        target.isNull = false;
+        target.display_name = input.name || target.display_name;
+        target.saveStateContent = current.saveStateContent;
+        target.is_public = input.isPublic ? 1 : 0;
+        target.tags = tags;
+        target.date_modified = now;
+        target.meta_json_string = Object.assign({}, target.meta_json_string, {saveStateDescription: description});
+      }
+      try {
+        await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
+      } catch (error) {
+        return {error: {code: "MY_FILTERS_SAVE_FAILED", message: String(error && error.message ? error.message : error)}};
+      }
+      return {
+        saveStateName: target.save_state_name,
+        iterationCount: target.iteration_count,
+        revision: await sha256(canonicalJson(current))
+      };
+    },
+
+    myFiltersDelete(name, expectedIterationCount, confirm) {
+      const f = app();
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return Promise.resolve({error: {code: "NOT_LOGGED_IN"}});
+      }
+      if (confirm !== "DELETE") return Promise.resolve({error: {code: "CONFIRM_REQUIRED"}});
+      const list = f.changeUI && f.changeUI.profileSaveStateUI ? f.changeUI.profileSaveStateUI.saveStateDataList : [];
+      const existing = (list || []).find((candidate) => candidate.save_state_name === name);
+      if (!existing) return Promise.resolve({error: {code: "MY_FILTERS_NOT_FOUND", details: {name}}});
+      if (expectedIterationCount != null && existing.iteration_count !== expectedIterationCount) {
+        return Promise.resolve({error: {code: "CLOUD_CONFLICT", details: {expected: expectedIterationCount, actual: existing.iteration_count}}});
+      }
+      return new Promise((resolve) => {
+        BackendFacade.deleteProfileSaveState(
+          () => resolve({ok: true}),
+          (error, status) => resolve({error: {code: "MY_FILTERS_DELETE_FAILED", details: {error: String(error), status}}}),
+          PoeOAuthUtils.token,
+          name,
+          false,
+          PoeOAuthUtils.userName
+        );
+      });
     },
 
     async setStrictness(level) {

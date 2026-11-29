@@ -71,6 +71,68 @@
     tags: []
   };
 
+  function randomName(length) {
+    const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+    let out = "";
+    for (let i = 0; i < length; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+    return out;
+  }
+
+  const cloudList = [{
+    save_state_name: "saved-1",
+    display_name: "Saved Filter",
+    iteration_count: 0,
+    date_modified: 1,
+    is_public: false,
+    uuid: "uuid-test",
+    user_name: "tester",
+    isNull: false,
+    saveStateContent: saveState.saveStateContent,
+    meta_json_string: {gameType: "Poe2", baseFilter: "test"},
+    tags: []
+  }];
+
+  function ProfileSaveStateEditingUI() {}
+  ProfileSaveStateEditingUI.updateSaveState = async function (state, isPreset, updateChanges) {
+    if (state.isNull) {
+      state.isNull = false;
+      state.save_state_name = state.save_state_name || randomName(14);
+      state.iteration_count = 0;
+      state.date_modified = Date.now();
+      cloudList.push(state);
+    } else {
+      const index = cloudList.findIndex((candidate) => candidate.save_state_name === state.save_state_name);
+      if (index >= 0) {
+        state.iteration_count = (cloudList[index].iteration_count || 0) + 1;
+        state.date_modified = Date.now();
+        cloudList[index] = state;
+      } else {
+        state.isNull = true;
+        return ProfileSaveStateEditingUI.updateSaveState(state, isPreset, updateChanges);
+      }
+    }
+    return state;
+  };
+  window.ProfileSaveStateEditingUI = ProfileSaveStateEditingUI;
+
+  window.BackendFacade = {
+    getAllProfileSaveStates: function (callback, error, token, isPreset) {
+      callback(cloudList);
+    },
+    getProfileSaveState: function (callback, error, a, b, name, isPreset, token) {
+      const found = cloudList.find((candidate) => candidate.save_state_name === name);
+      if (found) callback(found);
+      else error("not found", 404);
+    },
+    deleteProfileSaveState: function (callback, error, token, name, isPreset, userName) {
+      const index = cloudList.findIndex((candidate) => candidate.save_state_name === name);
+      if (index < 0) return error("not found", 404);
+      cloudList.splice(index, 1);
+      callback({ok: true});
+    },
+    receiveProfileSaveState: function () {}
+  };
+
   function upsertChange(entry, ident, value) {
     const content = JSON.parse(saveState.saveStateContent);
     content.changeGroups = content.changeGroups || [];
@@ -194,6 +256,12 @@
       getCurrentlyLoadedSaveState: function () { return null; },
       isCurrentlyLoadingSaveState: false,
       countChanges: function () { return saveState.meta_json_string.changeCount || 0; }
+    },
+    changeUI: {
+      profileSaveStateUI: {
+        saveStateDataList: cloudList,
+        init: function (callback) { if (callback) callback(cloudList); }
+      }
     },
     downloadScreen: {},
     customizeTree: {

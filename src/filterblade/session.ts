@@ -3,7 +3,15 @@ import {revisionOf} from "../core/revision.js";
 import type {SnapshotMeta, StateStore} from "../state/store.js";
 import {diffSaveStates, textDiffOfChanges} from "./diff.js";
 import {exportVariants, type ExportInput, type ExportResult, type VariantSource} from "./exporter.js";
+import type {
+  MyFilterSummary,
+  MyFiltersDeleteResult,
+  MyFiltersLoadResult,
+  MyFiltersSaveInput,
+  MyFiltersSaveResult,
+} from "./myfilters.js";
 import {
+  parseSaveState,
   readSaveStateFile,
   saveStateChangeCount,
   saveStateFilterVersion,
@@ -375,6 +383,101 @@ export class FilterBladeSession {
       parentRevision: null,
     });
     return result;
+  }
+
+  private async ensureRevision(expected: string, tool: string): Promise<void> {
+    const live = await this.status();
+    if (live.revision === expected) return;
+    const current = await this.getState();
+    await this.store.saveSnapshot(current, {
+      label: `human@${new Date().toISOString()}`,
+      tool,
+      parentRevision: expected,
+    });
+    throw new Error("STATE_CHANGED");
+  }
+
+  async myFiltersList(): Promise<MyFilterSummary[]> {
+    const result = unwrap<{filters: MyFilterSummary[]}>(await this.bridge.call("myFiltersList"));
+    return result.filters;
+  }
+
+  async myFiltersLoad(
+    saveStateName: string,
+    expectedRevision: string,
+    opts: {allowBaseMismatch?: boolean} = {},
+  ): Promise<MyFiltersLoadResult> {
+    await this.ensureRevision(expectedRevision, "fb_my_filters_load");
+    const found = unwrap<{saveState: unknown}>(await this.bridge.call("myFiltersGet", [saveStateName]));
+    const parsed = parseSaveState(JSON.stringify(found.saveState));
+    const before = await this.status();
+    const warnings: string[] = [];
+    const baseVersion = saveStateFilterVersion(parsed);
+    if (baseVersion != null && baseVersion !== before.filterVersion) {
+      if (!opts.allowBaseMismatch) {
+        throw new Error(`STATE_BASE_MISMATCH: cloud ${baseVersion}, site ${before.filterVersion}`);
+      }
+      warnings.push(`base version mismatch: cloud ${baseVersion}, site ${before.filterVersion}`);
+    }
+
+    const current = await this.getState();
+    const pre = await this.store.saveSnapshot(current, {
+      label: "pre-cloud-load",
+      tool: "fb_my_filters_load",
+      parentRevision: expectedRevision,
+    });
+    this.lastMutationBaseRevision = pre.revision;
+
+    const loaded = unwrap<{revision: string; changeCount: number; saveState: unknown}>(
+      await this.bridge.call("myFiltersLoad", [saveStateName]),
+    );
+    const after = await this.status();
+    if (after.changeCount < before.changeCount) {
+      warnings.push(`dropped changes: before ${before.changeCount}, after ${after.changeCount}`);
+    }
+    await this.store.writeCurrent(loaded.saveState);
+    return {revision: after.revision, changeCount: after.changeCount, warnings};
+  }
+
+  async myFiltersSave(input: MyFiltersSaveInput): Promise<MyFiltersSaveResult> {
+    await this.ensureRevision(input.expectedRevision, "fb_my_filters_save");
+    const current = await this.getState();
+    await this.store.saveSnapshot(current, {
+      label: "pre-cloud-save",
+      tool: "fb_my_filters_save",
+      parentRevision: input.expectedRevision,
+    });
+    const result = unwrap<MyFiltersSaveResult>(await this.bridge.call("myFiltersSave", [input]));
+    await this.store.saveSnapshot(current, {
+      label: "cloud-save",
+      tool: "fb_my_filters_save",
+      parentRevision: input.expectedRevision,
+    });
+    return result;
+  }
+
+  async myFiltersDelete(
+    saveStateName: string,
+    expectedRevision: string,
+    confirm: "DELETE",
+  ): Promise<MyFiltersDeleteResult> {
+    if (confirm !== "DELETE") throw new Error("CONFIRM_REQUIRED");
+    await this.ensureRevision(expectedRevision, "fb_my_filters_delete");
+    const list = await this.myFiltersList();
+    const found = list.find((filter) => filter.saveStateName === saveStateName);
+    if (!found) throw new Error(`MY_FILTERS_NOT_FOUND: ${saveStateName}`);
+
+    const cloud = unwrap<{saveState: unknown}>(await this.bridge.call("myFiltersGet", [saveStateName]));
+    const safeName = saveStateName.replace(/[^a-z0-9_-]+/gi, "_");
+    const backupPath = `${this.store.root}/state/snapshots/cloud-${safeName}-${Date.now()}.filterBladeSaveFile`;
+    await writeSaveStateFile(backupPath, cloud.saveState);
+
+    unwrap(await this.bridge.call("myFiltersDelete", [saveStateName, found.iterationCount, "DELETE"]));
+    const after = await this.myFiltersList();
+    if (after.some((filter) => filter.saveStateName === saveStateName)) {
+      throw new Error("MY_FILTERS_DELETE_FAILED: filter still present after delete");
+    }
+    return {deleted: true, backupPath};
   }
 
   async setStrictness(level: string): Promise<{strictness: string; levels: string[]; warning: string}> {
