@@ -39,7 +39,7 @@ test("catalog and status contract", {skip: !enabled}, async (t) => {
     const target = await selectPageTarget(`http://127.0.0.1:${launched.port}`, app.url);
     cdp = await CdpConnection.connect(target.webSocketDebuggerUrl);
     await waitForAppPage(cdp, app.url);
-    const bridge = new Bridge(cdp);
+    const bridge = new Bridge(cdp, new URL(app.url).origin);
     await bridge.inject();
     const gate = new FingerprintGate(projectRoot, bridge);
     const session = new FilterBladeSession(bridge, new StateStore(projectRoot), {

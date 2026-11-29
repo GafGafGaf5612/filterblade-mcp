@@ -61,7 +61,7 @@ Use `npm.cmd` in PowerShell if the `npm` shim is blocked by execution policy.
         "command": ["node", "dist/mcp/server.js"],
         "cwd": ".",
         "protocol": "legacy",
-        "timeout": {"startup": 140000}
+        "timeout": {"startup": 145000}
       }
     }
   }

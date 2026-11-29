@@ -1,6 +1,6 @@
 import {z} from "zod";
 import {revisionOf} from "../core/revision.js";
-import type {CdpConnection} from "../browser/cdp.js";
+import {FILTERBLADE_ORIGIN, type CdpConnection} from "../browser/cdp.js";
 import {BRIDGE_GLOBAL, BRIDGE_SOURCE, BRIDGE_VERSION} from "./bridgeSource.js";
 
 const selfCheckSchema = z.object({
@@ -22,10 +22,26 @@ export type SelfCheckResult = z.infer<typeof selfCheckSchema>;
 export type Fingerprint = z.infer<typeof fingerprintSchema> & {value: string};
 
 export class Bridge {
-  constructor(private readonly cdp: CdpConnection) {}
+  constructor(
+    private readonly cdp: CdpConnection,
+    private readonly expectedOrigin: string = FILTERBLADE_ORIGIN,
+  ) {}
+
+  private async assertOrigin(): Promise<void> {
+    const href = await this.cdp.evaluate<string>("location.href").catch(() => "");
+    try {
+      if (new URL(href).origin !== this.expectedOrigin) {
+        throw new Error(`ORIGIN_CHANGED: ${href} is not ${this.expectedOrigin}`);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("ORIGIN_CHANGED")) throw error;
+      throw new Error(`ORIGIN_CHANGED: ${href || "unknown"} is not ${this.expectedOrigin}`);
+    }
+  }
 
   async inject(): Promise<void> {
     for (let attempt = 0; attempt < 10; attempt++) {
+      await this.assertOrigin();
       const ready = await this.cdp.evaluate<boolean>("document.readyState === 'complete'").catch(() => false);
       if (!ready) {
         await new Promise((resolve) => setTimeout(resolve, 100));
@@ -49,6 +65,7 @@ export class Bridge {
   }
 
   async call<T = unknown>(method: string, args: unknown[] = [], timeoutMs?: number): Promise<T> {
+    await this.assertOrigin();
     const present = await this.cdp
       .evaluate<boolean>(`typeof window["${BRIDGE_GLOBAL}"] === "object"`)
       .catch(() => false);

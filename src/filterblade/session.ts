@@ -722,15 +722,16 @@ export class FilterBladeSession {
       if (isSaveState(before)) {
         try {
           const current = await this.getState();
-          if (isSaveState(current) && contentRevision(current) !== contentRevision(before)) {
-            const currentRevision = (await this.status()).revision;
+          const currentRevision = isSaveState(current)
+            ? revisionOf(current)
+            : (await this.status()).revision;
+          if (isSaveState(current) && revisionOf(current) !== revisionOf(before)) {
             await this.store.saveSnapshot(current, {
               label: "pre-self-test-restore",
               tool: "fb_self_test",
               parentRevision: currentRevision,
             });
           }
-          const currentRevision = (await this.status()).revision;
           const raw = await this.bridge.call<{revision: string} | BridgeError>(
             "loadState",
             [JSON.stringify(before), currentRevision],
@@ -753,6 +754,24 @@ export class FilterBladeSession {
         } catch (error) {
           warnings.push(`restore failed: ${error instanceof Error ? error.message : String(error)}`);
         }
+      } else {
+        try {
+          const current = await this.getState();
+          const currentRevision = isSaveState(current)
+            ? revisionOf(current)
+            : (await this.status()).revision;
+          await this.loadStateInternal(GOLDEN_SAVE_STATE, currentRevision, {}, true);
+          const clean = await this.getState();
+          const fixture = await readSaveStateFile(path.join(this.store.root, GOLDEN_SAVE_STATE));
+          restored = isSaveState(clean) && contentRevision(clean) === contentRevision(fixture.outer);
+          if (restored) {
+            warnings.push("pre-test state was empty; left a clean golden state loaded");
+          } else {
+            warnings.push("could not leave a clean golden state loaded");
+          }
+        } catch (error) {
+          warnings.push(`clean-state restore failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
       if (result == null) {
         result = {
@@ -771,7 +790,7 @@ export class FilterBladeSession {
           reason: `SELF_TEST_RESTORE_FAILED: ${warnings.join("; ") || "unknown"}`,
         };
       }
-      if (result.ok && shouldRecord && (!hadBeforeState || restored)) {
+      if (result.ok && shouldRecord && restored) {
         try {
           await recordVerifiedFingerprint(this.store.root, fingerprintValue);
         } catch (error) {

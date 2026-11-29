@@ -8,7 +8,7 @@
         "cwd": ".",
         "protocol": "legacy",
         "timeout": {
-          "startup": 140000
+          "startup": 145000
         }
       }
     }

@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 7;
-export const BRIDGE_GLOBAL = "__fbBridge_v7";
+export const BRIDGE_VERSION = 8;
+export const BRIDGE_GLOBAL = "__fbBridge_v8";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -526,8 +526,9 @@ export const BRIDGE_SOURCE = String.raw`
           meta_json_string: Object.assign({}, current.meta_json_string, {saveStateDescription: description})
         });
       } else {
-        const list = f.changeUI && f.changeUI.profileSaveStateUI ? f.changeUI.profileSaveStateUI.saveStateDataList : [];
-        const existing = (list || []).find((candidate) => candidate.save_state_name === input.saveStateName);
+        const fresh = await this.myFiltersGet(input.saveStateName);
+        if (fresh.error) return fresh;
+        const existing = fresh.saveState;
         if (!existing) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name: input.saveStateName}}};
         if (input.expectedIterationCount != null && existing.iteration_count !== input.expectedIterationCount) {
           return {error: {code: "CLOUD_CONFLICT", details: {expected: input.expectedIterationCount, actual: existing.iteration_count}}};
@@ -554,18 +555,19 @@ export const BRIDGE_SOURCE = String.raw`
       };
     },
 
-    myFiltersDelete(name, expectedIterationCount, confirm) {
+    async myFiltersDelete(name, expectedIterationCount, confirm) {
       const f = app();
-      if (!f || !f.isLoaded) return Promise.resolve({error: {code: "FILTERBLADE_NOT_LOADED"}});
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
       if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
-        return Promise.resolve({error: {code: "NOT_LOGGED_IN"}});
+        return {error: {code: "NOT_LOGGED_IN"}};
       }
-      if (confirm !== "DELETE") return Promise.resolve({error: {code: "CONFIRM_REQUIRED"}});
-      const list = f.changeUI && f.changeUI.profileSaveStateUI ? f.changeUI.profileSaveStateUI.saveStateDataList : [];
-      const existing = (list || []).find((candidate) => candidate.save_state_name === name);
-      if (!existing) return Promise.resolve({error: {code: "MY_FILTERS_NOT_FOUND", details: {name}}});
+      if (confirm !== "DELETE") return {error: {code: "CONFIRM_REQUIRED"}};
+      const fresh = await this.myFiltersGet(name);
+      if (fresh.error) return fresh;
+      const existing = fresh.saveState;
+      if (!existing) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name}}};
       if (expectedIterationCount != null && existing.iteration_count !== expectedIterationCount) {
-        return Promise.resolve({error: {code: "CLOUD_CONFLICT", details: {expected: expectedIterationCount, actual: existing.iteration_count}}});
+        return {error: {code: "CLOUD_CONFLICT", details: {expected: expectedIterationCount, actual: existing.iteration_count}}};
       }
       return new Promise((resolve) => {
         BackendFacade.deleteProfileSaveState(
@@ -648,6 +650,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v7 = bridge;
+  window.__fbBridge_v8 = bridge;
 })();
 `;
