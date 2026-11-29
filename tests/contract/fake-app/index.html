@@ -272,6 +272,29 @@
     saveState.meta_json_string.changeCount = group.groupChanges.length;
   };
 
+  window.__addSyntheticEntries = function (count) {
+    for (let index = 0; index < count; index++) {
+      const id = "synthetic-" + index;
+      const entry = {
+        entryId: id,
+        tierTagType: "",
+        tierTagTier: "",
+        conditional: false,
+        priorityIndex: 0,
+        getDisplayName: () => id,
+        getDynamicValue: () => null,
+        getIdentList: () => [],
+        getAppearanceIdents: () => [],
+        isActive_ForUser: () => true,
+        getStrictnessInfo: () => "",
+        isValueChanged: () => ({isChanged_SaveState: false}),
+        compileFullText: () => ""
+      };
+      window.gFilterBlade.filterData.filterEntries.push(entry);
+    }
+    saveState.date_modified = Date.now();
+  };
+
   function VisualEditor(entry, items, initial) {
     this.filterEntry = entry;
     this.item = items;

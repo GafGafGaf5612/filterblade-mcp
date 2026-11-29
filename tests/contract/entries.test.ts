@@ -7,6 +7,8 @@ import {execFileSync} from "node:child_process";
 import {launchChrome} from "../../src/browser/launcher.js";
 import {CdpConnection, selectPageTarget, waitForAppPage} from "../../src/browser/cdp.js";
 import {Bridge} from "../../src/filterblade/bridge.js";
+import {FilterBladeSession} from "../../src/filterblade/session.js";
+import {StateStore} from "../../src/state/store.js";
 import {startFakeApp} from "./fake-app/server.js";
 
 const enabled = process.env.FILTERBLADE_CONTRACT === "1";
@@ -26,6 +28,7 @@ async function killChrome(pid: number): Promise<void> {
 test("entry read model contract", {skip: !enabled}, async (t) => {
   const app = await startFakeApp();
   const profile = await mkdtemp(path.join(os.tmpdir(), "fb-entries-"));
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "fb-entries-project-"));
   let pid: number | null = null;
   let cdp: CdpConnection | null = null;
 
@@ -83,11 +86,43 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
       assert.equal(missing.error.code, "ENTRY_NOT_FOUND");
     });
 
+    await t.test("paginates from cache and invalidates cursors after a state change", async () => {
+      const session = new FilterBladeSession(bridge, new StateStore(projectRoot));
+      const first = await session.listEntries({limit: 2});
+      assert.equal(first.total, 10);
+      assert.ok(first.nextCursor);
+      const second = await session.listEntries({limit: 2, cursor: first.nextCursor!});
+      assert.equal(second.entries.length, 2);
+      assert.notEqual(second.entries[0]?.entryId, first.entries[0]?.entryId);
+
+      const before = await session.status();
+      await session.editRules({
+        expectedRevision: before.revision,
+        edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(1, 2, 3)"}}],
+      });
+      await assert.rejects(
+        () => session.listEntries({limit: 2, cursor: first.nextCursor!}),
+        /CURSOR_STALE/,
+      );
+
+      await cdp!.evaluate("window.__addSyntheticEntries(1000)");
+      const started = Date.now();
+      const large = await session.listEntries({limit: 50});
+      const firstMs = Date.now() - started;
+      assert.equal(large.total, 1010);
+      const cachedStart = Date.now();
+      await session.listEntries({limit: 50});
+      const cachedMs = Date.now() - cachedStart;
+      assert.ok(cachedMs < 1000, `cached page took ${cachedMs} ms`);
+      assert.ok(firstMs < 15000, `initial catalog took ${firstMs} ms`);
+    });
+
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);
     await app.close();
     await new Promise((resolve) => setTimeout(resolve, 500));
     await rm(profile, {recursive: true, force: true});
+    await rm(projectRoot, {recursive: true, force: true});
   }
 });
