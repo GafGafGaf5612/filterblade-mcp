@@ -96,6 +96,49 @@ test("editor contract", {skip: !enabled}, async (t) => {
       assert.equal(rule.style.textColor, "rgb(255, 215, 0)");
     });
 
+    await t.test("a missing rule aborts the batch before any change", async () => {
+      const before = await session.status();
+      await assert.rejects(
+        () =>
+          session.editRules({
+            expectedRevision: before.revision,
+            edits: [
+              {id: "Uniques Tier 1", visibility: "Hide"},
+              {id: "Missing Rule", visibility: "Hide"},
+            ],
+          }),
+        /RULE_NOT_FOUND/,
+      );
+      const after = await session.status();
+      assert.equal(after.revision, before.revision);
+      const rule = await session.getRule("Uniques Tier 1");
+      assert.equal(rule.showHide, "Show");
+    });
+
+    await t.test("an edit exception rolls back the whole batch", async () => {
+      const before = await session.status();
+      await cdp!.evaluate('window.__testState.failOnRuleId = "Gold Pile: Medium"');
+      try {
+        await assert.rejects(
+          () =>
+            session.editRules({
+              expectedRevision: before.revision,
+              edits: [
+                {id: "Uniques Tier 1", style: {borderColor: "rgb(9, 9, 9)"}},
+                {id: "Gold Pile: Medium", style: {backgroundColor: "rgb(9, 9, 9)"}},
+              ],
+            }),
+          /EDIT_FAILED/,
+        );
+      } finally {
+        await cdp!.evaluate("window.__testState.failOnRuleId = null");
+      }
+      const after = await session.status();
+      assert.equal(after.revision, before.revision);
+      const rule = await session.getRule("Uniques Tier 1");
+      assert.equal(rule.style.borderColor, "rgb(255, 0, 0)");
+    });
+
     await t.test("postcondition failure rolls back", async () => {
       const before = await session.status();
       await cdp!.evaluate("window.__testState.badPostcondition = true");

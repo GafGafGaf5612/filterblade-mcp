@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {createHash} from "node:crypto";
 import {assertInsideProject} from "../core/paths.js";
-import {exportBaseName} from "../core/naming.js";
+import {exportBaseName, sanitizeFileComponent} from "../core/naming.js";
 import {revisionOf} from "../core/revision.js";
 
 export type ExportInput = {outDir?: string; name?: string};
@@ -26,6 +26,7 @@ export type ExportResult = {
 export type VariantSource = {
   files: Array<{index: number; strictness: string; text: string}>;
   saveState: unknown;
+  branchName?: string;
   versions: {app: string | null; filter: string | null; optionFile: string | null};
 };
 
@@ -84,20 +85,25 @@ export async function exportVariants(
       ? {displayName: (saveState as {display_name: string}).display_name}
       : {}),
     ...(typeof content.filterName === "string" ? {filterName: content.filterName} : {}),
+    ...(typeof source.branchName === "string" ? {branchName: source.branchName} : {}),
   });
 
   const outDir = assertInsideProject(projectRoot, input.outDir ?? "filters");
   const files: ExportFile[] = [];
   for (const variant of source.files) {
-    const fileName = `${baseName}_${variant.index}_${variant.strictness}.filter`;
-    const filePath = path.join(outDir, fileName);
+    const index = Number(variant.index);
+    if (!Number.isInteger(index) || index < 0 || index > 999) throw new Error("EXPORT_INDEX_INVALID");
+    const strictness = sanitizeFileComponent(String(variant.strictness), `level-${index}`);
+    const fileName = `${sanitizeFileComponent(baseName, "filter")}_${index}_${strictness}.filter`;
+    const filePath = assertInsideProject(projectRoot, path.join(outDir, fileName));
+    if (path.dirname(filePath) !== outDir) throw new Error("EXPORT_PATH_ESCAPE");
     await writeTextAtomic(filePath, variant.text);
     files.push({
-      index: variant.index,
+      index,
       path: filePath,
       bytes: Buffer.byteLength(variant.text, "utf8"),
       sha256: sha256(variant.text),
-      strictness: variant.strictness,
+      strictness,
     });
   }
 

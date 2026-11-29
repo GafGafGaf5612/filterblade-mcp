@@ -1,5 +1,6 @@
-import {rm} from "node:fs/promises";
+import {rm, stat} from "node:fs/promises";
 import path from "node:path";
+import {z} from "zod";
 import {assertInsideProject} from "../core/paths.js";
 import {revisionOf} from "../core/revision.js";
 import type {SnapshotMeta, StateStore} from "../state/store.js";
@@ -9,6 +10,7 @@ import {recordVerifiedFingerprint} from "./fingerprint.js";
 import {
   compareGoldenFiles,
   expectedGoldenHashes,
+  GOLDEN_BASE_NAME,
   GOLDEN_SAVE_STATE,
   isSaveState,
   type SelfTestResult,
@@ -39,18 +41,81 @@ import type {
   Status,
 } from "./types.js";
 
-type BridgeStatus = {
-  loggedIn: boolean;
-  userName: string | null;
-  filterName: string;
-  strictness: string;
-  style: string;
-  changeCount: number;
-  revision: string;
-  appVersion: string | null;
-  filterVersion: string | null;
-  optionFileVersion: string | null;
-};
+const ruleStyleSchema = z.object({
+  textColor: z.string().nullable(),
+  borderColor: z.string().nullable(),
+  backgroundColor: z.string().nullable(),
+  fontSize: z.number().nullable(),
+});
+
+const ruleSummarySchema = z.object({
+  id: z.string(),
+  itemTag: z.string(),
+  entryId: z.number(),
+  name: z.string(),
+  type: z.string(),
+  tier: z.string(),
+  showHide: z.enum(["Show", "Hide", "Disable"]),
+  activeAtCurrentStrictness: z.boolean(),
+  inactiveReason: z.string().nullable(),
+  hasDelta: z.boolean(),
+  style: ruleStyleSchema,
+});
+
+const ruleDetailsSchema = ruleSummarySchema.extend({
+  conditions: z.array(z.object({ident: z.string(), operator: z.string(), value: z.unknown()})),
+  raw: z.string(),
+});
+
+const listRulesSchema = z.object({
+  rules: z.array(ruleSummarySchema),
+  nextCursor: z.string().nullable(),
+});
+
+const bridgeStatusSchema = z.object({
+  loggedIn: z.boolean(),
+  userName: z.string().nullable(),
+  filterName: z.string(),
+  strictness: z.string(),
+  style: z.string(),
+  changeCount: z.number(),
+  revision: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  appVersion: z.string().nullable(),
+  filterVersion: z.string().nullable(),
+  optionFileVersion: z.string().nullable(),
+});
+
+const myFilterSummarySchema = z.object({
+  saveStateName: z.string(),
+  displayName: z.string(),
+  iterationCount: z.number(),
+  dateModified: z.number(),
+  isPublic: z.boolean(),
+  gameType: z.string(),
+  baseFilter: z.string(),
+  tags: z.array(z.number()),
+});
+
+const myFiltersListSchema = z.object({filters: z.array(myFilterSummarySchema)});
+
+const myFiltersSaveSchema = z.object({
+  saveStateName: z.string(),
+  iterationCount: z.number(),
+  revision: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+});
+
+const variantSourceSchema = z.object({
+  files: z.array(z.object({index: z.number().int(), strictness: z.string(), text: z.string()})),
+  saveState: z.unknown(),
+  branchName: z.string().optional(),
+  versions: z.object({
+    app: z.string().nullable(),
+    filter: z.string().nullable(),
+    optionFile: z.string().nullable(),
+  }),
+});
+
+type BridgeStatus = z.infer<typeof bridgeStatusSchema>;
 
 type BridgeError = {error: {code: string; message?: string; details?: unknown}};
 
@@ -94,6 +159,15 @@ function changeCountOf(state: unknown): number {
   }
 }
 
+function contentRevision(state: unknown): string | null {
+  if (!isSaveState(state)) return null;
+  try {
+    return revisionOf(JSON.parse((state as {saveStateContent: string}).saveStateContent));
+  } catch {
+    return null;
+  }
+}
+
 function strictnessFromSaveState(current: unknown): string | null {
   if (current == null || typeof current !== "object") return null;
   const content = (current as {saveStateContent?: unknown}).saveStateContent;
@@ -113,6 +187,7 @@ export type SessionOptions = {
   port?: number;
   profile?: string;
   multipleTabs?: boolean;
+  tabCheck?: () => Promise<number>;
 };
 
 export class FilterBladeSession {
@@ -124,8 +199,18 @@ export class FilterBladeSession {
     private readonly options: SessionOptions = {},
   ) {}
 
+  private async requireWritable(skipFingerprint = false): Promise<void> {
+    if (!skipFingerprint && this.options.fingerprintGate) {
+      await this.options.fingerprintGate.ensureWritable();
+    }
+    if (this.options.tabCheck) {
+      const count = await this.options.tabCheck();
+      if (count > 1) throw new Error(`MULTIPLE_APP_TABS: found ${count} FilterBlade tabs`);
+    }
+  }
+
   async status(): Promise<Status> {
-    const raw = await this.bridge.call<BridgeStatus>("status");
+    const raw = bridgeStatusSchema.parse(unwrap<BridgeStatus>(await this.bridge.call<BridgeStatus>("status")));
     const gate = this.options.fingerprintGate;
     let fingerprint: Fingerprint;
     let verified = false;
@@ -149,6 +234,15 @@ export class FilterBladeSession {
       atRiskRules = [];
     }
 
+    let multipleTabs = this.options.multipleTabs ?? false;
+    if (this.options.tabCheck) {
+      try {
+        multipleTabs = (await this.options.tabCheck()) > 1;
+      } catch {
+        multipleTabs = false;
+      }
+    }
+
     return {
       browser: this.options.browser ?? "running",
       port: this.options.port ?? 0,
@@ -168,13 +262,14 @@ export class FilterBladeSession {
       optionFileVersion: raw.optionFileVersion ?? "unknown",
       fingerprint: fingerprint.value,
       verified,
-      multipleTabs: this.options.multipleTabs ?? false,
+      multipleTabs,
       locatorStrategy: "exact",
       atRiskRules,
     };
   }
 
   async open(options: {screen?: string; rule?: string} = {}): Promise<Status> {
+    await this.bridge.focus().catch(() => undefined);
     await this.bridge.inject();
     if (options.rule) await this.openRule(options.rule);
     return this.status();
@@ -187,12 +282,12 @@ export class FilterBladeSession {
 
   async listRules(filter: ListRulesFilter = {}): Promise<{rules: RuleSummary[]; nextCursor: string | null}> {
     const result = await this.bridge.call<{rules: RuleSummary[]; nextCursor: string | null}>("listRules", [filter]);
-    return unwrap(result);
+    return listRulesSchema.parse(unwrap(result));
   }
 
   async getRule(id: string): Promise<RuleDetails> {
     const result = await this.bridge.call<RuleDetails>("getRule", [id]);
-    return unwrap(result);
+    return ruleDetailsSchema.parse(unwrap(result)) as RuleDetails;
   }
 
   async getState(): Promise<unknown> {
@@ -201,9 +296,13 @@ export class FilterBladeSession {
   }
 
   async editRules(input: EditRulesInput): Promise<EditResult> {
+    return this.editRulesInternal(input, false);
+  }
+
+  private async editRulesInternal(input: EditRulesInput, skipFingerprint: boolean): Promise<EditResult> {
     if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
     if (!Array.isArray(input.edits) || input.edits.length === 0) throw new Error("EDITS_REQUIRED");
-    if (this.options.fingerprintGate) await this.options.fingerprintGate.ensureWritable();
+    await this.requireWritable(skipFingerprint);
 
     const before = await this.getState();
     const pre = await this.store.saveSnapshot(before, {
@@ -223,7 +322,7 @@ export class FilterBladeSession {
         allowInactive: input.allowInactive ?? false,
         dryRun: input.dryRun ?? false,
       },
-    ]);
+    ], 120_000);
 
     if (isBridgeError(raw)) {
       if (raw.error.code === "STATE_CHANGED") {
@@ -251,10 +350,28 @@ export class FilterBladeSession {
     return {revision: data.revision, changes: data.changes, snapshot: post.id, dryRun: false};
   }
 
-  async saveState(path?: string): Promise<{path: string; revision: string; changeCount: number; roundTrip: "ok"}> {
+  async saveState(targetPath?: string): Promise<{path: string; revision: string; changeCount: number; roundTrip: "ok"}> {
     const state = await this.getState();
     const revision = revisionOf(state);
-    const target = path ? assertInsideProject(this.store.root, path) : this.store.currentFile;
+    const target = targetPath ? assertInsideProject(this.store.root, targetPath) : this.store.currentFile;
+    if (target !== this.store.currentFile) {
+      if (path.extname(target).toLowerCase() !== ".filterbladesavefile") {
+        throw new Error(`STATE_TARGET_INVALID: ${target}`);
+      }
+      try {
+        const info = await stat(target);
+        if (info.isFile()) {
+          const existing = await readSaveStateFile(target);
+          await this.store.saveSnapshot(existing.outer, {
+            label: "pre-overwrite",
+            tool: "fb_save_state",
+            parentRevision: null,
+          });
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
     await this.store.writeCurrent(state);
     if (target !== this.store.currentFile) await writeSaveStateFile(target, state);
     await this.store.saveSnapshot(state, {
@@ -272,6 +389,16 @@ export class FilterBladeSession {
     expectedRevision: string,
     opts: {allowBaseMismatch?: boolean} = {},
   ): Promise<{revision: string; changeCount: number; warnings: string[]}> {
+    return this.loadStateInternal(path, expectedRevision, opts, false);
+  }
+
+  private async loadStateInternal(
+    path: string,
+    expectedRevision: string,
+    opts: {allowBaseMismatch?: boolean},
+    skipFingerprint: boolean,
+  ): Promise<{revision: string; changeCount: number; warnings: string[]}> {
+    await this.requireWritable(skipFingerprint);
     const parsed = await readSaveStateFile(assertInsideProject(this.store.root, path));
     const before = await this.status();
     if (before.revision !== expectedRevision) {
@@ -301,16 +428,30 @@ export class FilterBladeSession {
     });
     this.lastMutationBaseRevision = preLoad.revision;
 
-    const raw = await this.bridge.call<{revision: string; changeCount: number} | BridgeError>("loadState", [
-      parsed.raw,
-    ]);
-    unwrap(raw);
+    const raw = await this.bridge.call<
+      {revision: string; changeCount: number; saveState: unknown} | BridgeError
+    >("loadState", [parsed.raw, expectedRevision], 120_000);
+    const loaded = await this.unwrapBridge<{revision: string; changeCount: number; saveState: unknown}>(
+      raw,
+      "fb_load_state",
+      expectedRevision,
+    );
+    if (!isSaveState(loaded.saveState)) throw new Error("STATE_INVALID: load returned no saveState");
+    const afterRevision = revisionOf(loaded.saveState);
+    if (loaded.revision !== afterRevision) {
+      warnings.push(`bridge revision mismatch: reported ${loaded.revision}, computed ${afterRevision}`);
+    }
+    const fileContent = contentRevision(parsed.outer);
+    const pageContent = contentRevision(loaded.saveState);
+    if (fileContent != null && pageContent != null && fileContent !== pageContent) {
+      warnings.push(`load fixpoint mismatch: file ${fileContent}, page ${pageContent}`);
+    }
     const after = await this.status();
     if (after.changeCount < before.changeCount) {
       warnings.push(`dropped changes: before ${before.changeCount}, after ${after.changeCount}`);
     }
-    await this.store.writeCurrent(parsed.outer);
-    return {revision: after.revision, changeCount: after.changeCount, warnings};
+    await this.store.writeCurrent(loaded.saveState);
+    return {revision: afterRevision, changeCount: after.changeCount, warnings};
   }
 
   async listSnapshots(limit?: number): Promise<SnapshotMeta[]> {
@@ -350,7 +491,8 @@ export class FilterBladeSession {
   async revert(
     snapshotId: string,
     expectedRevision: string,
-  ): Promise<{revision: string; changeCount: number; diff: ChangeDiff[]}> {
+  ): Promise<{revision: string; changeCount: number; diff: ChangeDiff[]; warnings: string[]}> {
+    await this.requireWritable();
     const snapshot = await this.store.readSnapshot(snapshotId);
     const before = await this.status();
     if (before.revision !== expectedRevision) {
@@ -369,22 +511,38 @@ export class FilterBladeSession {
       parentRevision: expectedRevision,
     });
     this.lastMutationBaseRevision = preRevert.revision;
-    const raw = await this.bridge.call<{revision: string; changeCount: number} | BridgeError>("loadState", [
-      JSON.stringify(snapshot),
-    ]);
-    unwrap(raw);
+    const raw = await this.bridge.call<
+      {revision: string; changeCount: number; saveState: unknown} | BridgeError
+    >("loadState", [JSON.stringify(snapshot), expectedRevision], 120_000);
+    const loaded = await this.unwrapBridge<{revision: string; changeCount: number; saveState: unknown}>(
+      raw,
+      "fb_revert",
+      expectedRevision,
+    );
+    if (!isSaveState(loaded.saveState)) throw new Error("STATE_INVALID: revert returned no saveState");
+    const afterState = loaded.saveState;
+    const afterRevision = revisionOf(afterState);
+    const warnings: string[] = [];
+    const snapshotContent = contentRevision(snapshot);
+    const pageContent = contentRevision(afterState);
+    if (snapshotContent != null && pageContent != null && snapshotContent !== pageContent) {
+      warnings.push(`revert fixpoint mismatch: snapshot ${snapshotContent}, page ${pageContent}`);
+    }
     const after = await this.status();
-    await this.store.writeCurrent(snapshot);
+    await this.store.writeCurrent(afterState);
     return {
-      revision: after.revision,
+      revision: afterRevision,
       changeCount: after.changeCount,
-      diff: diffSaveStates(current, snapshot),
+      diff: diffSaveStates(current, afterState),
+      warnings,
     };
   }
 
-  private async exportAllInternal(input: ExportInput, tool: string, enforceGate: boolean): Promise<ExportResult> {
-    if (enforceGate && this.options.fingerprintGate) await this.options.fingerprintGate.ensureWritable();
-    const source = unwrap<VariantSource>(await this.bridge.call<VariantSource | BridgeError>("exportVariants"));
+  private async exportAllInternal(input: ExportInput, tool: string, skipFingerprint: boolean): Promise<ExportResult> {
+    await this.requireWritable(skipFingerprint);
+    const source = variantSourceSchema.parse(
+      unwrap<VariantSource>(await this.bridge.call<VariantSource | BridgeError>("exportVariants", [], 120_000)),
+    ) as VariantSource;
     const result = await exportVariants(this.store.root, source, input);
     await this.store.writeCurrent(source.saveState);
     await this.store.saveSnapshot(source.saveState, {
@@ -396,64 +554,129 @@ export class FilterBladeSession {
   }
 
   async exportAll(input: ExportInput = {}): Promise<ExportResult> {
-    return this.exportAllInternal(input, "fb_export_all", true);
+    return this.exportAllInternal(input, "fb_export_all", false);
   }
 
   async selfTest(): Promise<SelfTestResult> {
     let outDir: string | null = null;
     let before: unknown = null;
+    let hadBeforeState = false;
+    let restored = false;
     let expectedHashes: string[] = [];
+    let exportedHashes: string[] = [];
     let fingerprintValue = "";
+    let result: SelfTestResult | null = null;
+    const warnings: string[] = [];
 
     try {
-      const fingerprint = this.options.fingerprintGate
-        ? (await this.options.fingerprintGate.status()).fingerprint
-        : await this.bridge.fingerprint();
-      fingerprintValue = fingerprint.value;
-
-      const beforeStatus = await this.status();
-      before = await this.getState();
-      if (isSaveState(before)) {
-        await this.store.saveSnapshot(before, {
-          label: "pre-self-test",
-          tool: "fb_self_test",
-          parentRevision: beforeStatus.revision,
-        });
-      }
-
-      expectedHashes = await expectedGoldenHashes(this.store.root);
-      outDir = path.join(this.store.root, ".data", `self-test-${process.pid}-${Date.now()}`);
-      await this.loadState(GOLDEN_SAVE_STATE, (await this.status()).revision);
-      const exported = await this.exportAllInternal({outDir}, "fb_self_test", false);
-      const comparison = compareGoldenFiles(exported.files, expectedHashes);
-      if (!comparison.ok) {
-        return {
+      const check = await this.bridge.selfCheck();
+      if (!check.ok) {
+        result = {
           ok: false,
-          fingerprint: fingerprint.value,
-          exportedHashes: comparison.exportedHashes,
-          expectedHashes: comparison.expectedHashes,
-          reason: "GOLDEN_HASH_MISMATCH",
+          fingerprint: fingerprintValue,
+          exportedHashes,
+          expectedHashes,
+          restored: false,
+          reason: `SELF_CHECK_FAILED: ${check.missing.join(", ")}`,
         };
-      }
+      } else {
+        const fingerprint = this.options.fingerprintGate
+          ? (await this.options.fingerprintGate.status()).fingerprint
+          : await this.bridge.fingerprint();
+        fingerprintValue = fingerprint.value;
 
-      await recordVerifiedFingerprint(this.store.root, fingerprint.value);
-      return {
-        ok: true,
-        fingerprint: fingerprint.value,
-        exportedHashes: comparison.exportedHashes,
-        expectedHashes: comparison.expectedHashes,
-      };
+        const beforeStatus = await this.status();
+        before = await this.getState();
+        hadBeforeState = isSaveState(before);
+        if (hadBeforeState) {
+          await this.store.saveSnapshot(before, {
+            label: "pre-self-test",
+            tool: "fb_self_test",
+            parentRevision: beforeStatus.revision,
+          });
+        } else {
+          warnings.push("pre-test state was empty; the golden fixture remains loaded");
+        }
+
+        expectedHashes = await expectedGoldenHashes(this.store.root);
+        outDir = path.join(this.store.root, ".data", `self-test-${process.pid}-${Date.now()}`);
+        await this.loadStateInternal(GOLDEN_SAVE_STATE, (await this.status()).revision, {}, true);
+        const exported = await this.exportAllInternal(
+          {outDir, name: GOLDEN_BASE_NAME},
+          "fb_self_test",
+          true,
+        );
+        const comparison = compareGoldenFiles(exported.files, expectedHashes);
+        exportedHashes = comparison.exportedHashes;
+        if (!comparison.ok) {
+          result = {
+            ok: false,
+            fingerprint: fingerprint.value,
+            exportedHashes,
+            expectedHashes: comparison.expectedHashes,
+            restored: false,
+            reason: "GOLDEN_HASH_MISMATCH",
+          };
+        } else {
+          const editStatus = await this.status();
+          await this.editRulesInternal(
+            {
+              expectedRevision: editStatus.revision,
+              edits: [
+                {
+                  id: "Uniques Tier 1",
+                  style: {textColor: "rgb(255, 215, 0)"},
+                  visibility: "Hide",
+                },
+              ],
+            },
+            true,
+          );
+          const rule = await this.getRule("Uniques Tier 1");
+          if (rule.style.textColor !== "rgb(255, 215, 0)" || rule.showHide !== "Hide") {
+            result = {
+              ok: false,
+              fingerprint: fingerprint.value,
+              exportedHashes,
+              expectedHashes: comparison.expectedHashes,
+              restored: false,
+              reason: `EDIT_CHECK_FAILED: textColor=${rule.style.textColor}, showHide=${rule.showHide}`,
+            };
+          } else {
+            await recordVerifiedFingerprint(this.store.root, fingerprint.value);
+            result = {
+              ok: true,
+              fingerprint: fingerprint.value,
+              exportedHashes,
+              expectedHashes: comparison.expectedHashes,
+              restored: false,
+            };
+          }
+        }
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const reason = /CDP_|BRIDGE_|DISCONNECTED|TARGET_NOT_FOUND|PAGE_NOT_READY|NOT_INJECTED/.test(message)
         ? `SELF_TEST_REQUIRES_MANUAL: ${message}`
         : `SELF_TEST_FAILED: ${message}`;
-      return {ok: false, fingerprint: fingerprintValue, exportedHashes: [], expectedHashes, reason};
+      result = {
+        ok: false,
+        fingerprint: fingerprintValue,
+        exportedHashes,
+        expectedHashes,
+        restored: false,
+        reason,
+      };
     } finally {
       if (outDir) await rm(outDir, {recursive: true, force: true}).catch(() => undefined);
       if (isSaveState(before)) {
         try {
-          const raw = await this.bridge.call<{revision: string} | BridgeError>("loadState", [JSON.stringify(before)]);
+          const currentRevision = (await this.status()).revision;
+          const raw = await this.bridge.call<{revision: string} | BridgeError>(
+            "loadState",
+            [JSON.stringify(before), currentRevision],
+            120_000,
+          );
           unwrap(raw);
           await this.store.writeCurrent(before);
           await this.store.saveSnapshot(before, {
@@ -461,37 +684,85 @@ export class FilterBladeSession {
             tool: "fb_self_test",
             parentRevision: null,
           });
-        } catch {
-          // best effort: the verified golden state is still usable
+          restored = true;
+        } catch (error) {
+          warnings.push(`restore failed: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
+      if (result == null) {
+        result = {
+          ok: false,
+          fingerprint: fingerprintValue,
+          exportedHashes,
+          expectedHashes,
+          restored: false,
+          reason: "SELF_TEST_FAILED: no result",
+        };
+      }
+      if (hadBeforeState && !restored) {
+        result = {
+          ...result,
+          ok: false,
+          reason: `SELF_TEST_RESTORE_FAILED: ${warnings.join("; ") || "unknown"}`,
+        };
+      }
+      result = {
+        ...result,
+        restored,
+        ...(warnings.length > 0 ? {warnings} : {}),
+      };
     }
+
+    return result;
   }
 
-  private async ensureRevision(expected: string, tool: string): Promise<void> {
-    const live = await this.status();
-    if (live.revision === expected) return;
+  private async snapshotHuman(tool: string, expected: string): Promise<void> {
     const current = await this.getState();
     await this.store.saveSnapshot(current, {
       label: `human@${new Date().toISOString()}`,
       tool,
       parentRevision: expected,
     });
+  }
+
+  private async unwrapBridge<T>(value: unknown, tool: string, expected: string): Promise<T> {
+    if (isBridgeError(value)) {
+      if (value.error.code === "STATE_CHANGED") {
+        await this.snapshotHuman(tool, expected).catch(() => undefined);
+      }
+      throw new Error(errorMessage(value.error));
+    }
+    return value as T;
+  }
+
+  private async ensureRevision(expected: string, tool: string): Promise<void> {
+    const live = await this.status();
+    if (live.revision === expected) return;
+    await this.snapshotHuman(tool, expected);
     throw new Error("STATE_CHANGED");
   }
 
   async myFiltersList(): Promise<MyFilterSummary[]> {
-    const result = unwrap<{filters: MyFilterSummary[]}>(await this.bridge.call("myFiltersList"));
+    const result = myFiltersListSchema.parse(unwrap<{filters: MyFilterSummary[]}>(await this.bridge.call("myFiltersList")));
     return result.filters;
   }
 
   async myFiltersLoad(
     saveStateName: string,
     expectedRevision: string,
+    expectedIterationCount: number,
     opts: {allowBaseMismatch?: boolean} = {},
   ): Promise<MyFiltersLoadResult> {
+    await this.requireWritable();
     await this.ensureRevision(expectedRevision, "fb_my_filters_load");
-    const found = unwrap<{saveState: unknown}>(await this.bridge.call("myFiltersGet", [saveStateName]));
+    const found = unwrap<{saveState: unknown}>(
+      await this.bridge.call("myFiltersGet", [saveStateName], 60_000),
+    );
+    if (!isSaveState(found.saveState)) throw new Error("STATE_INVALID: cloud entry has no saveStateContent");
+    const cloudIteration = Number((found.saveState as {iteration_count?: unknown}).iteration_count);
+    if (!Number.isInteger(cloudIteration) || cloudIteration !== expectedIterationCount) {
+      throw new Error(`CLOUD_CONFLICT: expected iteration ${expectedIterationCount}, actual ${cloudIteration}`);
+    }
     const parsed = parseSaveState(JSON.stringify(found.saveState));
     const before = await this.status();
     const warnings: string[] = [];
@@ -511,18 +782,34 @@ export class FilterBladeSession {
     });
     this.lastMutationBaseRevision = pre.revision;
 
-    const loaded = unwrap<{revision: string; changeCount: number; saveState: unknown}>(
-      await this.bridge.call("myFiltersLoad", [saveStateName]),
+    const loaded = await this.unwrapBridge<{revision: string; changeCount: number; saveState: unknown}>(
+      await this.bridge.call("myFiltersLoad", [saveStateName, expectedRevision], 120_000),
+      "fb_my_filters_load",
+      expectedRevision,
     );
+    if (!isSaveState(loaded.saveState)) throw new Error("STATE_INVALID: cloud load returned no saveState");
+    const afterRevision = revisionOf(loaded.saveState);
+    if (loaded.revision !== afterRevision) {
+      warnings.push(`bridge revision mismatch: reported ${loaded.revision}, computed ${afterRevision}`);
+    }
+    const fileContent = contentRevision(parsed.outer);
+    const pageContent = contentRevision(loaded.saveState);
+    if (fileContent != null && pageContent != null && fileContent !== pageContent) {
+      warnings.push(`load fixpoint mismatch: cloud ${fileContent}, page ${pageContent}`);
+    }
     const after = await this.status();
     if (after.changeCount < before.changeCount) {
       warnings.push(`dropped changes: before ${before.changeCount}, after ${after.changeCount}`);
     }
     await this.store.writeCurrent(loaded.saveState);
-    return {revision: after.revision, changeCount: after.changeCount, warnings};
+    return {revision: afterRevision, changeCount: after.changeCount, iterationCount: cloudIteration, warnings};
   }
 
   async myFiltersSave(input: MyFiltersSaveInput): Promise<MyFiltersSaveResult> {
+    await this.requireWritable();
+    if (input.mode === "update" && input.expectedIterationCount == null) {
+      throw new Error("EXPECTED_ITERATION_COUNT_REQUIRED");
+    }
     await this.ensureRevision(input.expectedRevision, "fb_my_filters_save");
     const current = await this.getState();
     await this.store.saveSnapshot(current, {
@@ -530,32 +817,50 @@ export class FilterBladeSession {
       tool: "fb_my_filters_save",
       parentRevision: input.expectedRevision,
     });
-    const result = unwrap<MyFiltersSaveResult>(await this.bridge.call("myFiltersSave", [input]));
-    await this.store.saveSnapshot(current, {
-      label: "cloud-save",
-      tool: "fb_my_filters_save",
-      parentRevision: input.expectedRevision,
-    });
-    return result;
+    const result = myFiltersSaveSchema.parse(
+      await this.unwrapBridge<MyFiltersSaveResult>(
+        await this.bridge.call("myFiltersSave", [input], 120_000),
+        "fb_my_filters_save",
+        input.expectedRevision,
+      ),
+    );
+    const warnings: string[] = [];
+    try {
+      await this.store.saveSnapshot(current, {
+        label: "cloud-save",
+        tool: "fb_my_filters_save",
+        parentRevision: input.expectedRevision,
+      });
+    } catch (error) {
+      warnings.push(`post-save snapshot failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return warnings.length > 0 ? {...result, warnings} : result;
   }
 
   async myFiltersDelete(
     saveStateName: string,
     expectedRevision: string,
+    expectedIterationCount: number,
     confirm: "DELETE",
   ): Promise<MyFiltersDeleteResult> {
     if (confirm !== "DELETE") throw new Error("CONFIRM_REQUIRED");
+    await this.requireWritable();
     await this.ensureRevision(expectedRevision, "fb_my_filters_delete");
     const list = await this.myFiltersList();
     const found = list.find((filter) => filter.saveStateName === saveStateName);
     if (!found) throw new Error(`MY_FILTERS_NOT_FOUND: ${saveStateName}`);
+    if (found.iterationCount !== expectedIterationCount) {
+      throw new Error(`CLOUD_CONFLICT: expected iteration ${expectedIterationCount}, actual ${found.iterationCount}`);
+    }
 
-    const cloud = unwrap<{saveState: unknown}>(await this.bridge.call("myFiltersGet", [saveStateName]));
+    const cloud = unwrap<{saveState: unknown}>(
+      await this.bridge.call("myFiltersGet", [saveStateName], 60_000),
+    );
     const safeName = saveStateName.replace(/[^a-z0-9_-]+/gi, "_");
     const backupPath = `${this.store.root}/state/snapshots/cloud-${safeName}-${Date.now()}.filterBladeSaveFile`;
     await writeSaveStateFile(backupPath, cloud.saveState);
 
-    unwrap(await this.bridge.call("myFiltersDelete", [saveStateName, found.iterationCount, "DELETE"]));
+    unwrap(await this.bridge.call("myFiltersDelete", [saveStateName, expectedIterationCount, "DELETE"], 60_000));
     const after = await this.myFiltersList();
     if (after.some((filter) => filter.saveStateName === saveStateName)) {
       throw new Error("MY_FILTERS_DELETE_FAILED: filter still present after delete");
@@ -564,7 +869,12 @@ export class FilterBladeSession {
   }
 
   async setStrictness(level: string): Promise<{strictness: string; levels: string[]; warning: string}> {
-    const result = await this.bridge.call<{ok: true; strictness: string; levels: string[]}>("setStrictness", [level]);
+    await this.requireWritable();
+    const result = await this.bridge.call<{ok: true; strictness: string; levels: string[]}>(
+      "setStrictness",
+      [level],
+      30_000,
+    );
     unwrap(result);
     return {
       strictness: level,

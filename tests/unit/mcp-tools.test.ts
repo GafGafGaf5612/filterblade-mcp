@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {Client} from "@modelcontextprotocol/sdk/client/index.js";
 import {InMemoryTransport} from "@modelcontextprotocol/sdk/inMemory.js";
-import {createServer} from "../../src/mcp/tools.js";
+import {createServer, type ToolHooks} from "../../src/mcp/tools.js";
 import type {FilterBladeSession} from "../../src/filterblade/session.js";
 
 const expectedTools = [
@@ -61,6 +61,11 @@ function fakeSession(): {session: FilterBladeSession; calls: Call[]} {
       calls.push({method: "myFiltersSave", args: [input]});
       return {saveStateName: "created-name", iterationCount: 0, revision: "sha256:cloud"};
     },
+    async myFiltersDelete(...args: unknown[]) {
+      calls.push({method: "myFiltersDelete", args});
+      if (args[3] !== "DELETE") throw new Error("CONFIRM_REQUIRED");
+      return {deleted: true, backupPath: "backup"};
+    },
   };
   const proxy = new Proxy(base, {
     get(target, property, receiver) {
@@ -76,8 +81,12 @@ function fakeSession(): {session: FilterBladeSession; calls: Call[]} {
   return {session: proxy as unknown as FilterBladeSession, calls};
 }
 
-async function withClient<T>(session: FilterBladeSession, fn: (client: Client) => Promise<T>): Promise<T> {
-  const server = createServer(session);
+async function withClient<T>(
+  session: FilterBladeSession,
+  fn: (client: Client) => Promise<T>,
+  hooks?: ToolHooks,
+): Promise<T> {
+  const server = createServer(session, hooks);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({name: "mcp-tools-test", version: "0.0.0"});
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -159,14 +168,35 @@ test("fb_my_filters_save update requires saveStateName", async () => {
   });
 });
 
+test("tool hooks surface DIALOG_BLOCKED after a call", async () => {
+  const {session} = fakeSession();
+  await withClient(
+    session,
+    async (client) => {
+      const result = await client.callTool({name: "fb_status", arguments: {}});
+      assert.equal((result as {isError?: boolean}).isError, true);
+      assert.match(firstText(result), /DIALOG_BLOCKED/);
+    },
+    {
+      onToolStart: () => undefined,
+      onToolEnd: () => ({error: "DIALOG_BLOCKED: confirm: delete everything?"}),
+    },
+  );
+});
+
 test("fb_my_filters_delete requires the DELETE token", async () => {
   const {session} = fakeSession();
   await withClient(session, async (client) => {
     const result = await client.callTool({
       name: "fb_my_filters_delete",
-      arguments: {saveStateName: "saved-1", expectedRevision: "sha256:test", confirm: "yes"},
+      arguments: {
+        saveStateName: "saved-1",
+        expectedRevision: "sha256:test",
+        expectedIterationCount: 0,
+        confirm: "yes",
+      },
     });
     assert.equal((result as {isError?: boolean}).isError, true);
-    assert.match(firstText(result), /DELETE/);
+    assert.match(firstText(result), /CONFIRM_REQUIRED/);
   });
 });

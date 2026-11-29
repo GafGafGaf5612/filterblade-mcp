@@ -62,16 +62,23 @@ export class StateStore {
   }
 
   private async readIndex(): Promise<SnapshotMeta[]> {
+    let text: string;
     try {
-      const text = await fs.readFile(this.indexPath, "utf8");
-      return text
-        .split(/\r?\n/)
-        .filter((line) => line.trim().length > 0)
-        .map((line) => JSON.parse(line) as SnapshotMeta);
+      text = await fs.readFile(this.indexPath, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     }
+    const entries: SnapshotMeta[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (line.trim().length === 0) continue;
+      try {
+        entries.push(JSON.parse(line) as SnapshotMeta);
+      } catch {
+        // A truncated line from a crash must not make the whole store unusable.
+      }
+    }
+    return entries;
   }
 
   private async writeIndex(entries: SnapshotMeta[]): Promise<void> {

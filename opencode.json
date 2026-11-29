@@ -6,12 +6,9 @@
         "type": "local",
         "command": ["node", "dist/mcp/server.js"],
         "cwd": ".",
-        "environment": {
-          "FILTERBLADE_PROJECT_ROOT": "E:\\poefilter"
-        },
         "protocol": "legacy",
         "timeout": {
-          "startup": 120000
+          "startup": 130000
         }
       }
     }

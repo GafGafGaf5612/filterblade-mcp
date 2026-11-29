@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import type {ExportFile} from "./exporter.js";
 
 export const GOLDEN_SAVE_STATE = path.join("tests", "fixtures", "start.filterBladeSaveFile");
+export const GOLDEN_BASE_NAME = "asdasdascxzc";
 
 export const GOLDEN_FILE_NAMES = [
   "asdasdascxzc_0_Soft.filter",
@@ -20,6 +21,8 @@ export type SelfTestResult = {
   fingerprint: string;
   exportedHashes: string[];
   expectedHashes: string[];
+  restored: boolean;
+  warnings?: string[];
   reason?: string;
 };
 

@@ -44,7 +44,15 @@ export class Bridge {
     throw new Error("BRIDGE_INJECTION_FAILED");
   }
 
-  async call<T = unknown>(method: string, args: unknown[] = []): Promise<T> {
+  async focus(): Promise<void> {
+    await this.cdp.send("Page.bringToFront");
+  }
+
+  async call<T = unknown>(method: string, args: unknown[] = [], timeoutMs?: number): Promise<T> {
+    const present = await this.cdp
+      .evaluate<boolean>(`typeof window["${BRIDGE_GLOBAL}"] === "object"`)
+      .catch(() => false);
+    if (!present) await this.inject();
     const result = await this.cdp.send<{result?: {objectId?: string}}>("Runtime.evaluate", {
       expression: `window["${BRIDGE_GLOBAL}"]`,
     });
@@ -54,6 +62,7 @@ export class Bridge {
       objectId,
       "function(method, args) { return this[method](...args); }",
       [method, args],
+      timeoutMs,
     );
   }
 

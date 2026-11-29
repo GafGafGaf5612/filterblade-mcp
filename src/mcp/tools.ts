@@ -6,7 +6,7 @@ import type {EditOp, ListRulesFilter} from "../filterblade/types.js";
 
 export type ToolHooks = {
   onToolStart?: () => void;
-  onToolEnd?: () => void;
+  onToolEnd?: () => {error?: string} | void;
 };
 
 function textResult(value: unknown): {content: Array<{type: "text"; text: string}>} {
@@ -20,6 +20,12 @@ function errorResult(error: unknown): {
   const message = error instanceof Error ? error.message : String(error);
   return {isError: true, content: [{type: "text", text: JSON.stringify({error: message}, null, 2)}]};
 }
+
+const colorSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\)|[a-zA-Z]+)$/, "expected a hex, rgb/rgba, or named CSS color");
 
 export function createServer(session: FilterBladeSession, hooks: ToolHooks = {}): McpServer {
   const server = new McpServer({name: "filterblade-mcp", version: "0.1.0"});
@@ -37,13 +43,15 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   function handle<T>(operation: () => Promise<T>): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
     return serialized(async () => {
       hooks.onToolStart?.();
+      let result: ReturnType<typeof textResult> | ReturnType<typeof errorResult>;
       try {
-        return textResult(await operation());
+        result = textResult(await operation());
       } catch (error) {
-        return errorResult(error);
-      } finally {
-        hooks.onToolEnd?.();
+        result = errorResult(error);
       }
+      const end = hooks.onToolEnd?.();
+      if (end?.error) return errorResult(new Error(end.error));
+      return result;
     });
   }
 
@@ -63,9 +71,8 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     "fb_open",
     {
       title: "Open FilterBlade",
-      description: "Open or focus the live FilterBlade page, optionally opening a screen or a rule.",
+      description: "Re-inject the bridge and focus the live FilterBlade page, optionally opening a rule.",
       inputSchema: {
-        screen: z.string().min(1).optional(),
         rule: z.string().min(1).optional(),
       },
       annotations: {readOnlyHint: true},
@@ -73,7 +80,6 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     (args) =>
       handle(() =>
         session.open({
-          ...(args.screen == null ? {} : {screen: args.screen}),
           ...(args.rule == null ? {} : {rule: args.rule}),
         }),
       ),
@@ -90,8 +96,8 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         tier: z.string().optional(),
         activeOnly: z.boolean().optional(),
         hasDelta: z.boolean().optional(),
-        cursor: z.string().optional(),
-        limit: z.number().int().min(1).max(500).optional(),
+        cursor: z.string().regex(/^\d+$/, "cursor must be a non-negative integer").optional(),
+        limit: z.number().int().min(1).max(100).optional(),
       },
       annotations: {readOnlyHint: true},
     },
@@ -102,7 +108,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     "fb_get_rule",
     {
       title: "Get rule",
-      description: "Return one rule's conditions, effective style, base style, delta, and raw entry text.",
+      description: "Return one rule's conditions, effective style, delta flag, and raw entry text.",
       inputSchema: {id: z.string().min(1)},
       annotations: {readOnlyHint: true},
     },
@@ -125,9 +131,9 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
               id: z.string().min(1),
               style: z
                 .object({
-                  textColor: z.string().min(1).optional(),
-                  borderColor: z.string().min(1).optional(),
-                  backgroundColor: z.string().min(1).optional(),
+                  textColor: colorSchema.optional(),
+                  borderColor: colorSchema.optional(),
+                  backgroundColor: colorSchema.optional(),
                   fontSize: z.number().int().min(1).max(100).optional(),
                 })
                 .optional(),
@@ -244,9 +250,8 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Self-test",
       description:
-        "Run the golden export self-test and record the verified fingerprint. Requires the live site and a logged-in browser.",
+        "Run the golden export self-test, one edit check, and record the verified fingerprint. Temporarily loads and restores the golden fixture; login is not required.",
       inputSchema: {},
-      annotations: {readOnlyHint: true},
     },
     () =>
       handle(async () => {
@@ -292,6 +297,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       inputSchema: {
         saveStateName: z.string().min(1),
         expectedRevision: z.string().min(1),
+        expectedIterationCount: z.number().int().min(0),
         allowBaseMismatch: z.boolean().optional(),
       },
     },
@@ -300,6 +306,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         session.myFiltersLoad(
           args.saveStateName,
           args.expectedRevision,
+          args.expectedIterationCount,
           args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch},
         ),
       ),
@@ -310,7 +317,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Save to My Filters",
       description:
-        "Create or update a cloud My Filters entry explicitly. Update requires saveStateName and should pass expectedIterationCount.",
+        "Create or update a cloud My Filters entry explicitly. Update requires saveStateName and expectedIterationCount.",
       inputSchema: {
         mode: z.enum(["create", "update"]),
         name: z.string().min(1),
@@ -326,6 +333,9 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       handle(() => {
         if (args.mode === "update" && args.saveStateName == null) {
           throw new Error("saveStateName is required when mode=update");
+        }
+        if (args.mode === "update" && args.expectedIterationCount == null) {
+          throw new Error("expectedIterationCount is required when mode=update");
         }
         const input: MyFiltersSaveInput = {
           mode: args.mode,
@@ -352,11 +362,20 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       inputSchema: {
         saveStateName: z.string().min(1),
         expectedRevision: z.string().min(1),
-        confirm: z.literal("DELETE"),
+        expectedIterationCount: z.number().int().min(0),
+        confirm: z.string().min(1),
       },
       annotations: {destructiveHint: true},
     },
-    (args) => handle(() => session.myFiltersDelete(args.saveStateName, args.expectedRevision, "DELETE")),
+    (args) =>
+      handle(() =>
+        session.myFiltersDelete(
+          args.saveStateName,
+          args.expectedRevision,
+          args.expectedIterationCount,
+          args.confirm as "DELETE",
+        ),
+      ),
   );
 
   return server;

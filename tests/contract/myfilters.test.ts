@@ -52,7 +52,14 @@ test("my filters contract", {skip: !enabled}, async (t) => {
 
     await t.test("creates and updates a filter", async () => {
       const current = await session.status();
-      const created = await session.myFiltersSave({mode: "create", name: "Test", expectedRevision: current.revision});
+      const created = await session.myFiltersSave({
+        mode: "create",
+        name: "Test",
+        description: "created by the contract test",
+        isPublic: true,
+        tags: [7],
+        expectedRevision: current.revision,
+      });
       createdName = created.saveStateName;
       assert.equal(created.iterationCount, 0);
       const updated = await session.myFiltersSave({
@@ -63,12 +70,16 @@ test("my filters contract", {skip: !enabled}, async (t) => {
         expectedIterationCount: 0,
       });
       assert.equal(updated.iterationCount, 1);
+      const saved = (await session.myFiltersList()).find((filter) => filter.saveStateName === created.saveStateName);
+      assert.equal(saved?.isPublic, true);
+      assert.deepEqual(saved?.tags, [7]);
     });
 
     await t.test("loads a cloud filter", async () => {
       const current = await session.status();
-      const loaded = await session.myFiltersLoad(createdName, current.revision);
+      const loaded = await session.myFiltersLoad(createdName, current.revision, 1);
       assert.match(loaded.revision, /^sha256:[0-9a-f]{64}$/);
+      assert.equal(loaded.iterationCount, 1);
     });
 
     await t.test("rejects a cloud conflict", async () => {
@@ -89,10 +100,10 @@ test("my filters contract", {skip: !enabled}, async (t) => {
     await t.test("delete requires the exact confirm token", async () => {
       const current = await session.status();
       await assert.rejects(
-        () => session.myFiltersDelete("saved-1", current.revision, "yes" as "DELETE"),
+        () => session.myFiltersDelete("saved-1", current.revision, 0, "yes" as "DELETE"),
         /CONFIRM_REQUIRED/,
       );
-      const result = await session.myFiltersDelete("saved-1", current.revision, "DELETE");
+      const result = await session.myFiltersDelete("saved-1", current.revision, 0, "DELETE");
       assert.equal(result.deleted, true);
       assert.ok(result.backupPath.includes("cloud-saved-1"));
       const list = await session.myFiltersList();

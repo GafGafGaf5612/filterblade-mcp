@@ -18,16 +18,17 @@ Not in Stage A: sounds, effects, minimap icons, DisableDropSound, global styles,
 
 ## Verified live (2026-11-29)
 
-- FilterBlade app `1.1.6997`, filter `0.10.4a.2026.333.9`, option file version not exposed (`unknown`).
+- FilterBlade app `1.1.6997`, filter `0.10.4a.2026.333.13`, option file version not exposed (`unknown`).
 - Chrome `158.0.8127.88` on the dedicated profile.
 - Golden export: all seven strictness files matched the SHA-256 reference byte-for-byte.
 - Edit round-trip: a `Uniques Tier 1` text-color edit survived save, load, and export.
-- `fb_self_test`: passed through the live MCP server and recorded fingerprint `sha256:ba9748054b9a6256296a803e214d571e397d0a50d3e8f8155dd2d2f9bb811883`.
+- `fb_self_test`: passed through the live MCP server and recorded fingerprint `sha256:e8e0430fe0935479645cf07ab7f650dea9144af92050e992fbad1f897b58ae59`.
 - My Filters live smoke was not run in this pass because the dedicated profile is logged out; the fake-app contract suite covers list, create, update, load, conflict, and delete with backup.
 
 Known limitations:
 
 - `fb_self_test` reads `tests/fixtures/` from `FILTERBLADE_PROJECT_ROOT`; the repository must be present.
+- Stage A self-test runs in the current live tab and restores the prior state when possible; a dedicated temporary profile is future hardening.
 - Live tests leave the golden fixture loaded in the tab. Load your own filter afterwards.
 - `Disable` is accepted by the schema but Stage A is validated only for Show/Hide.
 - My Filters is explicit cloud storage; it never syncs automatically and needs a manual login.
@@ -59,9 +60,8 @@ Use `npm.cmd` in PowerShell if the `npm` shim is blocked by execution policy.
         "type": "local",
         "command": ["node", "dist/mcp/server.js"],
         "cwd": ".",
-        "environment": {"FILTERBLADE_PROJECT_ROOT": "E:\\poefilter"},
         "protocol": "legacy",
-        "timeout": {"startup": 120000}
+        "timeout": {"startup": 130000}
       }
     }
   }
@@ -83,7 +83,7 @@ In OpenCode, config changes apply live; use `/reload` if the server does not app
 1. Start the server through OpenCode, or run `npm.cmd start` in a terminal.
 2. Call `fb_status`. The first call launches a visible Chrome window with a dedicated profile at `%LOCALAPPDATA%\poe2-filter-agent\chrome-profile` and opens `https://www.filterblade.xyz/?game=Poe2`.
 3. Log in with PoE OAuth manually in that window.
-4. Call `fb_self_test` once. It loads the golden fixture, exports all seven strictnesses, compares hashes, and records the app fingerprint in `state/verified-fingerprints.json`. Until verification succeeds, mutations and exports are blocked with `APP_CHANGED_UNVERIFIED`.
+4. Call `fb_self_test` once. It checks the bridge symbols, loads the golden fixture, exports all seven strictnesses, compares hashes, applies a color and visibility edit check, restores the previous state when possible, and records the app fingerprint in `state/verified-fingerprints.json`. Until verification succeeds, every state-changing operation is blocked with `APP_CHANGED_UNVERIFIED`.
 5. Load your working filter:
    - local file: `fb_load_state` with the save file and the current `expectedRevision`;
    - cloud copy: `fb_my_filters_list`, then `fb_my_filters_load`.
@@ -114,9 +114,9 @@ The server does not install files into the game folder automatically.
 | Tool | Purpose |
 |---|---|
 | `fb_status` | Browser, login, filter, strictness, revision, checkpoint, unsaved state, at-risk rules |
-| `fb_open` | Focus the page; optionally open a screen or rule |
+| `fb_open` | Focus the page and re-inject the bridge; optionally open a rule |
 | `fb_list_rules` | Search and page through rules with activity and style |
-| `fb_get_rule` | Conditions, effective style, base style, delta, raw entry |
+| `fb_get_rule` | Conditions, effective style, delta flag, raw entry |
 | `fb_edit_rules` | Batch color, font-size, and Show/Hide edits; supports `dryRun` |
 | `fb_diff` | Structured and text diff against the last mutation base or a snapshot |
 | `fb_save_state` | Write and verify the local checkpoint |
@@ -146,10 +146,13 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 
 ## Revisions, snapshots, and safety
 
-- Every mutation requires `expectedRevision`. The server takes a pre-snapshot, applies the edit, checks postconditions, and rolls back on mismatch.
+- Every edit, load, revert, and cloud mutation requires `expectedRevision` (cloud load/delete also require `expectedIterationCount`). The server takes a pre-snapshot, applies the change, checks postconditions, and rolls back on mismatch.
+- An unverified fingerprint blocks every state-changing operation: edits, load, revert, export, strictness changes, and My Filters save/load/delete.
+- More than one FilterBlade tab blocks every mutation with `MULTIPLE_APP_TABS`.
 - If the page changed since the last call, the mutation fails with `STATE_CHANGED` and records a `human@<timestamp>` snapshot, so manual work is not lost.
 - `fb_diff()` without an argument compares the live page to the base revision of the last mutation, not to the post-edit snapshot.
 - `POSTCONDITION_FAILED` means the rollback already happened. Do not retry; inspect the diff.
+- `EDIT_FAILED` or `ROLLBACK_FAILED` means a batch failed while applying; the page is either restored or explicitly marked as not restored. Do not retry until the state is re-read.
 - `RULE_INACTIVE` means the rule is inactive at the current strictness. Switch strictness or explicitly opt in with `allowInactive`; FilterBlade may drop the change on reload otherwise.
 - `APP_CHANGED_UNVERIFIED` means the page fingerprint is not in the verified list. Read-only tools still work; run `fb_self_test` before mutating.
 - `STATE_BASE_MISMATCH` means the save file belongs to another filter version. Do not pass `allowBaseMismatch` without the user's consent.
@@ -160,8 +163,9 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 My Filters is a separate cloud store and is never synced automatically.
 
 - Saving and loading are explicit tool calls only.
-- Updates require `saveStateName` and should pass `expectedIterationCount`; a mismatch returns `CLOUD_CONFLICT` instead of overwriting.
+- Updates require `saveStateName` and `expectedIterationCount`; loads and deletes require `expectedIterationCount` too. A mismatch returns `CLOUD_CONFLICT` instead of overwriting.
 - Deletion requires `confirm: "DELETE"` and first writes a local backup to `state/snapshots/cloud-<name>-<timestamp>.filterBladeSaveFile`.
+- Updating an entry without `isPublic`, `tags`, or `description` preserves the existing values instead of clearing them.
 - A cloud save does not replace `fb_save_state`; keep the local checkpoint current.
 
 ## Security notes

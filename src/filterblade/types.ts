@@ -22,8 +22,6 @@ export type RuleSummary = {
 export type RuleDetails = RuleSummary & {
   conditions: Array<{ident: string; operator: string; value: unknown}>;
   raw: string;
-  baseStyle: RuleStyle;
-  delta: Array<{property: string; value: unknown}>;
 };
 
 export type ListRulesFilter = {

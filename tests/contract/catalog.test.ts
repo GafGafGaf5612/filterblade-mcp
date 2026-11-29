@@ -41,8 +41,9 @@ test("catalog and status contract", {skip: !enabled}, async (t) => {
     await waitForAppPage(cdp, app.url);
     const bridge = new Bridge(cdp);
     await bridge.inject();
+    const gate = new FingerprintGate(projectRoot, bridge);
     const session = new FilterBladeSession(bridge, new StateStore(projectRoot), {
-      fingerprintGate: new FingerprintGate(projectRoot, bridge),
+      fingerprintGate: gate,
       port: launched.port,
       profile,
     });
@@ -82,6 +83,16 @@ test("catalog and status contract", {skip: !enabled}, async (t) => {
       await session.openRule("Uniques Tier 1");
       const jumps = await cdp!.evaluate<string[]>("window.__testState.jumps");
       assert.deepEqual(jumps, ["Uniques Tier 1"]);
+    });
+
+    await t.test("an unverified fingerprint blocks mutations", async () => {
+      const current = await session.status();
+      await assert.rejects(() => session.setStrictness("Uber Plus Strict"), /APP_CHANGED_UNVERIFIED/);
+      await assert.rejects(
+        () => session.loadState("tests/fixtures/start.filterBladeSaveFile", current.revision),
+        /APP_CHANGED_UNVERIFIED/,
+      );
+      await gate.record();
     });
 
     await t.test("setStrictness switches the working level and warns", async () => {

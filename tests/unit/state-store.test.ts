@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp, rm} from "node:fs/promises";
+import {appendFile, mkdtemp, rm} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {StateStore} from "../../src/state/store.js";
@@ -36,6 +36,17 @@ test("reads a snapshot by id", async () => {
   await withStore(async (store) => {
     const meta = await store.saveSnapshot({answer: 42}, {label: "snap", tool: "test", parentRevision: null});
     assert.deepEqual(await store.readSnapshot(meta.id), {answer: 42});
+  });
+});
+
+test("skips a truncated index line instead of failing the store", async () => {
+  await withStore(async (store) => {
+    await store.saveSnapshot({a: 1}, {label: "first", tool: "test", parentRevision: null});
+    await appendFile(path.join(store.root, "state", "snapshots", "index.jsonl"), "{truncated\n");
+    await store.saveSnapshot({a: 2}, {label: "second", tool: "test", parentRevision: null});
+    const snapshots = await store.listSnapshots();
+    assert.equal(snapshots.length, 2);
+    assert.equal(snapshots[0]?.label, "second");
   });
 });
 

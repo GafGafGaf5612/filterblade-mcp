@@ -8,7 +8,8 @@ import {launchChrome} from "../../src/browser/launcher.js";
 import {CdpConnection, selectPageTarget, waitForAppPage} from "../../src/browser/cdp.js";
 import {Bridge} from "../../src/filterblade/bridge.js";
 import {FilterBladeSession} from "../../src/filterblade/session.js";
-import {writeSaveStateFile} from "../../src/filterblade/stateIO.js";
+import {readSaveStateFile, writeSaveStateFile} from "../../src/filterblade/stateIO.js";
+import {revisionOf} from "../../src/core/revision.js";
 import {StateStore} from "../../src/state/store.js";
 import {startFakeApp} from "./fake-app/server.js";
 
@@ -72,6 +73,21 @@ test("state IO contract", {skip: !enabled}, async (t) => {
       const current = await session.status();
       const loaded = await session.loadState(file, current.revision);
       assert.equal(loaded.revision, saved.revision);
+    });
+
+    await t.test("snapshots an existing target before overwriting it", async () => {
+      const existing = await readSaveStateFile(savedFile);
+      const existingRevision = revisionOf(existing.outer);
+      const before = await session.status();
+      await session.editRules({
+        expectedRevision: before.revision,
+        edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(7, 8, 9)"}}],
+      });
+      await session.saveState(savedFile);
+      const snapshots = await store.listSnapshots(50);
+      assert.ok(
+        snapshots.some((snapshot) => snapshot.label === "pre-overwrite" && snapshot.revision === existingRevision),
+      );
     });
 
     await t.test("rejects a path outside the project", async () => {

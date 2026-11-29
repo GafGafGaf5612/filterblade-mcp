@@ -1,5 +1,7 @@
-export const BRIDGE_VERSION = 2;
-export const BRIDGE_GLOBAL = "__fbBridge_v2";
+// Bump both values for every bridge-source change; a live tab keeps the old
+// bridge until the version check fails and reinstalls it.
+export const BRIDGE_VERSION = 6;
+export const BRIDGE_GLOBAL = "__fbBridge_v6";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -111,6 +113,24 @@ export const BRIDGE_SOURCE = String.raw`
     return map;
   }
 
+  function normalizeColor(value) {
+    if (typeof value !== "string") return value;
+    const match = /^#([0-9a-f]{3,8})$/i.exec(value.trim());
+    if (!match) return value;
+    let digits = match[1];
+    if (digits.length === 3 || digits.length === 4) {
+      digits = digits.split("").map((char) => char + char).join("");
+    }
+    if (digits.length !== 6 && digits.length !== 8) return value;
+    const red = parseInt(digits.slice(0, 2), 16);
+    const green = parseInt(digits.slice(2, 4), 16);
+    const blue = parseInt(digits.slice(4, 6), 16);
+    const alpha = digits.length === 8 ? parseInt(digits.slice(6, 8), 16) / 255 : 1;
+    return alpha === 1
+      ? "rgb(" + red + ", " + green + ", " + blue + ")"
+      : "rgba(" + red + ", " + green + ", " + blue + ", " + Number(alpha.toFixed(3)) + ")";
+  }
+
   function friendlyProperty(ident) {
     return {
       SetTextColor: "textColor",
@@ -142,12 +162,29 @@ export const BRIDGE_SOURCE = String.raw`
 
   async function restoreState(raw) {
     const f = app();
-    if (!f.fileSelectionHandler.handleCustomFile) return;
-    await f.fileSelectionHandler.handleCustomFile(JSON.stringify(raw), "saveFile");
-    const started = Date.now();
-    while (Date.now() - started < 15000) {
-      if (!f.changeStorage.isCurrentlyLoadingSaveState) return;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!f || !f.fileSelectionHandler || typeof f.fileSelectionHandler.handleCustomFile !== "function") {
+      return {ok: false, message: "handleCustomFile is unavailable"};
+    }
+    try {
+      if (f.changeStorage.setCurrentlyActiveSaveState) {
+        f.changeStorage.setCurrentlyActiveSaveState(null);
+      }
+      await f.fileSelectionHandler.handleCustomFile(JSON.stringify(raw), "saveFile");
+      const started = Date.now();
+      while (Date.now() - started < 15000) {
+        if (!f.changeStorage.isCurrentlyLoadingSaveState) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const restored = f.changeStorage.getAutoSave();
+      let ok = false;
+      try {
+        ok = canonicalJson(JSON.parse(restored.saveStateContent)) === canonicalJson(JSON.parse(raw.saveStateContent));
+      } catch {
+        ok = false;
+      }
+      return {ok, message: ok ? null : "restored content does not match the pre-edit state"};
+    } catch (error) {
+      return {ok: false, message: String(error && error.stack ? error.stack : error)};
     }
   }
 
@@ -162,8 +199,15 @@ export const BRIDGE_SOURCE = String.raw`
       return app().changeStorage.getAutoSave();
     },
 
-    async loadState(json) {
+    async loadState(json, expectedRevision) {
       const f = app();
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      if (expectedRevision != null) {
+        const currentRevision = await sha256(canonicalJson(f.changeStorage.getAutoSave()));
+        if (currentRevision !== expectedRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision}}};
+        }
+      }
       try {
         if (f.changeStorage.setCurrentlyActiveSaveState) {
           f.changeStorage.setCurrentlyActiveSaveState(null);
@@ -187,47 +231,65 @@ export const BRIDGE_SOURCE = String.raw`
 
     async applyEdits(edits, options) {
       const f = app();
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
       const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+      if (!before) return {error: {code: "STATE_INVALID", message: "no autosave"}};
       const beforeRevision = await sha256(canonicalJson(before));
       if (options.expectedRevision !== beforeRevision) {
         return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
       }
 
-      const allowed = new Set();
+      const planned = [];
       for (const edit of edits) {
         const {item, entry} = entryFor(edit.id);
         if (!item || !entry) return {error: {code: "RULE_NOT_FOUND", details: {id: edit.id}}};
         if (!entry.isActive_ForUser() && !options.allowInactive) {
           return {error: {code: "RULE_INACTIVE", details: {id: edit.id, reason: entry.getStrictnessInfo()}}};
         }
-        const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
-        const ve = new VisualEditor(entry, [item], "");
-        ve.getValuesFromFilterEntry();
-        if (edit.style && edit.style.textColor) {
-          await ve.set_Value(0, edit.style.textColor);
-          allowed.add(edit.id + "|textColor");
-          allowed.add(tag + "|textColor");
+        planned.push({edit, item, entry});
+      }
+
+      const allowed = new Set();
+      try {
+        for (const {edit, item, entry} of planned) {
+          const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
+          const ve = new VisualEditor(entry, [item], "");
+          ve.getValuesFromFilterEntry();
+          if (edit.style && edit.style.textColor) {
+            await ve.set_Value(0, normalizeColor(edit.style.textColor));
+            allowed.add(edit.id + "|textColor");
+            allowed.add(tag + "|textColor");
+          }
+          if (edit.style && edit.style.borderColor) {
+            await ve.set_Value(1, normalizeColor(edit.style.borderColor));
+            allowed.add(edit.id + "|borderColor");
+            allowed.add(tag + "|borderColor");
+          }
+          if (edit.style && edit.style.backgroundColor) {
+            await ve.set_Value(2, normalizeColor(edit.style.backgroundColor));
+            allowed.add(edit.id + "|backgroundColor");
+            allowed.add(tag + "|backgroundColor");
+          }
+          if (edit.style && edit.style.fontSize != null) {
+            await ve.set_Value(3, edit.style.fontSize);
+            allowed.add(edit.id + "|fontSize");
+            allowed.add(tag + "|fontSize");
+          }
+          if (edit.visibility) {
+            await ve.set_Value(5, edit.visibility);
+            allowed.add(edit.id + "|visibility");
+            allowed.add(tag + "|visibility");
+          }
         }
-        if (edit.style && edit.style.borderColor) {
-          await ve.set_Value(1, edit.style.borderColor);
-          allowed.add(edit.id + "|borderColor");
-          allowed.add(tag + "|borderColor");
-        }
-        if (edit.style && edit.style.backgroundColor) {
-          await ve.set_Value(2, edit.style.backgroundColor);
-          allowed.add(edit.id + "|backgroundColor");
-          allowed.add(tag + "|backgroundColor");
-        }
-        if (edit.style && edit.style.fontSize != null) {
-          await ve.set_Value(3, edit.style.fontSize);
-          allowed.add(edit.id + "|fontSize");
-          allowed.add(tag + "|fontSize");
-        }
-        if (edit.visibility) {
-          await ve.set_Value(5, edit.visibility);
-          allowed.add(edit.id + "|visibility");
-          allowed.add(tag + "|visibility");
-        }
+      } catch (error) {
+        const restored = await restoreState(before);
+        return {
+          error: {
+            code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+            message: String(error && error.message ? error.message : error),
+            details: {rolledBack: restored.ok, restoreError: restored.message}
+          }
+        };
       }
 
       const after = f.changeStorage.getAutoSave();
@@ -235,11 +297,19 @@ export const BRIDGE_SOURCE = String.raw`
       const changes = diffChanges(before, after);
       const unexpected = changes.filter((change) => !allowed.has(change.ruleId + "|" + change.property));
       if (unexpected.length > 0) {
-        await restoreState(before);
-        return {error: {code: "POSTCONDITION_FAILED", details: {changes, unexpected}}};
+        const restored = await restoreState(before);
+        return {
+          error: {
+            code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+            details: {changes, unexpected, rolledBack: restored.ok, restoreError: restored.message}
+          }
+        };
       }
       if (options.dryRun) {
-        await restoreState(before);
+        const restored = await restoreState(before);
+        if (!restored.ok) {
+          return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
+        }
         return {data: {beforeRevision, revision: beforeRevision, changes, dryRun: true, saveState: before}};
       }
       return {data: {beforeRevision, revision: afterRevision, changes, dryRun: false, saveState: after}};
@@ -247,6 +317,7 @@ export const BRIDGE_SOURCE = String.raw`
 
     async status() {
       const f = app();
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
       const save = f.changeStorage.getAutoSave();
       const current = f.fileSelectionHandler.getCurrentFilterObject();
       return {
@@ -264,7 +335,11 @@ export const BRIDGE_SOURCE = String.raw`
     },
 
     listRules(filter) {
-      const options = app().loggedGlobals.OptionBasedItems;
+      const f = app();
+      if (!f || !f.isLoaded || !f.loggedGlobals || !f.loggedGlobals.OptionBasedItems) {
+        return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      }
+      const options = f.loggedGlobals.OptionBasedItems;
       const query = filter && filter.query ? String(filter.query).toLowerCase() : null;
       let rules = [];
       for (const [id, item] of Object.entries(options)) {
@@ -298,6 +373,8 @@ export const BRIDGE_SOURCE = String.raw`
     },
 
     getRule(id) {
+      const f = app();
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
       const {item, entry} = entryFor(id);
       if (!item || !entry) return {error: {code: "RULE_NOT_FOUND", details: {id}}};
       const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
@@ -322,10 +399,8 @@ export const BRIDGE_SOURCE = String.raw`
         inactiveReason: entry.getStrictnessInfo() || null,
         hasDelta: hasDelta(entry),
         style: styleOf(entry),
-        baseStyle: styleOf(entry),
         conditions,
-        raw: entry.compileFullText(false, "filter"),
-        delta: []
+        raw: entry.compileFullText(false, "filter")
       };
     },
 
@@ -338,22 +413,28 @@ export const BRIDGE_SOURCE = String.raw`
 
     async exportVariants() {
       const f = app();
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
       const fh = f.fileSelectionHandler;
-      const initial = fh.getCurrentFilterObject().strictness;
-      const levels = fh.getCurrentFilterObject().filterBranch.strictnessLevels;
+      const current = fh.getCurrentFilterObject();
+      const initial = current.strictness;
+      const levels = current.filterBranch.strictnessLevels;
       const files = [];
-      for (let i = 0; i < levels.length; i++) {
-        await fh.selectFilter("strictness", levels[i]);
-        files.push({index: i, strictness: levels[i].name, text: f.filterData.compileFullText()});
+      try {
+        for (let i = 0; i < levels.length; i++) {
+          await fh.selectFilter("strictness", levels[i]);
+          files.push({index: i, strictness: levels[i].name, text: f.filterData.compileFullText()});
+        }
+      } finally {
+        await fh.selectFilter("strictness", initial);
       }
-      await fh.selectFilter("strictness", initial);
       return {
         files,
         saveState: f.changeStorage.getAutoSave(),
+        branchName: current.filterBranch.name,
         versions: {
           app: f.aversion,
           filter: filterVersion(),
-          optionFile: f.loggedGlobals ? f.loggedGlobals.OptionFileVersion : null
+          optionFile: f.loggedGlobals ? (f.loggedGlobals.OptionFileVersion ?? null) : null
         }
       };
     },
@@ -406,35 +487,26 @@ export const BRIDGE_SOURCE = String.raw`
       });
     },
 
-    async myFiltersLoad(name) {
+    async myFiltersLoad(name, expectedRevision) {
       const found = await this.myFiltersGet(name);
       if (found.error) return found;
-      const f = app();
-      try {
-        if (f.changeStorage.setCurrentlyActiveSaveState) f.changeStorage.setCurrentlyActiveSaveState(null);
-        await f.fileSelectionHandler.handleCustomFile(JSON.stringify(found.saveState), "saveFile");
-      } catch (error) {
-        return {error: {code: "STATE_INVALID", message: String(error && error.message ? error.message : error)}};
-      }
-      const started = Date.now();
-      while (Date.now() - started < 20000) {
-        if (!f.changeStorage.isCurrentlyLoadingSaveState) break;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      const save = f.changeStorage.getAutoSave();
-      return {
-        revision: await sha256(canonicalJson(save)),
-        changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
-        saveState: save
-      };
+      return this.loadState(JSON.stringify(found.saveState), expectedRevision);
     },
 
     async myFiltersSave(input) {
       const f = app();
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
       if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
         return {error: {code: "NOT_LOGGED_IN"}};
       }
       const current = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+      if (!current) return {error: {code: "STATE_INVALID", message: "no autosave"}};
+      if (input.expectedRevision) {
+        const currentRevision = await sha256(canonicalJson(current));
+        if (currentRevision !== input.expectedRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision}}};
+        }
+      }
       const now = Date.now();
       const description = input.description || "";
       const tags = input.tags || [];
@@ -464,10 +536,11 @@ export const BRIDGE_SOURCE = String.raw`
         target.isNull = false;
         target.display_name = input.name || target.display_name;
         target.saveStateContent = current.saveStateContent;
-        target.is_public = input.isPublic ? 1 : 0;
-        target.tags = tags;
+        if (input.isPublic != null) target.is_public = input.isPublic ? 1 : 0;
+        if (input.tags != null) target.tags = tags;
         target.date_modified = now;
-        target.meta_json_string = Object.assign({}, target.meta_json_string, {saveStateDescription: description});
+        target.meta_json_string = Object.assign({}, target.meta_json_string);
+        if (input.description != null) target.meta_json_string.saveStateDescription = description;
       }
       try {
         await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
@@ -483,6 +556,7 @@ export const BRIDGE_SOURCE = String.raw`
 
     myFiltersDelete(name, expectedIterationCount, confirm) {
       const f = app();
+      if (!f || !f.isLoaded) return Promise.resolve({error: {code: "FILTERBLADE_NOT_LOADED"}});
       if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
         return Promise.resolve({error: {code: "NOT_LOGGED_IN"}});
       }
@@ -559,6 +633,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v2 = bridge;
+  window.__fbBridge_v6 = bridge;
 })();
 `;

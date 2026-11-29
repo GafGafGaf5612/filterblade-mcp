@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, dropOnLoad: false};
+  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, dropOnLoad: false, failOnRuleId: null};
 
   function makeEntry(config) {
     const values = {
@@ -194,6 +194,9 @@
   };
   VisualEditor.prototype.set_Value = async function (index, value) {
     const ident = VisualEditor.indexToFilterIdentifier[index];
+    if (window.__testState.failOnRuleId === this.filterEntry.getDisplayName()) {
+      throw new Error("test edit failure");
+    }
     this.filterEntry.setDynamicValue(ident, value);
     window.__testState.changes.push({ruleId: this.filterEntry.getDisplayName(), property: ident, value});
     upsertChange(this.filterEntry, ident, value);

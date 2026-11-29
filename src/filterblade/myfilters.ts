@@ -23,6 +23,7 @@ export type MyFiltersSaveInput = {
 export type MyFiltersLoadResult = {
   revision: string;
   changeCount: number;
+  iterationCount: number;
   warnings: string[];
 };
 
@@ -30,6 +31,7 @@ export type MyFiltersSaveResult = {
   saveStateName: string;
   iterationCount: number;
   revision: string;
+  warnings?: string[];
 };
 
 export type MyFiltersDeleteResult = {

@@ -3,12 +3,13 @@ import path from "node:path";
 import {StdioServerTransport} from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   CdpConnection,
+  isFilterBladeUrl,
   listPageTargets,
   waitForAppPage,
   type PageTarget,
 } from "../browser/cdp.js";
-import {installDialogGuard} from "../browser/dialog.js";
-import {acquireServerLock, launchChrome, readDevToolsPort} from "../browser/launcher.js";
+import {installDialogGuard, type DialogLogEntry} from "../browser/dialog.js";
+import {acquireLockFile, acquireServerLock, launchChrome, readDevToolsPort} from "../browser/launcher.js";
 import {Bridge} from "../filterblade/bridge.js";
 import {FingerprintGate} from "../filterblade/fingerprint.js";
 import {FilterBladeSession} from "../filterblade/session.js";
@@ -67,7 +68,7 @@ async function findAppTarget(endpoint: string, timeoutMs: number): Promise<PageT
       await new Promise((resolve) => setTimeout(resolve, 200));
       continue;
     }
-    const appTabs = targets.filter((target) => target.url.startsWith(APP_ORIGIN));
+    const appTabs = targets.filter((target) => isFilterBladeUrl(target.url));
     if (appTabs.length > 1) {
       throw new Error(`MULTIPLE_APP_TABS: found ${appTabs.length} FilterBlade tabs`);
     }
@@ -139,6 +140,7 @@ async function startSession(projectRoot: string): Promise<StartedSession> {
       browser: launched ? "running" : "attached",
       port,
       profile: profileDir,
+      tabCheck: async () => (await listPageTargets(endpoint)).filter((candidate) => isFilterBladeUrl(candidate.url)).length,
     });
     return {cdp, session, port, profileDir, launched};
   } catch (error) {
@@ -190,22 +192,40 @@ async function main(): Promise<void> {
   const projectRoot = resolveProjectRoot();
   const fake = process.env.FILTERBLADE_FAKE === "1";
   let lock: {release: () => Promise<void>} | null = null;
+  let profileLock: {release: () => Promise<void>} | null = null;
   let cdp: CdpConnection | null = null;
   let session: FilterBladeSession;
   let agentActive = false;
+  let dialogEntries: DialogLogEntry[] = [];
 
   if (fake) {
     log("starting in fake mode (no browser)");
     session = fakeSession();
   } else {
-    lock = await acquireServerLock(projectRoot);
-    const started = await startSession(projectRoot);
+    profileLock = await acquireLockFile(path.join(defaultProfileDir(), "filterblade-mcp.lock"));
+    try {
+      lock = await acquireServerLock(projectRoot);
+    } catch (error) {
+      await profileLock.release();
+      throw error;
+    }
+    let started: StartedSession;
+    try {
+      started = await startSession(projectRoot);
+    } catch (error) {
+      await lock.release();
+      await profileLock.release();
+      throw error;
+    }
     cdp = started.cdp;
     session = started.session;
     installDialogGuard(
       cdp,
       () => agentActive,
-      (entry) => log(`dialog ${entry.type}: ${entry.text}`),
+      (entry) => {
+        dialogEntries.push(entry);
+        log(`dialog ${entry.type}: ${entry.text}`);
+      },
     );
     log(
       `connected: browser=${started.launched ? "running" : "attached"} port=${started.port} profile=${started.profileDir}`,
@@ -215,9 +235,14 @@ async function main(): Promise<void> {
   const server = createServer(session, {
     onToolStart: () => {
       agentActive = true;
+      dialogEntries = [];
     },
     onToolEnd: () => {
       agentActive = false;
+      if (dialogEntries.length === 0) return;
+      const text = dialogEntries.map((entry) => `${entry.type}: ${entry.text}`).join("\n");
+      dialogEntries = [];
+      return {error: `DIALOG_BLOCKED: ${text}`};
     },
   });
 
@@ -234,6 +259,11 @@ async function main(): Promise<void> {
     }
     try {
       await lock?.release();
+    } catch {
+      // lock already gone
+    }
+    try {
+      await profileLock?.release();
     } catch {
       // lock already gone
     }

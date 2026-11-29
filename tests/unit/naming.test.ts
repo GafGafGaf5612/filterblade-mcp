@@ -10,6 +10,10 @@ test("ignores Untitled filter", () => {
   assert.equal(exportBaseName({displayName: "Untitled filter", filterName: "NeverSink"}), "NeverSink");
 });
 
+test("accepts an explicit Untitled filter name", () => {
+  assert.equal(exportBaseName({name: "Untitled filter", displayName: "Other"}), "Untitled filter");
+});
+
 test("falls back to branch name", () => {
   assert.equal(exportBaseName({branchName: "Softcore Semi-Strict Normal"}), "Softcore Semi-Strict Normal");
 });

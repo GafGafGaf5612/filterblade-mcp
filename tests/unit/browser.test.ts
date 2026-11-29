@@ -4,6 +4,7 @@ import {mkdtemp, rm, writeFile, mkdir} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {readDevToolsPort, findChrome, assertSingleAppTab, acquireServerLock} from "../../src/browser/launcher.js";
+import {isFilterBladeUrl} from "../../src/browser/cdp.js";
 
 async function tempDir(): Promise<string> {
   return mkdtemp(path.join(os.tmpdir(), "fb-browser-"));
@@ -62,6 +63,14 @@ test("accepts one FilterBlade tab", () => {
   assert.doesNotThrow(() => assertSingleAppTab([{url: "https://www.filterblade.xyz/?game=Poe2"}]));
 });
 
+test("matches the FilterBlade origin exactly", () => {
+  assert.equal(isFilterBladeUrl("https://www.filterblade.xyz/?game=Poe2"), true);
+  assert.equal(isFilterBladeUrl("https://www.filterblade.xyz@evil.com/"), false);
+  assert.equal(isFilterBladeUrl("https://www.filterblade.xyz.evil.com/"), false);
+  assert.equal(isFilterBladeUrl("http://www.filterblade.xyz/"), false);
+  assert.doesNotThrow(() => assertSingleAppTab([{url: "https://www.filterblade.xyz@evil.com/"}]));
+});
+
 test("server lock is exclusive and stale locks are reclaimed", async () => {
   const dir = await tempDir();
   try {
@@ -76,6 +85,9 @@ test("server lock is exclusive and stale locks are reclaimed", async () => {
     );
     const again = await acquireServerLock(dir);
     await again.release();
+
+    await writeFile(path.join(dir, ".data", "filterblade-mcp.lock"), "");
+    await assert.rejects(() => acquireServerLock(dir), /LOCKED/);
   } finally {
     await rm(dir, {recursive: true, force: true});
   }

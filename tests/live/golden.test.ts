@@ -5,7 +5,7 @@ import path from "node:path";
 import {CdpConnection, selectFilterBladeTarget, waitForAppPage} from "../../src/browser/cdp.js";
 import {Bridge} from "../../src/filterblade/bridge.js";
 import {FilterBladeSession} from "../../src/filterblade/session.js";
-import {GOLDEN_FILE_NAMES, sha256Hex} from "../../src/filterblade/selftest.js";
+import {GOLDEN_BASE_NAME, GOLDEN_FILE_NAMES, sha256Hex} from "../../src/filterblade/selftest.js";
 import {StateStore} from "../../src/state/store.js";
 
 const live = process.env.FILTERBLADE_LIVE === "1";
@@ -30,8 +30,9 @@ test("live FilterBlade", {skip: !live}, async (t) => {
       const out = await mkdtemp(path.join(projectRoot, ".data", "live-golden-"));
       try {
         const current = await session.status();
-        await session.loadState(FIXTURE, current.revision);
-        const result = await session.exportAll({outDir: out});
+        const loaded = await session.loadState(FIXTURE, current.revision);
+        assert.equal(loaded.warnings.some((warning) => warning.includes("fixpoint")), false, loaded.warnings.join("; "));
+        const result = await session.exportAll({outDir: out, name: GOLDEN_BASE_NAME});
         assert.equal(result.files.length, 7);
         for (const file of result.files) {
           const expectedName = GOLDEN_FILE_NAMES[file.index];
@@ -66,6 +67,7 @@ test("live FilterBlade", {skip: !live}, async (t) => {
       assert.equal(result.ok, true, result.reason);
       assert.equal(result.exportedHashes.length, 7);
       assert.deepEqual(result.exportedHashes, result.expectedHashes);
+      assert.equal(result.restored, true, result.warnings?.join("; "));
       assert.match(result.fingerprint, /^sha256:[0-9a-f]{64}$/);
       const verified = JSON.parse(
         await readFile(path.join(projectRoot, "state", "verified-fingerprints.json"), "utf8"),

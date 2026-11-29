@@ -38,8 +38,10 @@ export function assertInsideProject(projectRoot: string, candidate: string): str
   // common case where a parent directory is a junction to somewhere else.
   if (fs.existsSync(root)) {
     const realRoot = fs.realpathSync.native(root);
-    const realParent = nearestExistingParent(resolved);
-    const realRelative = path.relative(realRoot, realParent);
+    const realTarget = fs.existsSync(resolved)
+      ? fs.realpathSync.native(resolved)
+      : nearestExistingParent(resolved);
+    const realRelative = path.relative(realRoot, realTarget);
     if (realRelative.startsWith("..") || path.isAbsolute(realRelative)) {
       throw new PathOutsideProjectError(projectRoot, candidate);
     }

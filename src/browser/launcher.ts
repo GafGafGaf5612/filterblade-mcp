@@ -3,8 +3,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {spawn} from "node:child_process";
-
-const FILTERBLADE_ORIGIN = "https://www.filterblade.xyz";
+import {isFilterBladeUrl} from "./cdp.js";
 
 export function findChrome(): string {
   const override = process.env.FILTERBLADE_CHROME_PATH;
@@ -86,11 +85,16 @@ export async function launchChrome(options: {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // the child already exited or is not signalable
+  }
   throw new Error("BROWSER_START_FAILED: DevToolsActivePort did not appear within 15s");
 }
 
 export function assertSingleAppTab(targets: Array<{url: string}>): void {
-  const appTabs = targets.filter((target) => target.url.startsWith(FILTERBLADE_ORIGIN));
+  const appTabs = targets.filter((target) => isFilterBladeUrl(target.url));
   if (appTabs.length > 1) throw new Error(`MULTIPLE_APP_TABS: found ${appTabs.length} FilterBlade tabs`);
 }
 
@@ -103,17 +107,28 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-export async function acquireServerLock(projectRoot: string): Promise<{release: () => Promise<void>}> {
-  const dir = path.join(projectRoot, ".data");
-  await fsp.mkdir(dir, {recursive: true});
-  const lockPath = path.join(dir, "filterblade-mcp.lock");
+async function lockIsLive(lockPath: string): Promise<boolean> {
+  try {
+    const existing = JSON.parse(await fsp.readFile(lockPath, "utf8")) as {pid?: number};
+    if (existing.pid != null) return isPidAlive(existing.pid);
+  } catch {
+    // unreadable or partially written
+  }
+  try {
+    const info = await fsp.stat(lockPath);
+    return Date.now() - info.mtimeMs < 10_000;
+  } catch {
+    return false;
+  }
+}
+
+export async function acquireLockFile(lockPath: string): Promise<{release: () => Promise<void>}> {
+  await fsp.mkdir(path.dirname(lockPath), {recursive: true});
   const payload = JSON.stringify({pid: process.pid, startedAt: new Date().toISOString()});
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const handle = await fsp.open(lockPath, "wx");
-      await handle.writeFile(payload, "utf8");
-      await handle.close();
+      await fsp.writeFile(lockPath, payload, {encoding: "utf8", flag: "wx"});
       return {
         release: async () => {
           try {
@@ -126,18 +141,16 @@ export async function acquireServerLock(projectRoot: string): Promise<{release: 
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      let existing: {pid?: number} | null = null;
-      try {
-        existing = JSON.parse(await fsp.readFile(lockPath, "utf8")) as {pid?: number};
-      } catch {
-        existing = null;
-      }
-      if (existing?.pid != null && isPidAlive(existing.pid)) {
-        throw new Error(`LOCKED: another MCP server is using this browser (pid ${existing.pid})`);
+      if (await lockIsLive(lockPath)) {
+        throw new Error(`LOCKED: another MCP server holds ${lockPath}`);
       }
       await fsp.rm(lockPath, {force: true});
     }
   }
 
-  throw new Error("LOCKED: could not acquire the browser lock");
+  throw new Error(`LOCKED: could not acquire ${lockPath}`);
+}
+
+export async function acquireServerLock(projectRoot: string): Promise<{release: () => Promise<void>}> {
+  return acquireLockFile(path.join(projectRoot, ".data", "filterblade-mcp.lock"));
 }

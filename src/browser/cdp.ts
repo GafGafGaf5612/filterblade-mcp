@@ -143,6 +143,16 @@ export class CdpConnection {
   }
 }
 
+export const FILTERBLADE_ORIGIN = "https://www.filterblade.xyz";
+
+export function isFilterBladeUrl(url: string): boolean {
+  try {
+    return new URL(url).origin === FILTERBLADE_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
 export type PageTarget = {targetId: string; url: string; webSocketDebuggerUrl: string};
 
 export async function listPageTargets(endpoint: string): Promise<PageTarget[]> {
@@ -166,7 +176,10 @@ export async function selectPageTarget(endpoint: string, urlPrefix: string): Pro
 }
 
 export async function selectFilterBladeTarget(endpoint: string): Promise<PageTarget> {
-  return selectPageTarget(endpoint, "https://www.filterblade.xyz");
+  const targets = await listPageTargets(endpoint);
+  const target = targets.find((candidate) => isFilterBladeUrl(candidate.url));
+  if (!target) throw new Error("TARGET_NOT_FOUND: no FilterBlade page");
+  return target;
 }
 
 export async function waitForAppPage(cdp: CdpConnection, urlPrefix: string, timeoutMs = 15_000): Promise<void> {
@@ -174,9 +187,16 @@ export async function waitForAppPage(cdp: CdpConnection, urlPrefix: string, time
   while (Date.now() - started < timeoutMs) {
     try {
       const state = await cdp.evaluate<{href: string; ready: boolean; hasApp: boolean}>(
-        "({href: location.href, ready: document.readyState === 'complete', hasApp: typeof gFilterBlade !== 'undefined'})",
+        "({href: location.href, ready: document.readyState === 'complete', hasApp: typeof gFilterBlade !== 'undefined' && gFilterBlade.isLoaded === true})",
       );
-      if (state.href.startsWith(urlPrefix) && state.ready && state.hasApp) return;
+      const sameOrigin = (() => {
+        try {
+          return new URL(state.href).origin === new URL(urlPrefix).origin;
+        } catch {
+          return false;
+        }
+      })();
+      if (sameOrigin && state.ready && state.hasApp) return;
     } catch {
       // navigation is still in flight
     }
@@ -186,5 +206,5 @@ export async function waitForAppPage(cdp: CdpConnection, urlPrefix: string, time
 }
 
 export async function listFilterBladeTargets(endpoint: string): Promise<PageTarget[]> {
-  return (await listPageTargets(endpoint)).filter((target) => target.url.startsWith("https://www.filterblade.xyz"));
+  return (await listPageTargets(endpoint)).filter((target) => isFilterBladeUrl(target.url));
 }

@@ -42,7 +42,7 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
       assert.equal(updated.iterationCount, created.iterationCount + 1);
 
       const beforeLoad = await session.status();
-      const loaded = await session.myFiltersLoad(created.saveStateName, beforeLoad.revision);
+      const loaded = await session.myFiltersLoad(created.saveStateName, beforeLoad.revision, updated.iterationCount);
       assert.match(loaded.revision, /^sha256:[0-9a-f]{64}$/);
 
       const list = await session.myFiltersList();
@@ -50,7 +50,12 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
     } finally {
       if (created) {
         const current = await session.status();
-        const deleted = await session.myFiltersDelete(created.saveStateName, current.revision, "DELETE");
+        const deleted = await session.myFiltersDelete(
+          created.saveStateName,
+          current.revision,
+          created.iterationCount + 1,
+          "DELETE",
+        );
         assert.equal(deleted.deleted, true);
         await access(deleted.backupPath);
         const after = await session.myFiltersList();

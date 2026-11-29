@@ -1,0 +1,3 @@
+# Golden exports are compared byte-for-byte on Windows; keep their checkout stable.
+tests/fixtures/expected/*.filter eol=crlf
+tests/fixtures/*.filterBladeSaveFile -text
