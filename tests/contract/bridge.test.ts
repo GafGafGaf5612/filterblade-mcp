@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {execFileSync} from "node:child_process";
 import {launchChrome} from "../../src/browser/launcher.js";
-import {CdpConnection, selectPageTarget} from "../../src/browser/cdp.js";
+import {CdpConnection, selectPageTarget, waitForAppPage} from "../../src/browser/cdp.js";
 import {Bridge} from "../../src/filterblade/bridge.js";
 import {loadVerifiedFingerprints} from "../../src/filterblade/fingerprint.js";
 import {startFakeApp} from "./fake-app/server.js";
@@ -36,6 +36,7 @@ test("bridge contract", {skip: !enabled}, async (t) => {
     pid = launched.pid;
     const target = await selectPageTarget(`http://127.0.0.1:${launched.port}`, app.url);
     cdp = await CdpConnection.connect(target.webSocketDebuggerUrl);
+    await waitForAppPage(cdp, app.url);
     const bridge = new Bridge(cdp);
 
     await t.test("injects the bridge idempotently", async () => {
@@ -54,7 +55,7 @@ test("bridge contract", {skip: !enabled}, async (t) => {
     });
 
     await t.test("self-check reports missing symbols", async () => {
-      await cdp!.evaluate("window.__savedVE = VisualEditor; delete window.VisualEditor");
+      await cdp!.evaluate("window.__savedVE = VisualEditor; window.VisualEditor = undefined");
       const result = await bridge.selfCheck();
       assert.equal(result.ok, false);
       assert.ok(result.missing.includes("VisualEditor"));

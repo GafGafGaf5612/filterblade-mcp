@@ -169,6 +169,22 @@ export async function selectFilterBladeTarget(endpoint: string): Promise<PageTar
   return selectPageTarget(endpoint, "https://www.filterblade.xyz");
 }
 
+export async function waitForAppPage(cdp: CdpConnection, urlPrefix: string, timeoutMs = 15_000): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const state = await cdp.evaluate<{href: string; ready: boolean; hasApp: boolean}>(
+        "({href: location.href, ready: document.readyState === 'complete', hasApp: typeof gFilterBlade !== 'undefined'})",
+      );
+      if (state.href.startsWith(urlPrefix) && state.ready && state.hasApp) return;
+    } catch {
+      // navigation is still in flight
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`PAGE_NOT_READY: ${urlPrefix}`);
+}
+
 export async function listFilterBladeTargets(endpoint: string): Promise<PageTarget[]> {
   return (await listPageTargets(endpoint)).filter((target) => target.url.startsWith("https://www.filterblade.xyz"));
 }

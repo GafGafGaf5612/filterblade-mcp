@@ -10,7 +10,7 @@
     "build": "tsc -p tsconfig.json",
     "test": "node --import tsx --test tests/unit/*.test.ts",
     "test:unit": "node --import tsx --test tests/unit/*.test.ts",
-    "test:contract": "node --import tsx --test tests/contract/*.test.ts",
+    "test:contract": "node --import tsx --test --test-concurrency=1 tests/contract/*.test.ts",
     "test:live": "node --import tsx --test tests/live/*.test.ts",
     "start": "node dist/mcp/server.js",
     "dev": "tsx src/mcp/server.ts"
