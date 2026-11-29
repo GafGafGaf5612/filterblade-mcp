@@ -67,6 +67,80 @@ export type EditResult = {
   dryRun: boolean;
 };
 
+export type EntryKind =
+  | "catalog"
+  | "custom"
+  | "tier"
+  | "section"
+  | "filler"
+  | "comment"
+  | "unknown";
+
+export type EntrySound = {ident: string; id: string; volume: number};
+export type EntryEffect = {color: string; temp: boolean};
+export type EntryMinimap = {size: number; color: string; shape: string};
+
+export type EntrySummary = {
+  entryId: string;
+  name: string;
+  kind: EntryKind;
+  conditional: boolean;
+  active: boolean;
+  priority: number | string | null;
+  section: string | null;
+  itemTag: string;
+  type: string;
+  tier: string;
+  hasDelta: boolean;
+  inactiveReason: string | null;
+  capabilities: string[];
+  showHide: string | null;
+  style: RuleStyle;
+  styleCombo: string | null;
+  sound: EntrySound | null;
+  effect: EntryEffect | null;
+  minimap: EntryMinimap | null;
+  disableDropSound: boolean | null;
+  order: number;
+};
+
+export type EntryCondition = {ident: string; operator: unknown; value: unknown};
+
+export type EntryDetails = EntrySummary & {
+  revision: string;
+  conditions: EntryCondition[];
+  raw: string;
+};
+
+export type ListEntriesFilter = {
+  kind?: EntryKind | "all";
+  query?: string;
+  section?: string;
+  activeOnly?: boolean;
+  hasDelta?: boolean;
+  hasSound?: boolean;
+  hasEffect?: boolean;
+  hasMinimap?: boolean;
+  disableDropSound?: boolean;
+  cursor?: string;
+  limit?: number;
+};
+
+export type ListEntriesResult = {
+  revision: string;
+  total: number;
+  entries: EntrySummary[];
+  nextCursor: string | null;
+};
+
+export type EntryMatch = Pick<EntrySummary, "entryId" | "name" | "kind" | "section" | "conditional">;
+
+export type ResolveEntryResult = {
+  query: string;
+  ambiguous: boolean;
+  matches: EntryMatch[];
+};
+
 export type Status = {
   browser: "running" | "attached";
   port: number;
