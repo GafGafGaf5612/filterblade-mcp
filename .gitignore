@@ -1,0 +1,9 @@
+node_modules/
+dist/
+state/
+filters/
+.data/
+.env
+*.log
+spike-out/
+.superpowers/
