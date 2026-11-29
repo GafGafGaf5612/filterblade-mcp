@@ -28,7 +28,9 @@ Not in Stage A: sounds, effects, minimap icons, DisableDropSound, global styles,
 Known limitations:
 
 - `fb_self_test` reads `tests/fixtures/` from `FILTERBLADE_PROJECT_ROOT`; the repository must be present.
-- Stage A self-test runs in the current live tab and restores the prior state when possible; a dedicated temporary profile is future hardening.
+- Stage A self-test runs in the current live tab; it snapshots differing content before restore and verifies the restored content, but a dedicated temporary profile is future hardening.
+- If Chrome is closed or restarted, restart/reconnect the MCP server; automatic CDP reconnection is future hardening.
+- The structural locator fallback is not wired into the bridge; `selfCheck` verifies the exact internal names and method order instead.
 - Live tests leave the golden fixture loaded in the tab. Load your own filter afterwards.
 - `Disable` is accepted by the schema but Stage A is validated only for Show/Hide.
 - My Filters is explicit cloud storage; it never syncs automatically and needs a manual login.

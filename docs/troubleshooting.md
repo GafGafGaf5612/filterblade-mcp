@@ -47,6 +47,14 @@ Only one MCP server may control one browser/project. The lock is `.data/filterbl
 - A lock whose pid is dead is reclaimed automatically.
 - Do not delete a lock whose pid is still alive. Report the pid and stop.
 
+## `CDP_DISCONNECTED` or Chrome was restarted
+
+The current server holds one CDP connection. If Chrome is closed or restarted, restart the MCP server from OpenCode (config reload or `/mcps`), then log in again if needed. Automatic CDP reconnection and target reselection are future hardening.
+
+## `ORIGIN_CHANGED`
+
+The tab controlled by the bridge navigated away from the exact `https://www.filterblade.xyz` origin, for example to a lookalike host. The bridge refuses to inject or run there. Stop the agent, return the tab to FilterBlade, and restart the MCP server if the target is no longer valid.
+
 ## `CDP_UNREACHABLE`
 
 `FILTERBLADE_CDP_PORT` was set, but no Chrome DevTools endpoint answered on that port.
