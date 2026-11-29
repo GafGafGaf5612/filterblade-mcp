@@ -40,6 +40,7 @@ function fakeBridge() {
     summary("entry-1", "Shared Name", "custom", {order: 0}),
     summary("entry-2", "Shared Name", "custom", {order: 1, sound: {ident: "PlayAlertSound", id: "6", volume: 154}}),
     summary("entry-3", "Solo", "catalog", {order: 2}),
+    summary("entry-4", "Solo Extra", "catalog", {order: 3}),
   ];
   const bridge = {
     async call<T>(method: string, args: unknown[] = []): Promise<T> {
@@ -73,7 +74,7 @@ test("EntryCatalog caches the catalog by revision", async () => {
   const fake = fakeBridge();
   const catalog = new EntryCatalog(fake.bridge);
   const first = await catalog.list({limit: 1});
-  assert.equal(first.total, 3);
+  assert.equal(first.total, 4);
   assert.equal(first.entries.length, 1);
   assert.equal(fake.listCalls, 1);
   await catalog.list({limit: 1});
@@ -115,9 +116,32 @@ test("EntryCatalog resolves duplicate names without choosing one", async () => {
   const duplicates = await catalog.resolve("shared name");
   assert.equal(duplicates.ambiguous, true);
   assert.equal(duplicates.matches.length, 2);
+  assert.ok(duplicates.matches.every((match) => match.match === "caseInsensitive"));
   const unique = await catalog.resolve("Solo");
   assert.equal(unique.ambiguous, false);
   assert.equal(unique.matches[0]?.entryId, "entry-3");
+  assert.equal(unique.matches[0]?.match, "exact");
+  assert.ok(unique.matches.some((match) => match.entryId === "entry-4" && match.match === "substring"));
+  const fuzzy = await catalog.resolve("Shared");
+  assert.equal(fuzzy.ambiguous, true);
+  assert.ok(fuzzy.matches.every((match) => match.match === "substring"));
+});
+
+test("EntryCatalog returns every duplicate candidate", async () => {
+  const entries = Array.from({length: 25}, (_, index) =>
+    summary(`dup-${index}`, "Duplicate", "custom", {order: index}),
+  );
+  const bridge = {
+    async call<T>(method: string): Promise<T> {
+      if (method === "revision") return REVISION_1 as T;
+      if (method === "listEntries") return {revision: REVISION_1, entries} as T;
+      throw new Error(`unexpected bridge method: ${method}`);
+    },
+  };
+  const catalog = new EntryCatalog(bridge);
+  const result = await catalog.resolve("Duplicate");
+  assert.equal(result.ambiguous, true);
+  assert.equal(result.matches.length, 25);
 });
 
 test("EntryCatalog returns details and surfaces bridge errors", async () => {

@@ -42,7 +42,7 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 
 - `fb_list_entries` is the complete read model. Use `kind`, `section`, `hasSound`, `hasEffect`, `hasMinimap`, `hasDelta`, and `disableDropSound` filters instead of guessing names.
 - `fb_get_entry` takes the stable `entryId`, not a display name. It returns conditions, raw text, style, section, and appearance.
-- Call `fb_resolve_entry` before referring to a rule by name. If `ambiguous` is true, show the candidates and ask; never choose the first match.
+- Call `fb_resolve_entry` before referring to a rule by name. Each candidate carries `match: "exact" | "caseInsensitive" | "substring"`; `ambiguous` is false only when exactly one strong (exact or case-insensitive) match exists. If `ambiguous` is true, show the candidates and ask; never choose the first match.
 - Stage A writes still accept only catalog rule ids. A name or `entryId` that appears only in the full catalog is read-only until a later stage.
 
 ## Errors and stop conditions

@@ -45,7 +45,7 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
     await t.test("lists every entry kind with a stable id", async () => {
       const result = await bridge.call<{revision: string; entries: Array<Record<string, any>>}>("listEntries");
       assert.match(result.revision, /^sha256:[0-9a-f]{64}$/);
-      assert.equal(result.entries.length, 10);
+      assert.equal(result.entries.length, 12);
       assert.deepEqual(
         new Set(result.entries.map((entry) => entry.kind)),
         new Set(["catalog", "custom", "tier", "section", "filler", "comment", "unknown"]),
@@ -64,13 +64,27 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
       assert.ok(hidden);
       assert.equal(hidden.showHide, "Hide");
       assert.equal(hidden.disableDropSound, true);
+      assert.equal(hidden.section, "c0.start");
+      const tier = result.entries.find((entry) => entry.entryId === "?TierRuleANewTier");
+      assert.ok(tier);
+      assert.equal(tier.kind, "tier");
+      assert.equal(tier.section, "c0.start");
       const section = result.entries.find((entry) => entry.entryId === "c0.start");
       assert.ok(section);
       assert.equal(section.kind, "section");
+      assert.equal(section.section, "c0.start");
       assert.deepEqual(section.capabilities, ["read"]);
+      const filler = result.entries.find((entry) => entry.entryId === "filler:0");
+      assert.ok(filler);
+      assert.equal(filler.section, "c4.gear");
       const catalog = result.entries.find((entry) => entry.entryId === "355");
       assert.ok(catalog);
       assert.equal(catalog.kind, "catalog");
+      assert.equal(catalog.section, null);
+      const collision = result.entries.find((entry) => entry.entryId === "?NameCollision");
+      assert.ok(collision);
+      assert.equal(collision.name, "Uniques Tier 1");
+      assert.equal(collision.hasDelta, false);
     });
 
     await t.test("returns structured details and raw text for a custom entry", async () => {
@@ -78,9 +92,16 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
       assert.match(details.revision, /^sha256:[0-9a-f]{64}$/);
       assert.equal(details.entryId, "?CustomRuleA");
       assert.ok(details.conditions.some((condition: any) => condition.ident === "Class"));
-      assert.ok(details.conditions.some((condition: any) => condition.ident === "HasExplicitMod"));
+      const mods = details.conditions.filter((condition: any) => condition.ident === "HasExplicitMod");
+      assert.equal(mods.length, 2);
+      assert.deepEqual(mods.map((condition: any) => condition.operator), [[">=", 2], [">=", 1]]);
+      assert.deepEqual(mods.map((condition: any) => condition.value), [["of War"], ["of Fury"]]);
       assert.ok(!details.conditions.some((condition: any) => condition.ident === "SetTextColor"));
+      assert.ok(!details.conditions.some((condition: any) => ["Show", "Hide"].includes(condition.ident)));
       assert.match(details.raw, /# FilterBlade: Conditional Entry/);
+
+      const section = await bridge.call<any>("getEntry", ["c0.start"]);
+      assert.deepEqual(section.conditions, []);
 
       const missing = await bridge.call<any>("getEntry", ["?Nope"]);
       assert.equal(missing.error.code, "ENTRY_NOT_FOUND");
@@ -89,7 +110,7 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
     await t.test("paginates from cache and invalidates cursors after a state change", async () => {
       const session = new FilterBladeSession(bridge, new StateStore(projectRoot));
       const first = await session.listEntries({limit: 2});
-      assert.equal(first.total, 10);
+      assert.equal(first.total, 12);
       assert.ok(first.nextCursor);
       const second = await session.listEntries({limit: 2, cursor: first.nextCursor!});
       assert.equal(second.entries.length, 2);
@@ -105,11 +126,17 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
         /CURSOR_STALE/,
       );
 
+      const collision = await session.getEntry("?NameCollision");
+      assert.equal(collision.hasDelta, false);
+      const deltas = await session.listEntries({hasDelta: true, limit: 100});
+      assert.ok(deltas.entries.some((entry) => entry.entryId === "355"));
+      assert.ok(!deltas.entries.some((entry) => entry.entryId === "?NameCollision"));
+
       await cdp!.evaluate("window.__addSyntheticEntries(1000)");
       const started = Date.now();
       const large = await session.listEntries({limit: 50});
       const firstMs = Date.now() - started;
-      assert.equal(large.total, 1010);
+      assert.equal(large.total, 1012);
       const cachedStart = Date.now();
       await session.listEntries({limit: 50});
       const cachedMs = Date.now() - cachedStart;

@@ -19,6 +19,16 @@ test("live entry read model", {skip: !live}, async (t) => {
     await bridge.inject();
     const session = new FilterBladeSession(bridge, new StateStore(process.cwd()));
     const initial = await session.status();
+    const current = await session.listEntries({limit: 1});
+    assert.ok(current.total > 0);
+    for (const kind of ["custom", "tier", "section"] as const) {
+      const page = await session.listEntries({kind, limit: 1});
+      if (page.total === 0) continue;
+      const details = await session.getEntry(page.entries[0]!.entryId);
+      assert.ok(details.conditions.every((condition) =>
+        typeof condition.ident === "string" && !["Show", "Hide", "ShowHide"].includes(condition.ident),
+      ));
+    }
     await session.loadState(FIXTURE, initial.revision, {allowBaseMismatch: true});
 
     await t.test("catalogs the golden fixture and resolves a real rule", async () => {
@@ -26,6 +36,7 @@ test("live entry read model", {skip: !live}, async (t) => {
       assert.ok(catalog.total >= 501);
       assert.equal(catalog.entries.length, 100);
       assert.ok(catalog.entries.every((entry) => entry.kind === "catalog"));
+      assert.ok(catalog.entries.some((entry) => entry.styleCombo != null));
 
       const resolved = await session.resolveEntry("Uniques Tier 1");
       assert.equal(resolved.ambiguous, false);

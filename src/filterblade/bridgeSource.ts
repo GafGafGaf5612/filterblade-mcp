@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 14;
-export const BRIDGE_GLOBAL = "__fbBridge_v14";
+export const BRIDGE_VERSION = 15;
+export const BRIDGE_GLOBAL = "__fbBridge_v15";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -73,10 +73,10 @@ export const BRIDGE_SOURCE = String.raw`
       !!entry.isValueChanged && !!entry.isValueChanged("ShowHide").isChanged_SaveState;
   }
 
-  function safeDynamic(entry, ident, fallback = null) {
+  function safeDynamic(entry, ident, index = 1, fallback = null) {
     try {
       if (!entry || typeof entry.getDynamicValue !== "function") return fallback;
-      const value = entry.getDynamicValue(ident);
+      const value = entry.getDynamicValue(ident, false, index);
       return value === undefined ? fallback : value;
     } catch (error) {
       return fallback;
@@ -137,8 +137,25 @@ export const BRIDGE_SOURCE = String.raw`
         const ident = value.identifier && value.identifier.identifier ? value.identifier.identifier : value.identifier;
         if (ident !== "Target" || value.entryId == null) continue;
         const waypoint = value.newValue && value.newValue.waypointId;
-        if (typeof waypoint === "string") map.set(String(value.entryId), waypoint);
+        map.set(String(value.entryId), typeof waypoint === "string" ? waypoint : null);
       }
+    }
+    return map;
+  }
+
+  function sectionMap(entries, targets) {
+    const map = new Map();
+    let current = null;
+    for (const entry of entries) {
+      const entryId = String(entry && entry.entryId != null ? entry.entryId : "");
+      const kind = entryKind(entry);
+      if (kind === "section") {
+        current = entryId;
+        map.set(entryId, entryId);
+        continue;
+      }
+      const target = targets.get(entryId);
+      map.set(entryId, target != null ? target : current);
     }
     return map;
   }
@@ -164,7 +181,7 @@ export const BRIDGE_SOURCE = String.raw`
     return ["read"];
   }
 
-  function entrySummary(entry, order, deltas, targets) {
+  function entrySummary(entry, order, deltas, sections) {
     const entryId = String(entry && entry.entryId != null ? entry.entryId : "");
     const name = displayNameOf(entry);
     const kind = entryKind(entry);
@@ -175,6 +192,7 @@ export const BRIDGE_SOURCE = String.raw`
       ? entry.priorityIndex
       : (entry && typeof entry.getPriorityIndex === "function" ? entry.getPriorityIndex() : null);
     const disableDropSound = safeDynamic(entry, "DisableDropSound");
+    const namedDelta = kind === "catalog" && ((name && deltas.has(name)) || (itemTag && deltas.has(itemTag)));
     return {
       entryId,
       name,
@@ -182,11 +200,11 @@ export const BRIDGE_SOURCE = String.raw`
       conditional: !!(entry && entry.conditional),
       active: entry && typeof entry.isActive_ForUser === "function" ? !!entry.isActive_ForUser() : !!(entry && entry.active),
       priority: priorityValue == null ? null : priorityValue,
-      section: targets.get(entryId) ?? null,
+      section: sections.get(entryId) ?? null,
       itemTag,
       type,
       tier,
-      hasDelta: deltas.has(entryId) || (name && deltas.has(name)) || (itemTag && deltas.has(itemTag)) || hasDelta(entry),
+      hasDelta: deltas.has(entryId) || !!namedDelta || hasDelta(entry),
       inactiveReason: entry && typeof entry.getStrictnessInfo === "function" ? (entry.getStrictnessInfo() || null) : null,
       capabilities: capabilitiesOf(kind),
       showHide: safeDynamic(entry, "ShowHide"),
@@ -200,17 +218,32 @@ export const BRIDGE_SOURCE = String.raw`
     };
   }
 
+  function identName(value) {
+    if (typeof value === "string") return value;
+    if (value && typeof value === "object") {
+      const candidate = value.ident != null ? value.ident : value.identifier;
+      return typeof candidate === "string" ? candidate : null;
+    }
+    return null;
+  }
+
   function entryConditions(entry) {
     const appearances = new Set(typeof entry.getAppearanceIdents === "function" ? entry.getAppearanceIdents() : []);
     const idents = typeof entry.getIdentList === "function" ? entry.getIdentList() : [];
-    return idents
-      .filter((ident) => typeof ident !== "string" ||
-        (ident !== "Show" && ident !== "Hide" && ident !== "ShowHide" && !appearances.has(ident)))
-      .map((ident) => typeof ident !== "string" ? ident : ({
-        ident,
-        operator: entry.get_Opera ? entry.get_Opera(ident) : "==",
-        value: safeDynamic(entry, ident)
-      }));
+    const counts = new Map();
+    const conditions = [];
+    for (const rawIdent of idents) {
+      const name = identName(rawIdent);
+      if (!name || name === "Show" || name === "Hide" || name === "ShowHide" || appearances.has(name)) continue;
+      const occurrence = (counts.get(name) || 0) + 1;
+      counts.set(name, occurrence);
+      conditions.push({
+        ident: name,
+        operator: entry.get_Opera ? entry.get_Opera(name, false, occurrence) : "==",
+        value: safeDynamic(entry, name, occurrence)
+      });
+    }
+    return conditions;
   }
 
   function entryFor(id) {
@@ -544,7 +577,8 @@ export const BRIDGE_SOURCE = String.raw`
       const revision = await sha256(canonicalJson(save));
       const deltas = deltaKeys(save);
       const targets = targetMap(save);
-      const entries = f.filterData.filterEntries.map((entry, order) => entrySummary(entry, order, deltas, targets));
+      const sections = sectionMap(f.filterData.filterEntries, targets);
+      const entries = f.filterData.filterEntries.map((entry, order) => entrySummary(entry, order, deltas, sections));
       return {revision, entries};
     },
 
@@ -559,7 +593,9 @@ export const BRIDGE_SOURCE = String.raw`
       const entry = entries[order];
       const save = f.changeStorage.getAutoSave();
       const revision = await sha256(canonicalJson(save));
-      const summary = entrySummary(entry, order, deltaKeys(save), targetMap(save));
+      const targets = targetMap(save);
+      const sections = sectionMap(entries, targets);
+      const summary = entrySummary(entry, order, deltaKeys(save), sections);
       let raw = "";
       try {
         raw = typeof entry.compileFullText === "function" ? entry.compileFullText(false, "filter") : "";
@@ -896,6 +932,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v14 = bridge;
+  window.__fbBridge_v15 = bridge;
 })();
 `;

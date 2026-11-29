@@ -158,7 +158,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Resolve an entry name",
       description:
-        "Resolve a display name to stable entry candidates. Returns every match and marks the result ambiguous instead of choosing one.",
+        "Resolve a display name to stable entry candidates. Returns every match with exact/caseInsensitive/substring quality and marks the result ambiguous unless there is exactly one strong match.",
       inputSchema: {
         name: z.string().min(1),
         kind: entryKindSchema.optional(),

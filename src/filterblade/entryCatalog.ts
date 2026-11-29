@@ -157,22 +157,24 @@ export class EntryCatalog {
   async resolve(name: string, kind?: EntryKind): Promise<ResolveEntryResult> {
     const catalog = await this.catalogFor(await this.currentRevision());
     const query = name.normalize("NFC");
-    const lower = query.toLocaleLowerCase();
-    const scored: Array<{score: number; entry: EntrySummary}> = [];
+    const lower = query.toLowerCase();
+    const scored: Array<{score: number; match: "exact" | "caseInsensitive" | "substring"; entry: EntrySummary}> = [];
     for (const entry of catalog.entries) {
       if (kind && entry.kind !== kind) continue;
       const candidate = entry.name.normalize("NFC");
-      const candidateLower = candidate.toLocaleLowerCase();
-      let score: number | null = null;
-      if (candidate === query) score = 0;
-      else if (candidateLower === lower) score = 1;
-      else if (candidateLower.includes(lower)) score = 2;
-      if (score != null) scored.push({score, entry});
+      const candidateLower = candidate.toLowerCase();
+      let match: "exact" | "caseInsensitive" | "substring" | null = null;
+      if (candidate === query) match = "exact";
+      else if (candidateLower === lower) match = "caseInsensitive";
+      else if (candidateLower.includes(lower)) match = "substring";
+      if (match != null) {
+        scored.push({score: match === "exact" ? 0 : match === "caseInsensitive" ? 1 : 2, match, entry});
+      }
     }
     scored.sort((left, right) => left.score - right.score || left.entry.order - right.entry.order);
     const seen = new Set<string>();
     const matches = [];
-    for (const {entry} of scored) {
+    for (const {match, entry} of scored) {
       if (seen.has(entry.entryId)) continue;
       seen.add(entry.entryId);
       matches.push({
@@ -181,10 +183,11 @@ export class EntryCatalog {
         kind: entry.kind,
         section: entry.section,
         conditional: entry.conditional,
+        match,
       });
-      if (matches.length >= 20) break;
     }
-    return {query: name, ambiguous: matches.length !== 1, matches};
+    const strong = matches.filter((match) => match.match !== "substring");
+    return {query: name, ambiguous: strong.length !== 1, matches};
   }
 
   private async currentRevision(): Promise<string> {

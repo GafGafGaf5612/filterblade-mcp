@@ -29,17 +29,28 @@
       getDisplayName: () => String((config.metaData && config.metaData.CustomUserEntryDisplayName) ?? config.name ?? ""),
       getEntryId: () => config.entryId,
       getPriorityIndex: () => config.priority ?? 0,
-      getDynamicValue: (ident) => values[ident] ?? null,
+      getDynamicValue: (ident, initial, index) => {
+        if (index != null && config.conditionValues && config.conditionValues[ident]) {
+          return config.conditionValues[ident][index - 1] ?? null;
+        }
+        return values[ident] ?? null;
+      },
       setDynamicValue: (ident, value) => { values[ident] = value; },
       reset: () => { for (const key of Object.keys(values)) values[key] = initial[key] ?? null; },
       getIdentList: () => {
+        if (config.rawIdents) return config.rawIdents;
         const conditions = [...(config.conditions ?? [])];
         if (config.conditional) {
           conditions.unshift({ident: config.showHide === "Hide" ? "Hide" : "Show", operator: "", value: config.showHide ?? "Show"});
         }
         return conditions;
       },
-      get_Opera: (ident) => (config.operators && config.operators[ident]) ?? "==",
+      get_Opera: (ident, initial, index) => {
+        if (index != null && config.conditionOperators && config.conditionOperators[ident]) {
+          return config.conditionOperators[ident][index - 1] ?? "";
+        }
+        return (config.operators && config.operators[ident]) ?? "==";
+      },
       isActive_ForUser: () => config.active !== false,
       getStrictnessInfo: () => config.inactiveReason ?? "",
       isValueChanged: (ident) => ({isChanged_SaveState: JSON.stringify(values[ident]) !== JSON.stringify(initial[ident])}),
@@ -56,6 +67,13 @@
 
   const customEntries = [
     makeEntry({
+      entryId: "c0.start",
+      name: "",
+      conditional: false,
+      active: true,
+      rawIdents: [null, {identifier: "Show"}, {identifier: "SetTextColor"}]
+    }),
+    makeEntry({
       entryId: "?CustomRuleA",
       name: "Shared Name",
       conditional: true,
@@ -69,13 +87,17 @@
       effect: ["Red"],
       minimap: ["0", "Red", "Star"],
       styleCombo: "style_1",
-      conditions: [
-        {ident: "Class", operator: "==", value: ["Rare"]},
-        {ident: "HasExplicitMod", operator: [">=", 2], value: ["of War"]}
-      ],
-      operators: {Class: "==", HasExplicitMod: [">=", 2]},
+      conditions: ["Class", "HasExplicitMod", "HasExplicitMod"],
+      conditionValues: {
+        Class: [["Rare"]],
+        HasExplicitMod: [["of War"], ["of Fury"]]
+      },
+      conditionOperators: {
+        Class: ["=="],
+        HasExplicitMod: [[">=", 2], [">=", 1]]
+      },
       metaData: {CustomUserEntryDisplayName: "Shared Name"},
-      raw: "# FilterBlade: Conditional Entry\nShow\nClass == \"Rare\"\nHasExplicitMod >= 2 \"of War\""
+      raw: "# FilterBlade: Conditional Entry\nShow\nClass == \"Rare\"\nHasExplicitMod >= 2 \"of War\"\nHasExplicitMod >= 1 \"of Fury\""
     }),
     makeEntry({
       entryId: "?CustomRuleB",
@@ -100,7 +122,18 @@
       metaData: {CustomUserEntryDisplayName: "Tier A"},
       raw: "# FilterBlade: Conditional Entry\nShow\nBaseType == \"Mageblood\""
     }),
-    makeEntry({entryId: "c0.start", name: "", conditional: false, active: true}),
+    makeEntry({entryId: "c4.gear", name: "", conditional: false, active: true}),
+    makeEntry({
+      entryId: "?NameCollision",
+      name: "Uniques Tier 1",
+      conditional: true,
+      showHide: "Show",
+      conditions: ["Rarity"],
+      conditionValues: {Rarity: [["Unique"]]},
+      conditionOperators: {Rarity: ["=="]},
+      metaData: {CustomUserEntryDisplayName: "Uniques Tier 1"},
+      raw: "# FilterBlade: Conditional Entry\nShow\nRarity Unique"
+    }),
     makeEntry({entryId: "filler:0", name: "", conditional: false, active: true}),
     makeEntry({entryId: "comment:0", name: "", conditional: false, active: true}),
     makeEntry({entryId: "", name: "Unknown Entry", conditional: false, active: true})

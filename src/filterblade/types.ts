@@ -133,7 +133,9 @@ export type ListEntriesResult = {
   nextCursor: string | null;
 };
 
-export type EntryMatch = Pick<EntrySummary, "entryId" | "name" | "kind" | "section" | "conditional">;
+export type EntryMatch = Pick<EntrySummary, "entryId" | "name" | "kind" | "section" | "conditional"> & {
+  match: "exact" | "caseInsensitive" | "substring";
+};
 
 export type ResolveEntryResult = {
   query: string;
