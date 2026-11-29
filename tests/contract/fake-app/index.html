@@ -3,11 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], strictness: "Semi-Strict"};
-
-  function color(value) {
-    return value == null ? null : "rgb(" + value.slice(0, 3).join(", ") + ")";
-  }
+  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false};
 
   function makeEntry(config) {
     const values = {
@@ -17,6 +13,7 @@
       SetFontSize: config.fontSize ?? null,
       ShowHide: config.showHide ?? "Show"
     };
+    const initial = JSON.parse(JSON.stringify(values));
     return {
       entryId: config.entryId,
       tierTagType: config.type,
@@ -24,10 +21,12 @@
       conditional: false,
       getDisplayName: () => config.name,
       getDynamicValue: (ident) => values[ident] ?? null,
+      setDynamicValue: (ident, value) => { values[ident] = value; },
+      reset: () => { for (const key of Object.keys(values)) values[key] = initial[key] ?? null; },
       getIdentList: () => config.conditions ?? [],
       isActive_ForUser: () => config.active,
       getStrictnessInfo: () => config.inactiveReason ?? "",
-      isValueChanged: () => ({isChanged_SaveState: false}),
+      isValueChanged: (ident) => ({isChanged_SaveState: JSON.stringify(values[ident]) !== JSON.stringify(initial[ident])}),
       getAppearanceIdents: () => ["SetFontSize", "SetTextColor", "SetBorderColor", "SetBackgroundColor", "PlayAlertSound"],
       compileFullText: () => config.raw ?? ""
     };
@@ -56,7 +55,7 @@
   }
 
   const levels = ["Soft", "Regular", "Semi-Strict", "Strict", "Very Strict", "Uber Strict", "Uber Plus Strict"];
-  const saveState = {
+  let saveState = {
     display_name: "Test Filter",
     is_preset: false,
     date_modified: 1,
@@ -71,6 +70,82 @@
     meta_json_string: {changeCount: 0, lastGameType: "Poe2"},
     tags: []
   };
+
+  function upsertChange(entry, ident, value) {
+    const content = JSON.parse(saveState.saveStateContent);
+    content.changeGroups = content.changeGroups || [];
+    let group = content.changeGroups[0];
+    if (!group) {
+      group = {presetDataObj: {display_name: "UserChanges", is_preset: false, date_modified: 0, meta_json_string: {}, tags: []}, groupChanges: [], changeGroupVersion: 4};
+      content.changeGroups.push(group);
+    }
+    const name = entry.getDisplayName();
+    const item = {stats: {}, utilStats: {cName: name, source: "OptFileQuickSearch", cVers: "0.0", itemTag: entry.tierTagType + ";" + entry.tierTagTier}};
+    const change = {
+      changeType: "normal",
+      changeValue: {
+        identifier: {identifier: ident, mode: "normal", index: 1, version: 3, isReal: true},
+        newValue: value,
+        items: [item]
+      }
+    };
+    const index = group.groupChanges.findIndex((candidate) =>
+      candidate.changeValue &&
+      candidate.changeValue.identifier &&
+      candidate.changeValue.identifier.identifier === ident &&
+      candidate.changeValue.items &&
+      candidate.changeValue.items[0] &&
+      candidate.changeValue.items[0].utilStats &&
+      candidate.changeValue.items[0].utilStats.cName === name
+    );
+    if (index >= 0) group.groupChanges[index] = change;
+    else group.groupChanges.push(change);
+    saveState.saveStateContent = JSON.stringify(content);
+    saveState.meta_json_string.changeCount = group.groupChanges.length;
+  }
+
+  function resetEntries() {
+    for (const entry of entries) entry.reset();
+  }
+
+  function applyContent() {
+    const content = JSON.parse(saveState.saveStateContent);
+    for (const group of content.changeGroups || []) {
+      for (const change of group.groupChanges || []) {
+        const value = change.changeValue;
+        if (!value || !value.identifier) continue;
+        const name = value.items && value.items[0] && value.items[0].utilStats ? value.items[0].utilStats.cName : null;
+        const entry = entries.find((candidate) => candidate.getDisplayName() === name);
+        if (entry) entry.setDynamicValue(value.identifier.identifier, value.newValue);
+      }
+    }
+  }
+
+  function VisualEditor(entry, items, initial) {
+    this.filterEntry = entry;
+    this.item = items;
+    this.initial = initial;
+  }
+  VisualEditor.prototype.getValuesFromFilterEntry = function () {
+    this.values = {};
+    for (const ident of VisualEditor.indexToFilterIdentifier) this.values[ident] = this.filterEntry.getDynamicValue(ident);
+  };
+  VisualEditor.prototype.set_Value = async function (index, value) {
+    const ident = VisualEditor.indexToFilterIdentifier[index];
+    this.filterEntry.setDynamicValue(ident, value);
+    window.__testState.changes.push({ruleId: this.filterEntry.getDisplayName(), property: ident, value});
+    upsertChange(this.filterEntry, ident, value);
+    if (window.__testState.badPostcondition) {
+      const extra = entries[2];
+      extra.setDynamicValue(ident, value);
+      upsertChange(extra, ident, value);
+    }
+  };
+  VisualEditor.indexToFilterIdentifier = [
+    "SetTextColor", "SetBorderColor", "SetBackgroundColor", "SetFontSize",
+    "PlayAlertSound", "ShowHide", "MinimapIcon", "PlayEffect",
+    "DisableDropSound", "UsedEntryStyleCombi"
+  ];
 
   window.gFilterBlade = {
     isLoaded: true,
@@ -88,12 +163,20 @@
       },
       selectFilter: async function (kind, value) {
         if (kind === "strictness") window.__testState.strictness = value.name;
+      },
+      handleCustomFile: async function (raw, kind) {
+        if (kind !== "saveFile") throw new Error("unsupported file kind");
+        saveState = JSON.parse(raw);
+        resetEntries();
+        applyContent();
+        window.__testState.changes = [];
       }
     },
     changeStorage: {
       getAutoSave: function () { return saveState; },
       getCurrentlyLoadedSaveState: function () { return null; },
-      countChanges: function () { return 0; }
+      isCurrentlyLoadingSaveState: false,
+      countChanges: function () { return saveState.meta_json_string.changeCount || 0; }
     },
     downloadScreen: {},
     customizeTree: {
@@ -109,12 +192,7 @@
     },
     getEntryByTagId: function (tag) { return byTag[tag] ?? null; }
   };
-  window.VisualEditor = function () {};
-  VisualEditor.indexToFilterIdentifier = [
-    "SetTextColor", "SetBorderColor", "SetBackgroundColor", "SetFontSize",
-    "PlayAlertSound", "ShowHide", "MinimapIcon", "PlayEffect",
-    "DisableDropSound", "UsedEntryStyleCombi"
-  ];
+  window.VisualEditor = VisualEditor;
 </script>
 </body>
 </html>

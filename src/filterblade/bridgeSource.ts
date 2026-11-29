@@ -47,6 +47,7 @@ export const BRIDGE_SOURCE = String.raw`
   }
 
   function color(value) {
+    if (typeof value === "string") return value;
     if (!Array.isArray(value) || value.length < 3) return null;
     const [r, g, b, a] = value;
     if (a == null || Number(a) === 255) return "rgb(" + r + ", " + g + ", " + b + ")";
@@ -76,8 +77,141 @@ export const BRIDGE_SOURCE = String.raw`
     return {item, entry};
   }
 
+  function parseContent(save) {
+    try {
+      return JSON.parse(save.saveStateContent);
+    } catch {
+      return null;
+    }
+  }
+
+  function changeMap(save) {
+    const map = new Map();
+    const content = parseContent(save);
+    for (const group of content && content.changeGroups ? content.changeGroups : []) {
+      for (const change of group.groupChanges ? group.groupChanges : []) {
+        const value = change.changeValue;
+        if (!value) continue;
+        const ident = value.identifier && value.identifier.identifier ? value.identifier.identifier : value.identifier;
+        const item = value.items && value.items[0];
+        const ruleId = item && item.utilStats
+          ? (item.utilStats.cName || (item.utilStats.itemTag && item.utilStats.itemTag.value) || "unknown")
+          : "global";
+        map.set(ruleId + "|" + ident, value.newValue);
+      }
+    }
+    return map;
+  }
+
+  function friendlyProperty(ident) {
+    return {
+      SetTextColor: "textColor",
+      SetBorderColor: "borderColor",
+      SetBackgroundColor: "backgroundColor",
+      SetFontSize: "fontSize",
+      ShowHide: "visibility"
+    }[ident] || ident;
+  }
+
+  function diffChanges(before, after) {
+    const beforeMap = changeMap(before);
+    const afterMap = changeMap(after);
+    const changes = [];
+    for (const [key, value] of afterMap) {
+      if (!beforeMap.has(key) || JSON.stringify(beforeMap.get(key)) !== JSON.stringify(value)) {
+        const [ruleId, ident] = key.split("|");
+        changes.push({ruleId, property: friendlyProperty(ident), identifier: ident, from: beforeMap.has(key) ? beforeMap.get(key) : null, to: value});
+      }
+    }
+    for (const [key, value] of beforeMap) {
+      if (!afterMap.has(key)) {
+        const [ruleId, ident] = key.split("|");
+        changes.push({ruleId, property: friendlyProperty(ident), identifier: ident, from: value, to: null});
+      }
+    }
+    return changes;
+  }
+
+  async function restoreState(raw) {
+    const f = app();
+    if (!f.fileSelectionHandler.handleCustomFile) return;
+    await f.fileSelectionHandler.handleCustomFile(JSON.stringify(raw), "saveFile");
+    const started = Date.now();
+    while (Date.now() - started < 15000) {
+      if (!f.changeStorage.isCurrentlyLoadingSaveState) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
   const bridge = {
     version: 1,
+
+    getState() {
+      return app().changeStorage.getAutoSave();
+    },
+
+    async applyEdits(edits, options) {
+      const f = app();
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return {error: {code: "NOT_LOGGED_IN"}};
+      }
+      const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+      const beforeRevision = await sha256(canonicalJson(before));
+      if (options.expectedRevision !== beforeRevision) {
+        return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+      }
+
+      const allowed = new Set();
+      for (const edit of edits) {
+        const {item, entry} = entryFor(edit.id);
+        if (!item || !entry) return {error: {code: "RULE_NOT_FOUND", details: {id: edit.id}}};
+        if (!entry.isActive_ForUser() && !options.allowInactive) {
+          return {error: {code: "RULE_INACTIVE", details: {id: edit.id, reason: entry.getStrictnessInfo()}}};
+        }
+        const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
+        const ve = new VisualEditor(entry, [item], "");
+        ve.getValuesFromFilterEntry();
+        if (edit.style && edit.style.textColor) {
+          await ve.set_Value(0, edit.style.textColor);
+          allowed.add(edit.id + "|textColor");
+          allowed.add(tag + "|textColor");
+        }
+        if (edit.style && edit.style.borderColor) {
+          await ve.set_Value(1, edit.style.borderColor);
+          allowed.add(edit.id + "|borderColor");
+          allowed.add(tag + "|borderColor");
+        }
+        if (edit.style && edit.style.backgroundColor) {
+          await ve.set_Value(2, edit.style.backgroundColor);
+          allowed.add(edit.id + "|backgroundColor");
+          allowed.add(tag + "|backgroundColor");
+        }
+        if (edit.style && edit.style.fontSize != null) {
+          await ve.set_Value(3, edit.style.fontSize);
+          allowed.add(edit.id + "|fontSize");
+          allowed.add(tag + "|fontSize");
+        }
+        if (edit.visibility) {
+          await ve.set_Value(5, edit.visibility);
+          allowed.add(edit.id + "|visibility");
+          allowed.add(tag + "|visibility");
+        }
+      }
+
+      const after = f.changeStorage.getAutoSave();
+      const afterRevision = await sha256(canonicalJson(after));
+      const changes = diffChanges(before, after);
+      const unexpected = changes.filter((change) => !allowed.has(change.ruleId + "|" + change.property));
+      if (unexpected.length > 0) {
+        await restoreState(before);
+        return {error: {code: "POSTCONDITION_FAILED", details: {changes, unexpected}}};
+      }
+      if (options.dryRun) {
+        await restoreState(before);
+        return {data: {beforeRevision, revision: beforeRevision, changes, dryRun: true, saveState: before}};
+      }
+      return {data: {beforeRevision, revision: afterRevision, changes, dryRun: false, saveState: after}};
+    },
 
     async status() {
       const f = app();

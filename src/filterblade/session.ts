@@ -2,7 +2,15 @@ import {revisionOf} from "../core/revision.js";
 import type {StateStore} from "../state/store.js";
 import type {Bridge, Fingerprint} from "./bridge.js";
 import type {FingerprintGate} from "./fingerprint.js";
-import type {ListRulesFilter, RuleDetails, RuleSummary, Status} from "./types.js";
+import type {
+  ChangeDiff,
+  EditResult,
+  EditRulesInput,
+  ListRulesFilter,
+  RuleDetails,
+  RuleSummary,
+  Status,
+} from "./types.js";
 
 type BridgeStatus = {
   loggedIn: boolean;
@@ -23,10 +31,20 @@ function isBridgeError(value: unknown): value is BridgeError {
   return value != null && typeof value === "object" && "error" in value;
 }
 
+function errorMessage(error: BridgeError["error"]): string {
+  const details = error.details == null ? "" : ` ${JSON.stringify(error.details)}`;
+  return `${error.code}: ${error.message ?? "bridge error"}${details}`;
+}
+
 function unwrap<T>(value: unknown): T {
-  if (isBridgeError(value)) {
-    const details = value.error.details == null ? "" : ` ${JSON.stringify(value.error.details)}`;
-    throw new Error(`${value.error.code}: ${value.error.message ?? "bridge error"}${details}`);
+  if (isBridgeError(value)) throw new Error(errorMessage(value.error));
+  return value as T;
+}
+
+function unwrapData<T>(value: unknown): T {
+  if (isBridgeError(value)) throw new Error(errorMessage(value.error));
+  if (value != null && typeof value === "object" && "data" in value) {
+    return (value as {data: T}).data;
   }
   return value as T;
 }
@@ -128,6 +146,61 @@ export class FilterBladeSession {
   async getRule(id: string): Promise<RuleDetails> {
     const result = await this.bridge.call<RuleDetails>("getRule", [id]);
     return unwrap(result);
+  }
+
+  async getState(): Promise<unknown> {
+    const result = await this.bridge.call<unknown>("getState");
+    return unwrap(result);
+  }
+
+  async editRules(input: EditRulesInput): Promise<EditResult> {
+    if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    if (!Array.isArray(input.edits) || input.edits.length === 0) throw new Error("EDITS_REQUIRED");
+    if (this.options.fingerprintGate) await this.options.fingerprintGate.ensureWritable();
+
+    const before = await this.getState();
+    const pre = await this.store.saveSnapshot(before, {
+      label: "pre-edit",
+      tool: "fb_edit_rules",
+      parentRevision: null,
+    });
+
+    const raw = await this.bridge.call<
+      | {data: {beforeRevision: string; revision: string; changes: ChangeDiff[]; dryRun: boolean; saveState: unknown}}
+      | {error: {code: string; message?: string; details?: unknown}}
+    >("applyEdits", [
+      input.edits,
+      {
+        expectedRevision: input.expectedRevision,
+        allowInactive: input.allowInactive ?? false,
+        dryRun: input.dryRun ?? false,
+      },
+    ]);
+
+    if (isBridgeError(raw)) {
+      if (raw.error.code === "STATE_CHANGED") {
+        const current = await this.getState();
+        await this.store.saveSnapshot(current, {
+          label: `human@${new Date().toISOString()}`,
+          tool: "fb_edit_rules",
+          parentRevision: input.expectedRevision,
+        });
+      }
+      throw new Error(errorMessage(raw.error));
+    }
+
+    const data = raw.data;
+    if (input.dryRun) {
+      return {revision: data.revision, changes: data.changes, snapshot: pre.id, dryRun: true};
+    }
+
+    const post = await this.store.saveSnapshot(data.saveState, {
+      label: "post-edit",
+      tool: "fb_edit_rules",
+      parentRevision: pre.revision,
+    });
+    await this.store.writeCurrent(data.saveState);
+    return {revision: data.revision, changes: data.changes, snapshot: post.id, dryRun: false};
   }
 
   async setStrictness(level: string): Promise<{strictness: string; levels: string[]; warning: string}> {

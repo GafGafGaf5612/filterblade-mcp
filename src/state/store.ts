@@ -94,7 +94,14 @@ export class StateStore {
     const id = revision.replace(/^sha256:/, "");
     const entries = await this.readIndex();
     const existing = entries.find((entry) => entry.id === id);
-    if (existing) return existing;
+    if (existing) {
+      existing.label = meta.label;
+      existing.tool = meta.tool;
+      existing.ts = new Date().toISOString();
+      existing.parentRevision = meta.parentRevision;
+      await this.writeIndex(entries);
+      return existing;
+    }
 
     const snapshot: SnapshotMeta = {
       id,

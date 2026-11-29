@@ -36,6 +36,39 @@ export type ListRulesFilter = {
   limit?: number;
 };
 
+export type EditOp = {
+  id: string;
+  style?: Partial<{
+    textColor: string;
+    borderColor: string;
+    backgroundColor: string;
+    fontSize: number;
+  }>;
+  visibility?: "Show" | "Hide" | "Disable";
+};
+
+export type EditRulesInput = {
+  expectedRevision: string;
+  dryRun?: boolean;
+  allowInactive?: boolean;
+  edits: EditOp[];
+};
+
+export type ChangeDiff = {
+  ruleId: string;
+  property: string;
+  identifier?: string;
+  from: unknown;
+  to: unknown;
+};
+
+export type EditResult = {
+  revision: string;
+  changes: ChangeDiff[];
+  snapshot: string;
+  dryRun: boolean;
+};
+
 export type Status = {
   browser: "running" | "attached";
   port: number;
