@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
+<body>
+<script>
+  window.__testState = {jumps: [], calls: []};
+  window.gFilterBlade = {
+    isLoaded: true,
+    aversion: "test-1",
+    filterData: {filterEntries: [], filterEntryStyles: {}},
+    loggedGlobals: {OptionFileVersion: "test-options", OptionBasedItems: {}},
+    fileSelectionHandler: {},
+    changeStorage: {},
+    downloadScreen: {}
+  };
+  window.getCurrentFilterVersion = function () { return "test-filter"; };
+  window.FilterSearch = {
+    getEntryByItem_Default: function () { return null; },
+    getEntryByTagId: function () { return null; }
+  };
+  window.VisualEditor = function () {};
+  VisualEditor.indexToFilterIdentifier = [
+    "SetTextColor", "SetBorderColor", "SetBackgroundColor", "SetFontSize",
+    "PlayAlertSound", "ShowHide", "MinimapIcon", "PlayEffect",
+    "DisableDropSound", "UsedEntryStyleCombi"
+  ];
+</script>
+</body>
+</html>

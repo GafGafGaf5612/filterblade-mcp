@@ -1,0 +1,78 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtemp, rm} from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {execFileSync} from "node:child_process";
+import {launchChrome} from "../../src/browser/launcher.js";
+import {CdpConnection, selectPageTarget} from "../../src/browser/cdp.js";
+import {Bridge} from "../../src/filterblade/bridge.js";
+import {loadVerifiedFingerprints} from "../../src/filterblade/fingerprint.js";
+import {startFakeApp} from "./fake-app/server.js";
+
+const enabled = process.env.FILTERBLADE_CONTRACT === "1";
+
+async function killChrome(pid: number): Promise<void> {
+  try {
+    if (process.platform === "win32") {
+      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {stdio: "ignore"});
+    } else {
+      process.kill(-pid, "SIGKILL");
+    }
+  } catch {
+    // already gone
+  }
+}
+
+test("bridge contract", {skip: !enabled}, async (t) => {
+  const app = await startFakeApp();
+  const profile = await mkdtemp(path.join(os.tmpdir(), "fb-bridge-"));
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "fb-bridge-project-"));
+  let pid: number | null = null;
+  let cdp: CdpConnection | null = null;
+
+  try {
+    const launched = await launchChrome({profileDir: profile, url: app.url});
+    pid = launched.pid;
+    const target = await selectPageTarget(`http://127.0.0.1:${launched.port}`, app.url);
+    cdp = await CdpConnection.connect(target.webSocketDebuggerUrl);
+    const bridge = new Bridge(cdp);
+
+    await t.test("injects the bridge idempotently", async () => {
+      await bridge.inject();
+      await bridge.inject();
+      assert.equal(await cdp!.evaluate("window.__fbBridge_v1.version"), 1);
+    });
+
+    await t.test("self-check passes on the fake app", async () => {
+      const result = await bridge.selfCheck();
+      assert.equal(result.ok, true);
+      assert.deepEqual(result.missing, []);
+      assert.equal(result.appVersion, "test-1");
+      assert.equal(result.filterVersion, "test-filter");
+      assert.equal(result.optionFileVersion, "test-options");
+    });
+
+    await t.test("self-check reports missing symbols", async () => {
+      await cdp!.evaluate("window.__savedVE = VisualEditor; delete window.VisualEditor");
+      const result = await bridge.selfCheck();
+      assert.equal(result.ok, false);
+      assert.ok(result.missing.includes("VisualEditor"));
+      await cdp!.evaluate("window.VisualEditor = window.__savedVE");
+    });
+
+    await t.test("unknown fingerprint is not verified", async () => {
+      const prints = await loadVerifiedFingerprints(projectRoot);
+      const fingerprint = await bridge.fingerprint();
+      assert.equal(prints.includes(fingerprint.value), false);
+      assert.match(fingerprint.value, /^sha256:[0-9a-f]{64}$/);
+    });
+  } finally {
+    cdp?.close();
+    if (pid != null) await killChrome(pid);
+    await app.close();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await rm(profile, {recursive: true, force: true});
+    await rm(projectRoot, {recursive: true, force: true});
+  }
+});
