@@ -1,0 +1,248 @@
+import {randomUUID} from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+export type OperationPhase =
+  | "prepared"
+  | "applying"
+  | "committed"
+  | "rolled_back"
+  | "failed"
+  | "unknown";
+
+export type OperationRecord = {
+  opId: string;
+  tool: string;
+  requestHash: string;
+  idempotencyKey: string | null;
+  phase: OperationPhase;
+  expectedRevision: string | null;
+  preRevision: string;
+  preSnapshotId: string | null;
+  postRevision: string | null;
+  result: unknown | null;
+  error: string | null;
+  startedAt: string;
+  updatedAt: string;
+};
+
+export type BeginOperationInput = {
+  tool: string;
+  requestHash: string;
+  idempotencyKey?: string | null;
+  expectedRevision: string | null;
+  preRevision: string;
+};
+
+export type BeginOperationResult = {
+  record: OperationRecord;
+  cachedResult?: unknown;
+};
+
+type StoredRecord = {file: string; record: OperationRecord};
+
+const TERMINAL = new Set<OperationPhase>(["committed", "rolled_back", "failed"]);
+const RETENTION = 200;
+const RETRY_DELAYS_MS = [50, 100, 150, 200, 250];
+
+function isTerminal(phase: OperationPhase): boolean {
+  return TERMINAL.has(phase);
+}
+
+async function withRetry<T>(operation: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (const delay of RETRY_DELAYS_MS) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  throw lastError;
+}
+
+export class OperationJournal {
+  private readonly dir: string;
+
+  constructor(projectRoot: string) {
+    this.dir = path.join(projectRoot, "state", "operations");
+  }
+
+  async begin(input: BeginOperationInput): Promise<BeginOperationResult> {
+    await this.reconcile(input.preRevision);
+    const records = await this.listStored();
+    if (input.idempotencyKey) {
+      const previous = records
+        .filter(({record}) => record.idempotencyKey === input.idempotencyKey)
+        .sort((left, right) => right.record.startedAt.localeCompare(left.record.startedAt))[0];
+      if (previous) {
+        if (previous.record.requestHash !== input.requestHash) {
+          throw new Error(`IDEMPOTENCY_KEY_REUSED: ${input.idempotencyKey}`);
+        }
+        if (previous.record.phase === "failed") {
+          throw new Error(`OPERATION_FAILED: ${previous.record.error ?? "unknown"}`);
+        }
+        if (previous.record.phase === "rolled_back") {
+          throw new Error(`OPERATION_ROLLED_BACK: ${previous.record.opId}`);
+        }
+        if (previous.record.phase === "committed") {
+          if (previous.record.result == null) {
+            throw new Error(`OPERATION_COMMITTED_NO_RESULT: ${previous.record.opId}`);
+          }
+          return {record: previous.record, cachedResult: previous.record.result};
+        }
+        throw new Error(`RECOVERY_REQUIRED: ${previous.record.opId}`);
+      }
+    }
+
+    const open = records.filter(({record}) => !isTerminal(record.phase));
+    if (open.length > 0) {
+      throw new Error(`RECOVERY_REQUIRED: ${open[0]!.record.opId}`);
+    }
+
+    const now = new Date().toISOString();
+    const record: OperationRecord = {
+      opId: randomUUID(),
+      tool: input.tool,
+      requestHash: input.requestHash,
+      idempotencyKey: input.idempotencyKey ?? null,
+      phase: "prepared",
+      expectedRevision: input.expectedRevision,
+      preRevision: input.preRevision,
+      preSnapshotId: null,
+      postRevision: null,
+      result: null,
+      error: null,
+      startedAt: now,
+      updatedAt: now,
+    };
+    await this.writeRecord(record);
+    return {record};
+  }
+
+  async attachSnapshot(opId: string, snapshotId: string): Promise<void> {
+    await this.update(opId, (record) => {
+      record.preSnapshotId = snapshotId;
+    });
+  }
+
+  async markApplying(opId: string): Promise<void> {
+    await this.update(opId, (record) => {
+      record.phase = "applying";
+    });
+  }
+
+  async complete(opId: string, result: unknown, postRevision: string): Promise<OperationRecord> {
+    const updated = await this.update(opId, (record) => {
+      record.phase = "committed";
+      record.result = result;
+      record.postRevision = postRevision;
+      record.error = null;
+    });
+    await this.prune();
+    return updated;
+  }
+
+  async fail(opId: string, message: string): Promise<OperationRecord> {
+    const updated = await this.update(opId, (record) => {
+      record.phase = "failed";
+      record.error = message;
+    });
+    await this.prune();
+    return updated;
+  }
+
+  async listOpen(): Promise<OperationRecord[]> {
+    const records = await this.listStored();
+    return records
+      .filter(({record}) => !isTerminal(record.phase))
+      .sort((left, right) => left.record.startedAt.localeCompare(right.record.startedAt))
+      .map(({record}) => record);
+  }
+
+  async reconcile(currentRevision: string): Promise<OperationRecord[]> {
+    const records = await this.listStored();
+    const touched: OperationRecord[] = [];
+    for (const {file, record} of records) {
+      if (isTerminal(record.phase)) continue;
+      let next: OperationPhase;
+      if (currentRevision === record.preRevision) {
+        next = "rolled_back";
+      } else if (record.postRevision != null && currentRevision === record.postRevision) {
+        next = "committed";
+      } else {
+        next = "unknown";
+      }
+      if (next !== record.phase) {
+        record.phase = next;
+        record.updatedAt = new Date().toISOString();
+        await this.writeRecord(record, file);
+      }
+      touched.push(record);
+    }
+    return touched;
+  }
+
+  async recover(opId: string, resolution: "rolled_back" | "committed"): Promise<OperationRecord> {
+    return this.update(opId, (record) => {
+      if (isTerminal(record.phase)) throw new Error(`OPERATION_ALREADY_TERMINAL: ${opId}`);
+      record.phase = resolution;
+      record.updatedAt = new Date().toISOString();
+    });
+  }
+
+  private async update(opId: string, mutate: (record: OperationRecord) => void): Promise<OperationRecord> {
+    const records = await this.listStored();
+    const found = records.find(({record}) => record.opId === opId);
+    if (!found) throw new Error(`OPERATION_NOT_FOUND: ${opId}`);
+    mutate(found.record);
+    found.record.updatedAt = new Date().toISOString();
+    await this.writeRecord(found.record, found.file);
+    return found.record;
+  }
+
+  private async listStored(): Promise<StoredRecord[]> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    const records: StoredRecord[] = [];
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      const file = path.join(this.dir, name);
+      try {
+        const parsed = JSON.parse(await fs.readFile(file, "utf8")) as OperationRecord;
+        if (parsed && typeof parsed.opId === "string" && typeof parsed.phase === "string") {
+          records.push({file, record: parsed});
+        }
+      } catch {
+        // A truncated operation file must not make the journal unusable.
+      }
+    }
+    return records;
+  }
+
+  private async writeRecord(record: OperationRecord, existingFile?: string): Promise<void> {
+    await fs.mkdir(this.dir, {recursive: true});
+    const file = existingFile ?? path.join(this.dir, `${Date.now()}-${record.opId}.json`);
+    const temp = path.join(this.dir, `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
+    await fs.writeFile(temp, JSON.stringify(record, null, 2), "utf8");
+    await withRetry(() => fs.rename(temp, file));
+  }
+
+  private async prune(): Promise<void> {
+    const records = await this.listStored();
+    const terminal = records
+      .filter(({record}) => isTerminal(record.phase))
+      .sort((left, right) => right.record.startedAt.localeCompare(left.record.startedAt));
+    for (const {file} of terminal.slice(RETENTION)) {
+      await fs.rm(file, {force: true});
+    }
+  }
+}
