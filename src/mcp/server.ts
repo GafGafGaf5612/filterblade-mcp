@@ -244,10 +244,10 @@ async function main(): Promise<void> {
     session = started.session;
     installDialogGuard(
       cdp,
-      () => agentActive,
+      () => agentActive || session.isMutationActive(),
       (entry) => {
-        dialogEntries.push(entry);
         log(`dialog ${entry.type}: ${entry.text}`);
+        if (agentActive || !session.isMutationActive()) dialogEntries.push(entry);
       },
     );
     log(

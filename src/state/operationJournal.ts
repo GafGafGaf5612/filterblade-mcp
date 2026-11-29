@@ -53,6 +53,10 @@ function isTerminal(phase: OperationPhase): boolean {
   return TERMINAL.has(phase);
 }
 
+export function isTerminalPhase(phase: OperationPhase): boolean {
+  return isTerminal(phase);
+}
+
 async function withRetry<T>(operation: () => Promise<T>): Promise<T> {
   let lastError: unknown;
   for (const delay of RETRY_DELAYS_MS) {
@@ -194,6 +198,58 @@ export class OperationJournal {
       .sort((left, right) => right.record.startedAt.localeCompare(left.record.startedAt))
       .slice(0, Math.max(0, Math.min(limit, RETENTION)))
       .map(({record}) => record);
+  }
+
+  async get(opId: string): Promise<OperationRecord | null> {
+    let names: string[];
+    try {
+      names = await withRetry(() => fs.readdir(this.dir));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    const name = names.find((candidate) => candidate.endsWith(`-${opId}.json`));
+    if (!name) return null;
+    let raw: string;
+    try {
+      raw = await withRetry(() => fs.readFile(path.join(this.dir, name), "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new Error(
+        `OPERATION_READ_FAILED: ${opId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    try {
+      const parsed = JSON.parse(raw) as OperationRecord;
+      if (!parsed || parsed.opId !== opId) throw new Error("record opId mismatch");
+      return parsed;
+    } catch (error) {
+      throw new Error(
+        `OPERATION_READ_FAILED: ${opId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async findReusable(
+    idempotencyKey: string,
+    tool: string,
+    requestHash: string,
+  ): Promise<OperationRecord | null> {
+    const records = await this.listStored();
+    const previous = records
+      .filter(({record}) => record.idempotencyKey === idempotencyKey)
+      .sort((left, right) => right.record.startedAt.localeCompare(left.record.startedAt))[0];
+    if (!previous) return null;
+    if (previous.record.tool !== tool || previous.record.requestHash !== requestHash) {
+      throw new Error(`IDEMPOTENCY_KEY_REUSED: ${idempotencyKey}`);
+    }
+    if (previous.record.phase === "failed" || previous.record.phase === "rolled_back") {
+      return null;
+    }
+    if (previous.record.phase === "committed" && previous.record.result == null) {
+      throw new Error(`OPERATION_COMMITTED_NO_RESULT: ${previous.record.opId}`);
+    }
+    return previous.record;
   }
 
   async reconcile(currentRevision: string): Promise<OperationRecord[]> {

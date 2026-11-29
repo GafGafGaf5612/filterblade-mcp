@@ -11,8 +11,10 @@ import {StateStore} from "../../src/state/store.js";
 
 const fixture = path.resolve("tests/fixtures/start.filterBladeSaveFile");
 
+type FakeContext = {state: Record<string, unknown>; revision: string};
+
 type FakeOptions = {
-  loadState?: (args: unknown[]) => Promise<unknown>;
+  loadState?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   myFiltersSave?: (args: unknown[]) => Promise<unknown>;
   operationState?: () => {busy: boolean; opId: string | null};
 };
@@ -58,7 +60,9 @@ async function withSession(
         }
         if (method === "listRules") return {rules: [], nextCursor: null};
         if (method === "loadState") {
-          return options.loadState ? options.loadState(args) : {revision, changeCount: 0, saveState: state};
+          return options.loadState
+            ? options.loadState(args, {state, revision})
+            : {revision, changeCount: 0, saveState: state};
         }
         if (method === "myFiltersSave") {
           return options.myFiltersSave ? options.myFiltersSave(args) : {saveStateName: "saved", iterationCount: 0, revision};
@@ -176,6 +180,133 @@ test("a bridge-reported pre-apply conflict is terminal failed", async () => {
     assert.equal(operation?.phase, "failed");
   }, {
     myFiltersSave: async () => ({error: {code: "CLOUD_CONFLICT", details: {expected: 9, actual: 1}}}),
+  });
+});
+
+test("an async load returns an operation id before the page finishes", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let loadCalls = 0;
+  let finished = false;
+  await withSession(async (session, state, _calls, savePath) => {
+    const revision = revisionOf(state);
+    const started = await session.startLoadState(savePath, revision, {
+      allowBaseMismatch: true,
+      idempotencyKey: "async-load",
+    });
+    try {
+      assert.equal(started.tool, "fb_load_state");
+      assert.equal(started.reused, false);
+      assert.equal(finished, false);
+      const pending = await session.getOperation(started.operationId);
+      assert.ok(pending.phase === "prepared" || pending.phase === "applying");
+      assert.equal(pending.running, true);
+
+      const again = await session.startLoadState(savePath, revision, {
+        allowBaseMismatch: true,
+        idempotencyKey: "async-load",
+      });
+      assert.equal(again.operationId, started.operationId);
+      assert.equal(again.reused, true);
+
+      await assert.rejects(
+        () => session.startLoadState(savePath, revision, {
+          allowBaseMismatch: true,
+          idempotencyKey: "other-load",
+        }),
+        /OPERATION_IN_PROGRESS/,
+      );
+      await assert.rejects(
+        () => session.startLoadState("other.filterBladeSaveFile", revision, {
+          allowBaseMismatch: true,
+          idempotencyKey: "async-load",
+        }),
+        /IDEMPOTENCY_KEY_REUSED/,
+      );
+      await assert.rejects(
+        () => session.saveState(),
+        /OPERATION_IN_PROGRESS/,
+      );
+      await assert.rejects(
+        () => session.selfTest(),
+        /OPERATION_IN_PROGRESS/,
+      );
+      await assert.rejects(
+        () => session.open(),
+        /OPERATION_IN_PROGRESS/,
+      );
+      await assert.rejects(
+        () => session.recoverOperation(started.operationId, "rolled_back", "RECOVER"),
+        /OPERATION_IN_PROGRESS/,
+      );
+      const during = await session.status();
+      assert.equal(during.pendingOperation?.inProgress, true);
+      assert.equal(during.recoveryRequired, false);
+
+      const timed = await session.waitOperation(started.operationId, 25, 50);
+      assert.notEqual(timed.phase, "committed");
+      assert.equal(timed.running, true);
+    } finally {
+      release();
+      await session.waitOperation(started.operationId, 5_000, 25).catch(() => undefined);
+    }
+
+    const done = await session.waitOperation(started.operationId, 5_000, 25);
+    assert.equal(done.phase, "committed");
+    assert.equal(done.running, false);
+    assert.equal((done.result as {revision: string}).revision, revision);
+    assert.equal(loadCalls, 1);
+
+    const replay = await session.startLoadState(savePath, revision, {
+      allowBaseMismatch: true,
+      idempotencyKey: "async-load",
+    });
+    assert.equal(replay.operationId, started.operationId);
+    assert.equal(replay.reused, true);
+    assert.equal(loadCalls, 1);
+  }, {
+    loadState: async (_args, context) => {
+      loadCalls++;
+      await gate;
+      finished = true;
+      return {revision: context.revision, changeCount: 0, saveState: context.state};
+    },
+  });
+});
+
+test("a failed background load stays unknown and is not reused", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let loadCalls = 0;
+  await withSession(async (session, state, _calls, savePath) => {
+    const revision = revisionOf(state);
+    const started = await session.startLoadState(savePath, revision, {
+      allowBaseMismatch: true,
+      idempotencyKey: "bg-fail",
+    });
+    assert.equal(started.reused, false);
+    release();
+    const done = await session.waitOperation(started.operationId, 5_000, 25);
+    assert.equal(done.phase, "unknown");
+    assert.equal(done.running, false);
+    await assert.rejects(
+      () => session.startLoadState(savePath, revision, {
+        allowBaseMismatch: true,
+        idempotencyKey: "bg-fail",
+      }),
+      /RECOVERY_REQUIRED/,
+    );
+    assert.equal(loadCalls, 1);
+  }, {
+    loadState: async () => {
+      loadCalls++;
+      await gate;
+      throw new Error("CDP_TIMEOUT: load failed");
+    },
   });
 });
 

@@ -57,6 +57,16 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     });
   }
 
+  function handleJournal<T>(operation: () => Promise<T>): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
+    return (async () => {
+      try {
+        return textResult(await operation());
+      } catch (error) {
+        return errorResult(error);
+      }
+    })();
+  }
+
   server.registerTool(
     "fb_status",
     {
@@ -142,6 +152,34 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       annotations: {readOnlyHint: true},
     },
     (args) => handle(() => session.listOperations(args.limit)),
+  );
+
+  server.registerTool(
+    "fb_get_operation",
+    {
+      title: "Get operation",
+      description:
+        "Read one operation record and its result without contacting the browser. Use the operationId returned by an async load, revert, export, or My Filters load. `running` says whether this server still owns the task.",
+      inputSchema: {opId: z.string().min(1)},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.getOperation(args.opId)),
+  );
+
+  server.registerTool(
+    "fb_wait_operation",
+    {
+      title: "Wait for operation",
+      description:
+        "Poll one operation record until it is committed, failed, or rolled back, or until the timeout. Unknown and applied records keep waiting. Reads the journal only; after a server restart use fb_status and fb_recover_operation.",
+      inputSchema: {
+        opId: z.string().min(1),
+        timeoutMs: z.number().int().min(0).max(55_000).optional(),
+        pollMs: z.number().int().min(50).max(5_000).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handleJournal(() => session.waitOperation(args.opId, args.timeoutMs, args.pollMs)),
   );
 
   server.registerTool(
@@ -251,25 +289,26 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     "fb_load_state",
     {
       title: "Load local checkpoint",
-      description: "Load a save file into the live page after checking expectedRevision and the filter base version.",
+      description: "Load a save file into the live page after checking expectedRevision and the filter base version. Pass async: true to return an operationId immediately; poll fb_get_operation or fb_wait_operation.",
       inputSchema: {
         path: z.string().min(1),
         expectedRevision: z.string().min(1),
         idempotencyKey: z.string().min(1).max(200).optional(),
         allowBaseMismatch: z.boolean().optional(),
+        async: z.boolean().optional(),
       },
     },
-    (args) =>
-      handle(() =>
-        session.loadState(
-          args.path,
-          args.expectedRevision,
-          {
-            ...(args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch}),
-            ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
-          },
-        ),
-      ),
+    (args) => {
+      const opts = {
+        ...(args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch}),
+        ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+      };
+      return handle<unknown>(() =>
+        args.async
+          ? session.startLoadState(args.path, args.expectedRevision, opts)
+          : session.loadState(args.path, args.expectedRevision, opts),
+      );
+    },
   );
 
   server.registerTool(
@@ -277,23 +316,25 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Export all strictnesses",
       description:
-        "Generate one .filter file for every strictness using the real filter name, write a manifest, and restore the original working strictness.",
+        "Generate one .filter file for every strictness using the real filter name, write a manifest, and restore the original working strictness. Pass async: true for an operationId.",
       inputSchema: {
         outDir: z.string().min(1).optional(),
         name: z.string().min(1).optional(),
         idempotencyKey: z.string().min(1).max(200).optional(),
+        async: z.boolean().optional(),
       },
     },
-    (args) =>
-      handle(() =>
-        session.exportAll(
-          {
-            ...(args.outDir == null ? {} : {outDir: args.outDir}),
-            ...(args.name == null ? {} : {name: args.name}),
-          },
-          args.idempotencyKey,
-        ),
-      ),
+    (args) => {
+      const input = {
+        ...(args.outDir == null ? {} : {outDir: args.outDir}),
+        ...(args.name == null ? {} : {name: args.name}),
+      };
+      return handle<unknown>(() =>
+        args.async
+          ? session.startExportAll(input, args.idempotencyKey)
+          : session.exportAll(input, args.idempotencyKey),
+      );
+    },
   );
 
   server.registerTool(
@@ -326,14 +367,20 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     "fb_revert",
     {
       title: "Revert to snapshot",
-      description: "Load a local snapshot into the live page after checking expectedRevision.",
+      description: "Load a local snapshot into the live page after checking expectedRevision. Pass async: true for an operationId.",
       inputSchema: {
         snapshotId: z.string().min(1),
         expectedRevision: z.string().min(1),
         idempotencyKey: z.string().min(1).max(200).optional(),
+        async: z.boolean().optional(),
       },
     },
-    (args) => handle(() => session.revert(args.snapshotId, args.expectedRevision, args.idempotencyKey)),
+    (args) =>
+      handle<unknown>(() =>
+        args.async
+          ? session.startRevert(args.snapshotId, args.expectedRevision, args.idempotencyKey)
+          : session.revert(args.snapshotId, args.expectedRevision, args.idempotencyKey),
+      ),
   );
 
   server.registerTool(
@@ -387,27 +434,37 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     "fb_my_filters_load",
     {
       title: "Load My Filters entry",
-      description: "Load a cloud-saved filter into the live page after checking expectedRevision.",
+      description: "Load a cloud-saved filter into the live page after checking expectedRevision. Pass async: true for an operationId.",
       inputSchema: {
         saveStateName: z.string().min(1),
         expectedRevision: z.string().min(1),
         expectedIterationCount: z.number().int().min(0),
         idempotencyKey: z.string().min(1).max(200).optional(),
         allowBaseMismatch: z.boolean().optional(),
+        async: z.boolean().optional(),
       },
     },
-    (args) =>
-      handle(() =>
-        session.myFiltersLoad(
-          args.saveStateName,
-          args.expectedRevision,
-          args.expectedIterationCount,
-          {
-            ...(args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch}),
-            ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
-          },
-        ),
-      ),
+    (args) => {
+      const opts = {
+        ...(args.allowBaseMismatch == null ? {} : {allowBaseMismatch: args.allowBaseMismatch}),
+        ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+      };
+      return handle<unknown>(() =>
+        args.async
+          ? session.startMyFiltersLoad(
+              args.saveStateName,
+              args.expectedRevision,
+              args.expectedIterationCount,
+              opts,
+            )
+          : session.myFiltersLoad(
+              args.saveStateName,
+              args.expectedRevision,
+              args.expectedIterationCount,
+              opts,
+            ),
+      );
+    },
   );
 
   server.registerTool(

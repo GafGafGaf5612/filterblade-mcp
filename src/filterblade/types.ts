@@ -178,6 +178,7 @@ export type Status = {
     preSnapshotId: string | null;
     postRevision: string | null;
     currentRevision: string | null;
+    inProgress: boolean;
   } | null;
   recoveryRequired: boolean;
   operationError: string | null;

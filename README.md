@@ -132,16 +132,18 @@ The server does not install files into the game folder automatically.
 | `fb_edit_rules` | Batch color, font-size, and Show/Hide edits; supports `dryRun` |
 | `fb_diff` | Structured and text diff against the last mutation base or a snapshot |
 | `fb_save_state` | Write and verify the local checkpoint |
-| `fb_load_state` | Load a local save file with revision and base-version checks |
+| `fb_load_state` | Load a local save file with revision and base-version checks; `async: true` returns an operation id |
 | `fb_list_snapshots` | List local history |
-| `fb_revert` | Load a snapshot with a revision check |
+| `fb_revert` | Load a snapshot with a revision check; supports `async: true` |
 | `fb_recover_operation` | Resolve an unfinished edit after inspecting the page; requires `confirm: "RECOVER"` |
 | `fb_list_operations` | Read recent operation records without contacting the browser |
+| `fb_get_operation` | Read one operation and its result by `operationId` without the browser |
+| `fb_wait_operation` | Poll an operation until terminal or timeout; reads the journal only |
 | `fb_set_strictness` | Switch the working strictness level |
-| `fb_export_all` | Export every strictness with a manifest and restore the original level |
+| `fb_export_all` | Export every strictness with a manifest and restore the original level; supports `async: true` |
 | `fb_self_test` | Golden export, hash comparison, fingerprint recording |
 | `fb_my_filters_list` | List cloud-saved filters |
-| `fb_my_filters_load` | Load a cloud filter with revision and base checks |
+| `fb_my_filters_load` | Load a cloud filter with revision and base checks; supports `async: true` |
 | `fb_my_filters_save` | Create or update a cloud entry explicitly |
 | `fb_my_filters_delete` | Delete with `confirm: "DELETE"` and a local backup |
 
@@ -162,7 +164,7 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 
 - Every edit, load, revert, and cloud mutation requires `expectedRevision` (cloud load/delete also require `expectedIterationCount`). The server takes a pre-snapshot, applies the change, checks postconditions, and rolls back on mismatch.
 - Every page mutation writes a persistent operation record under `state/operations/`: edits, load, revert, strictness, export, and My Filters save/load/delete. A retry with the same `idempotencyKey` returns the first result instead of applying the mutation twice; reusing a key with different arguments returns `IDEMPOTENCY_KEY_REUSED`.
-- If a mutation was interrupted, `fb_status` reports `pendingOperation`/`recoveryRequired` and every mutation fails with `RECOVERY_REQUIRED`. The operation record includes `preRevision`, `preSnapshotId`, and `postRevision`. If the browser is unavailable, `fb_list_operations` reads the journal directly. Inspect the page, then resolve the record with `fb_recover_operation` and the exact `confirm: "RECOVER"` token.
+- If a mutation was interrupted, `fb_status` reports `pendingOperation`/`recoveryRequired` and every mutation fails with `RECOVERY_REQUIRED`. `pendingOperation.inProgress` is true while this server still owns the task; wait for it instead of recovering. The operation record includes `preRevision`, `preSnapshotId`, and `postRevision`. If the browser is unavailable, `fb_list_operations` reads the journal directly. Inspect the page, then resolve the record with `fb_recover_operation` and the exact `confirm: "RECOVER"` token.
 - Cloud-only My Filters saves and deletes leave the page revision unchanged, so a timed-out or ambiguous cloud request is always `unknown` until you check the My Filters list and recover it explicitly. A bridge-reported conflict or missing entry is `failed` and may be retried. Do not assume an interrupted cloud call failed.
 - `fb_self_test` is a maintenance path: it stages the golden fixture and restores the previous state in a `finally` block, but it is not journaled as one operation. Run it when no other mutation is in progress.
 - A `failed` or `rolled_back` idempotency key may be retried with the same payload. An `applied` or `unknown` record must be recovered first. A committed record without a stored result returns `OPERATION_COMMITTED_NO_RESULT`.
@@ -176,6 +178,10 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 - `APP_CHANGED_UNVERIFIED` means the page fingerprint is not in the verified list. The fingerprint covers the FilterBlade app build and appearance-ident table, not the currently loaded filter, so switching filters does not invalidate it. Read-only tools still work; run `fb_self_test` before mutating.
 - `STATE_BASE_MISMATCH` means the save file belongs to another filter version. Do not pass `allowBaseMismatch` without the user's consent.
 - One MCP server per project/browser: `.data/filterblade-mcp.lock` holds the pid and is reclaimed when the pid is dead.
+
+## Long-running operations
+
+`fb_load_state`, `fb_revert`, `fb_export_all`, and `fb_my_filters_load` accept `async: true`. The call returns `{operationId, tool, reused}` as soon as the journal record exists, while the page work continues. Poll `fb_get_operation` with that `operationId`, or call `fb_wait_operation` to wait up to 55 seconds. A repeated start with the same `idempotencyKey` and arguments returns the same operation, including an already committed one. While an async operation is running, its record has `running: true` and `fb_status.pendingOperation.inProgress` is true; other mutations fail with `OPERATION_IN_PROGRESS`, while reads and journal tools still work. When `running` becomes false, a non-terminal phase (`unknown` or `applied`) needs the recovery flow.
 
 ## My Filters
 

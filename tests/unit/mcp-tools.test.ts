@@ -10,6 +10,7 @@ const expectedTools = [
   "fb_edit_rules",
   "fb_export_all",
   "fb_get_entry",
+  "fb_get_operation",
   "fb_get_rule",
   "fb_list_entries",
   "fb_list_operations",
@@ -28,6 +29,7 @@ const expectedTools = [
   "fb_self_test",
   "fb_set_strictness",
   "fb_status",
+  "fb_wait_operation",
 ];
 
 type Call = {method: string; args: unknown[]};
@@ -273,6 +275,89 @@ test("journaled state mutations forward idempotency keys", async () => {
       byMethod("myFiltersLoad")?.args[3] && (byMethod("myFiltersLoad")!.args[3] as {idempotencyKey: string}).idempotencyKey,
       "cloud-load-key",
     );
+  });
+});
+
+test("async mutation tools start background operations", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const requests = [
+      {
+        name: "fb_load_state",
+        arguments: {path: "state/x.filterBladeSaveFile", expectedRevision: "sha256:test", async: true},
+      },
+      {
+        name: "fb_revert",
+        arguments: {snapshotId: "snap-1", expectedRevision: "sha256:test", async: true},
+      },
+      {
+        name: "fb_export_all",
+        arguments: {outDir: "exports", name: "Demo", async: true},
+      },
+      {
+        name: "fb_my_filters_load",
+        arguments: {
+          saveStateName: "saved-1",
+          expectedRevision: "sha256:test",
+          expectedIterationCount: 0,
+          async: true,
+        },
+      },
+    ];
+    for (const request of requests) {
+      const result = await client.callTool(request);
+      assert.equal((result as {isError?: boolean}).isError, undefined);
+    }
+    for (const method of ["startLoadState", "startRevert", "startExportAll", "startMyFiltersLoad"]) {
+      assert.ok(calls.some((call) => call.method === method), `missing ${method}`);
+    }
+    assert.deepEqual(calls.find((call) => call.method === "startLoadState")?.args[0], "state/x.filterBladeSaveFile");
+    assert.deepEqual(calls.find((call) => call.method === "startLoadState")?.args[1], "sha256:test");
+    assert.deepEqual(calls.find((call) => call.method === "startRevert")?.args[0], "snap-1");
+    assert.deepEqual(calls.find((call) => call.method === "startExportAll")?.args[0], {
+      outDir: "exports",
+      name: "Demo",
+    });
+    assert.deepEqual(calls.find((call) => call.method === "startMyFiltersLoad")?.args[0], "saved-1");
+    assert.deepEqual(calls.find((call) => call.method === "startMyFiltersLoad")?.args[2], 0);
+    assert.equal(calls.some((call) => call.method === "loadState"), false);
+    assert.equal(calls.some((call) => call.method === "revert"), false);
+    assert.equal(calls.some((call) => call.method === "exportAll"), false);
+    assert.equal(calls.some((call) => call.method === "myFiltersLoad"), false);
+  });
+});
+
+test("operation tools read and wait by opId", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    await client.callTool({name: "fb_get_operation", arguments: {opId: "op-1"}});
+    await client.callTool({
+      name: "fb_wait_operation",
+      arguments: {opId: "op-1", timeoutMs: 100, pollMs: 50},
+    });
+    assert.deepEqual(calls.find((call) => call.method === "getOperation")?.args, ["op-1"]);
+    assert.deepEqual(calls.find((call) => call.method === "waitOperation")?.args, ["op-1", 100, 50]);
+  });
+});
+
+test("fb_wait_operation does not block journal reads", async () => {
+  const {session} = fakeSession();
+  (session as unknown as {waitOperation: (opId: string) => Promise<unknown>}).waitOperation = async (opId) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return {opId, phase: "unknown", running: false};
+  };
+  await withClient(session, async (client) => {
+    const waiting = client.callTool({
+      name: "fb_wait_operation",
+      arguments: {opId: "op-1", timeoutMs: 1_000},
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const started = Date.now();
+    const read = await client.callTool({name: "fb_get_operation", arguments: {opId: "op-1"}});
+    const elapsed = Date.now() - started;
+    assert.equal((read as {isError?: boolean}).isError, undefined);
+    assert.ok(elapsed < 200, `fb_get_operation was blocked for ${elapsed}ms`);
+    await waiting;
   });
 });
 

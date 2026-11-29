@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp, rm} from "node:fs/promises";
+import {mkdtemp, readdir, rm, writeFile} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {OperationJournal} from "../../src/state/operationJournal.js";
@@ -235,6 +235,28 @@ test("OperationJournal does not infer a cloud-only outcome from an unchanged rev
   });
 });
 
+test("OperationJournal reports a corrupt record as a read failure", async () => {
+  await withRoot(async (root) => {
+    const journal = new OperationJournal(root);
+    const operation = await journal.begin({
+      tool: "fb_load_state",
+      requestHash: "req-read",
+      expectedRevision: "sha256:a",
+      preRevision: "sha256:a",
+    });
+    assert.equal((await journal.get(operation.record.opId))?.opId, operation.record.opId);
+    assert.equal(await journal.get("missing-op"), null);
+
+    const dir = path.join(root, "state", "operations");
+    const name = (await readdir(dir)).find((candidate) =>
+      candidate.endsWith(`-${operation.record.opId}.json`),
+    );
+    assert.ok(name);
+    await writeFile(path.join(dir, name), "{", "utf8");
+    await assert.rejects(() => journal.get(operation.record.opId), /OPERATION_READ_FAILED/);
+  });
+});
+
 test("OperationJournal refuses to replay a failed key with a different request", async () => {
   await withRoot(async (root) => {
     const journal = new OperationJournal(root);
@@ -258,3 +280,4 @@ test("OperationJournal refuses to replay a failed key with a different request",
     );
   });
 });
+

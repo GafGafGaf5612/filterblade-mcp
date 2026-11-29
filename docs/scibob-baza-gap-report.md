@@ -192,7 +192,17 @@ only flat catalog rules and cannot list sections, move a rule, or change priorit
   checked. An already-`unknown` record is never auto-resolved by a later revision.
 - `fb_self_test` is a maintenance path that restores its own pre-test state and is not journaled
   as a single operation; run it alone.
-- Deferred to S0b3/S0c: async load/export jobs and dry-run on an isolated clone.
+- S0b3: `fb_load_state`, `fb_revert`, `fb_export_all`, and `fb_my_filters_load` accept
+  `async: true`. The tool returns `{operationId, tool, reused}` as soon as the journal record
+  exists; `fb_get_operation` and `fb_wait_operation` read progress without the browser. A repeated
+  start with the same key and payload returns the same operation, including a committed one.
+- While an async operation is owned by this server, it holds the mutation lock: `fb_self_test`,
+  `fb_save_state`, `fb_open`, and every other mutation refuse with `OPERATION_IN_PROGRESS`.
+  `fb_status.pendingOperation.inProgress` and `operation.running` distinguish a live task from a
+  stale record. `fb_recover_operation` refuses a live op, and non-active open records fall through
+  to the normal reconcile/recovery path. `fb_wait_operation` reads the journal outside the tool
+  queue.
+- Deferred to S0c: dry-run on an isolated clone.
 
 ### B2-D3 proposed
 

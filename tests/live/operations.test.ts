@@ -27,7 +27,7 @@ test("live operation journal", {skip: !live}, async (t) => {
       const input = {
         expectedRevision: before.revision,
         dryRun: true,
-        idempotencyKey: "live-s0a-1",
+        idempotencyKey: `live-s0a-${Date.now()}`,
         edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(7, 8, 9)"}}],
       };
       const first = await session.editRules(input);
@@ -46,6 +46,26 @@ test("live operation journal", {skip: !live}, async (t) => {
       assert.equal(status.recoveryRequired, false);
       const reconciliation = await session.reconcileOperations();
       assert.deepEqual(reconciliation.open, []);
+    });
+    await t.test("starts and waits for an async load", async () => {
+      const before = await session.status();
+      const key = `live-s0b3-${Date.now()}`;
+      const started = await session.startLoadState(FIXTURE, before.revision, {
+        allowBaseMismatch: true,
+        idempotencyKey: key,
+      });
+      assert.equal(started.reused, false);
+      assert.match(started.operationId, /^[0-9a-f-]{36}$/);
+      const done = await session.waitOperation(started.operationId, 50_000, 100);
+      assert.equal(done.phase, "committed");
+      assert.equal(done.running, false);
+      assert.ok(done.result && typeof done.result === "object");
+      const replay = await session.startLoadState(FIXTURE, before.revision, {
+        allowBaseMismatch: true,
+        idempotencyKey: key,
+      });
+      assert.equal(replay.operationId, started.operationId);
+      assert.equal(replay.reused, true);
     });
   } finally {
     cdp.close();
