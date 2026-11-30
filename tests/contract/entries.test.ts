@@ -59,7 +59,7 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
       assert.deepEqual(custom.sound, {ident: "PlayAlertSound", id: "6", volume: 154});
       assert.deepEqual(custom.effect, {color: "Red", temp: false});
       assert.deepEqual(custom.minimap, {size: 0, color: "Red", shape: "Star"});
-      assert.ok((custom.capabilities as string[]).includes("sound"));
+      assert.deepEqual(custom.capabilities, ["read"]);
       const hidden = result.entries.find((entry) => entry.entryId === "?CustomRuleB");
       assert.ok(hidden);
       assert.equal(hidden.showHide, "Hide");
@@ -115,6 +115,12 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
       const second = await session.listEntries({limit: 2, cursor: first.nextCursor!});
       assert.equal(second.entries.length, 2);
       assert.notEqual(second.entries[0]?.entryId, first.entries[0]?.entryId);
+
+      const styled = await session.listEntries({styleCombo: "style_1", limit: 100});
+      assert.deepEqual(styled.entries.map((entry) => entry.entryId), ["?CustomRuleA"]);
+      const anyStyle = await session.listEntries({hasStyleCombo: true, limit: 100});
+      assert.ok(anyStyle.entries.some((entry) => entry.entryId === "?CustomRuleA"));
+      assert.ok(anyStyle.entries.every((entry) => entry.styleCombo != null));
 
       const before = await session.status();
       await session.editRules({

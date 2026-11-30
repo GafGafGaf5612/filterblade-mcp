@@ -10,18 +10,19 @@ The agent edits the same working state you can open and tune by hand in FilterBl
 - Agent skill: `skill/SKILL.md`, installed for OpenCode at `.opencode/skills/poe2-lootfilter/SKILL.md`
 - Troubleshooting: `docs/troubleshooting.md`
 
-## Stage A scope
+## Implemented scope
 
-Stage A is the foundation: status, rule catalog, colors, font size, Show/Hide, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, and explicit My Filters list/load/save/delete.
+Implemented: the Stage A foundation plus B2 catalog appearance writes. That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 25 tools.
 
-Not in Stage A: sounds, effects, minimap icons, DisableDropSound, global styles, tier lists, custom rules and conditions, PoE1. Those are later stages; the agent must not pretend they work.
+Not implemented: Stage C tier lists and base-tier mapping, and Stage D custom-rule conditions, sections, and ordering. Full catalog writes remain limited to catalog rules; custom, tier, section, filler, and comment entries are read-only. Do not claim those stages work.
 
-## Verified live (2026-11-29)
+## Verified live (2026-11-30)
 
 - FilterBlade app `1.1.6997`; the golden fixture uses filter `0.10.4a.2026.333.13`, option file version not exposed (`unknown`).
 - Chrome `158.0.8127.88` on the dedicated profile.
 - Golden export: all seven strictness files matched the SHA-256 reference byte-for-byte.
 - Edit round-trip: a `Uniques Tier 1` text-color edit survived save, load, and export.
+- B2 appearance round-trip: positional sound, effect, minimap, and `DisableDropSound` were applied and cleared with `null`; a style combo was set and cleared non-dry, then restored on `Uniques Tier 1`; the live `scibob baza` content was restored to fixpoint `sha256:c3063374...bcc5` with no open operations.
 - `fb_self_test`: passed and recorded fingerprint `sha256:752dfeb2299fab73f2453f218afd4ee43b3ee9f19f86be326c365e562b5c2ec9`.
 - My Filters live read/load passed with the logged-in profile; create/update/delete remain covered by the fake-app contract suite.
 
@@ -32,9 +33,10 @@ Known limitations:
 - If Chrome is closed or restarted, restart/reconnect the MCP server; automatic CDP reconnection is future hardening.
 - The structural locator fallback is not wired into the bridge; `selfCheck` verifies the exact internal names and method order instead.
 - Live tests leave the golden fixture loaded in the tab. Load your own filter afterwards.
-- `Disable` is accepted by the schema but Stage A is validated only for Show/Hide.
+- `visibility: "Disable"` is accepted by the schema but is not validated live; prefer Show/Hide.
+- To change an individual appearance property on a rule that uses a style combo, include `styleCombo: null` in the same edit to detach it first.
 - My Filters is explicit cloud storage; it never syncs automatically and needs a manual login.
-- Stage B–D (appearance, tier lists, custom rules) are separate plans.
+- Stage C–D (tier lists, BTM, custom rules) are separate plans.
 
 ## Requirements
 
@@ -120,16 +122,19 @@ The server does not install files into the game folder automatically.
 
 ## MCP tools
 
+The server registers 25 tools.
+
 | Tool | Purpose |
 |---|---|
 | `fb_status` | Browser, login, filter, strictness, revision, checkpoint, unsaved state, at-risk rules |
 | `fb_open` | Focus the page and re-inject the bridge; optionally open a rule |
-| `fb_list_entries` | Read all entry kinds with stable ids, appearance, section, style subscription, and revision-bound cursors |
-| `fb_get_entry` | Read one entry by stable `entryId`, including conditions and raw text |
+| `fb_list_entries` | Read all entry kinds with stable ids, appearance, section, style combo, and revision-bound cursors |
+| `fb_get_entry` | Read one entry by stable `entryId`, including conditions, appearance, and raw text |
 | `fb_resolve_entry` | Resolve a display name to all matching `entryId` candidates without choosing one |
+| `fb_list_appearance_options` | Valid sound types/ids, community sounds, effect colors, minimap sizes/colors/shapes, and style combo ids |
 | `fb_list_rules` | Search and page through catalog rules with activity and style |
 | `fb_get_rule` | Conditions, effective style, delta flag, raw entry for a catalog rule |
-| `fb_edit_rules` | Batch color, font-size, and Show/Hide edits; supports `dryRun` |
+| `fb_edit_rules` | Batch colors, font size, visibility, sound, effect, minimap, `DisableDropSound`, and style combo; target `id` or `entryId` (string or number); one edit per rule; `null` clears; supports `dryRun` |
 | `fb_diff` | Structured and text diff against the last mutation base or a snapshot |
 | `fb_save_state` | Write and verify the local checkpoint |
 | `fb_load_state` | Load a local save file with revision and base-version checks; `async: true` returns an operation id |
@@ -152,6 +157,9 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 ## Example prompts
 
 - "Make Tier 1 uniques gold, show me the diff, save, and export all strictnesses."
+- "Give Tier 1 uniques a white beam, a small circle minimap icon, and alert sound 6 at volume 154."
+- "Clear the drop-sound override on Tier 1 uniques."
+- "Detach the style combo from Tier 1 uniques, then set its text color to gold."
 - "Hide Tier 3 uniques."
 - "Set the font size of the currency rules to 40."
 - "What changed since the last edit?"
@@ -175,6 +183,11 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 - `POSTCONDITION_FAILED` means the rollback already happened. Do not retry; inspect the diff.
 - `EDIT_FAILED` or `ROLLBACK_FAILED` means a batch failed while applying; the page is either restored or explicitly marked as not restored. Do not retry until the state is re-read.
 - `RULE_INACTIVE` means the rule is inactive at the current strictness. Switch strictness or explicitly opt in with `allowInactive`; FilterBlade may drop the change on reload otherwise.
+- `STYLE_COMBO_ACTIVE` means the rule is subscribed to a style combo. Add `styleCombo: null` to the same edit to detach it before changing individual appearance properties. A non-null `styleCombo` cannot be combined with individual appearance fields (`STYLE_COMBO_CONFLICT`), and an unknown id returns `STYLE_COMBO_NOT_FOUND`.
+- `DUPLICATE_TARGET` means the batch edits the same rule twice. Combine the fields into one edit object; batches are one edit per rule.
+- `APPEARANCE_VALUE_INVALID` means a sound id, effect color, minimap size/color/shape, or other appearance value is not in the live option tables. Call `fb_list_appearance_options` and use one of its values. Control characters are rejected. `APPEARANCE_OPTIONS_UNAVAILABLE` means the page is missing a required option table; run `fb_self_test` and do not guess values.
+- `RULE_NOT_EDITABLE` means the target `entryId` is not a catalog rule; custom, tier, section, filler, and comment entries are read-only until Stage D. `RULE_MISMATCH` means `id` and `entryId` refer to different rules.
+- Appearance writes use the same revision, pre-snapshot, postcondition, and rollback path as colors. `null` clears an override or detaches a combo. Use `fb_list_appearance_options` for valid sound ids, effect colors, minimap values, and combo ids instead of guessing; the server validates them before applying.
 - `APP_CHANGED_UNVERIFIED` means the page fingerprint is not in the verified list. The fingerprint covers the FilterBlade app build and appearance-ident table, not the currently loaded filter, so switching filters does not invalidate it. Read-only tools still work; run `fb_self_test` before mutating.
 - `STATE_BASE_MISMATCH` means the save file belongs to another filter version. Do not pass `allowBaseMismatch` without the user's consent.
 - One MCP server per project/browser: `.data/filterblade-mcp.lock` holds the pid and is reclaimed when the pid is dead.
@@ -217,7 +230,7 @@ Live tests attach to the Chrome DevTools port from `fb_status` (default 9222 if 
 $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<port from fb_status>"; npm.cmd run test:live
 ```
 
-They load the golden fixture into the live tab, run the golden export, one color edit round-trip, and `selfTest`; the self-test restores the pre-test state when possible.
+`tests/live/golden.test.ts` loads the golden fixture into the live tab, runs the golden export, one color edit round-trip, and `selfTest`. `tests/live/appearance.test.ts` applies, clears, and re-checks sound/effect/minimap/`DisableDropSound`, then sets and clears a style combo on `Uniques Tier 1` in the currently loaded filter before restoring the original content. Both restore the pre-test state when possible.
 
 Optional live My Filters smoke test:
 

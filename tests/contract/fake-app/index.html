@@ -15,7 +15,8 @@
       ShowHide: config.showHide ?? "Show",
       MinimapIcon: config.minimap ?? null,
       PlayEffect: config.effect ?? null,
-      DisableDropSound: config.disableDropSound ?? null
+      DisableDropSound: config.disableDropSound ?? null,
+      UsedEntryStyleCombi: config.styleCombo ?? null
     };
     const initial = JSON.parse(JSON.stringify(values));
     return {
@@ -356,6 +357,15 @@
     "PlayAlertSound", "ShowHide", "MinimapIcon", "PlayEffect",
     "DisableDropSound", "UsedEntryStyleCombi"
   ];
+  VisualEditor.soundID = ["1", "2", "3", "4", "5", "6"];
+  VisualEditor.soundList = ["1", "2", "3", "4", "5", "6"];
+  VisualEditor.soundTypes = ["PlayAlertSound", "PlayAlertSoundPositional", "CustomAlertSound", "CommunitySound"];
+  VisualEditor.soundTypeNames = ["Normal", "Positional", "Custom", "Game & Community Sounds"];
+  VisualEditor.communitySounds = ["Maven_ah1.ogg", "Maven_yes1.ogg"];
+  VisualEditor.beamColors = ["Red", "Green", "Blue", "White", "Yellow"];
+  VisualEditor.mapIconSizes = [[0, "large"], [1, "medium"], [2, "small"]];
+  VisualEditor.mapIconColors = ["Blue", "Green", "Red", "White", "Yellow"];
+  VisualEditor.mapIconShapes = ["Circle", "Diamond", "Star", "Cross"];
 
   window.gFilterBlade = {
     isLoaded: true,
@@ -363,7 +373,17 @@
     filterData: {
       filterEntries: [...entries, ...customEntries],
       filterEntryStyles: {
-        getStyleByEntry: function (entry) { return entry && entry.__styleCombo ? {id: entry.__styleCombo} : null; }
+        styleToDetails: {
+          style_1: {id: "style_1", entryCategory: "test", entryName: "Test Style", styleDescription: "test combo", isValid: true},
+          gold_pilehuge: {id: "gold_pilehuge", entryCategory: "gold", entryName: "pilehuge", styleDescription: "", isValid: true}
+        },
+        isStyleExisting: function (id) {
+          return Object.prototype.hasOwnProperty.call(this.styleToDetails, id);
+        },
+        getStyleByEntry: function (entry) {
+          const id = entry && entry.getDynamicValue ? entry.getDynamicValue("UsedEntryStyleCombi") : null;
+          return id ? {id} : null;
+        }
       },
       compileFullText: function () {
         return "FILTER " + window.__testState.strictness + "\n" + entries.map((entry) => entry.compileFullText()).join("\n");

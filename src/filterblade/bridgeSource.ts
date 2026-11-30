@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 17;
-export const BRIDGE_GLOBAL = "__fbBridge_v17";
+export const BRIDGE_VERSION = 19;
+export const BRIDGE_GLOBAL = "__fbBridge_v19";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -182,13 +182,171 @@ export const BRIDGE_SOURCE = String.raw`
   }
 
   function capabilitiesOf(kind) {
-    if (kind === "catalog" || kind === "custom" || kind === "tier") {
+    if (kind === "catalog") {
       return [
         "style.textColor", "style.borderColor", "style.backgroundColor", "style.fontSize",
         "visibility", "sound", "effect", "minimap", "disableDropSound", "styleCombo"
       ];
     }
     return ["read"];
+  }
+
+  const SOUND_IDENTS = [
+    "PlayAlertSound",
+    "PlayAlertSoundPositional",
+    "CustomAlertSound",
+    "CommunitySound"
+  ];
+  const APPEARANCE_PROPERTIES = [
+    "textColor", "borderColor", "backgroundColor", "fontSize",
+    "sound", "effect", "minimap", "disableDropSound", "styleCombo"
+  ];
+  const INDIVIDUAL_APPEARANCE = APPEARANCE_PROPERTIES.filter((property) => property !== "styleCombo");
+
+  function own(object, key) {
+    return object != null && Object.prototype.hasOwnProperty.call(object, key);
+  }
+
+  function styleComboExists(id) {
+    const styles = app() && app().filterData ? app().filterData.filterEntryStyles : null;
+    if (!styles || !styles.styleToDetails || !own(styles.styleToDetails, String(id))) return false;
+    const detail = styles.styleToDetails[String(id)];
+    return detail == null || detail.isValid !== false;
+  }
+
+  function soundOf(entry) {
+    for (const ident of SOUND_IDENTS) {
+      const sound = normalizeSound(safeDynamic(entry, ident));
+      if (sound) return sound;
+    }
+    return null;
+  }
+
+  function appearanceList(name) {
+    if (typeof VisualEditor === "undefined" || !Array.isArray(VisualEditor[name])) return null;
+    return VisualEditor[name];
+  }
+
+  function appearanceStringSet(name) {
+    const list = appearanceList(name);
+    if (!list) return null;
+    return new Set(list.map((entry) => String(entry)));
+  }
+
+  function hasControlCharacters(value) {
+    return /[\u0000-\u001f\u007f]/.test(String(value));
+  }
+
+  function appearanceValueError(field, value) {
+    return {code: "APPEARANCE_VALUE_INVALID", details: {field, value: String(value)}};
+  }
+
+  function validateAppearanceStyle(style) {
+    if (!style) return null;
+    if (own(style, "sound") && style.sound != null) {
+      const sound = style.sound;
+      if (!SOUND_IDENTS.includes(sound.ident)) return appearanceValueError("sound.ident", sound.ident);
+      const id = String(sound.id);
+      if (id === "" || hasControlCharacters(id)) return appearanceValueError("sound.id", id);
+      const volume = Number(sound.volume);
+      if (!Number.isFinite(volume) || volume < 0 || volume > 300) {
+        return appearanceValueError("sound.volume", volume);
+      }
+      if (sound.ident === "PlayAlertSound" || sound.ident === "PlayAlertSoundPositional") {
+        const ids = appearanceStringSet("soundID");
+        if (!ids) return {code: "APPEARANCE_OPTIONS_UNAVAILABLE", details: {field: "soundID"}};
+        if (!ids.has(id)) return appearanceValueError("sound.id", id);
+      } else if (sound.ident === "CommunitySound") {
+        const names = appearanceStringSet("communitySounds");
+        if (!names) return {code: "APPEARANCE_OPTIONS_UNAVAILABLE", details: {field: "communitySounds"}};
+        if (!names.has(id)) return appearanceValueError("sound.id", id);
+      }
+    }
+    if (own(style, "effect") && style.effect != null) {
+      const color = String(style.effect.color);
+      if (color === "" || hasControlCharacters(color)) return appearanceValueError("effect.color", color);
+      const colors = appearanceStringSet("beamColors");
+      if (!colors) return {code: "APPEARANCE_OPTIONS_UNAVAILABLE", details: {field: "beamColors"}};
+      if (!colors.has(color)) return appearanceValueError("effect.color", color);
+    }
+    if (own(style, "minimap") && style.minimap != null) {
+      const size = String(style.minimap.size);
+      const color = String(style.minimap.color);
+      const shape = String(style.minimap.shape);
+      const sizes = appearanceList("mapIconSizes");
+      if (!sizes) return {code: "APPEARANCE_OPTIONS_UNAVAILABLE", details: {field: "mapIconSizes"}};
+      if (!sizes.some((entry) => String(entry[0]) === size)) return appearanceValueError("minimap.size", size);
+      const colors = appearanceStringSet("mapIconColors");
+      if (!colors) return {code: "APPEARANCE_OPTIONS_UNAVAILABLE", details: {field: "mapIconColors"}};
+      if (!colors.has(color)) return appearanceValueError("minimap.color", color);
+      const shapes = appearanceStringSet("mapIconShapes");
+      if (!shapes) return {code: "APPEARANCE_OPTIONS_UNAVAILABLE", details: {field: "mapIconShapes"}};
+      if (!shapes.has(shape)) return appearanceValueError("minimap.shape", shape);
+    }
+    return null;
+  }
+
+  function normalizeSoundInput(sound) {
+    if (sound == null) return null;
+    return [String(sound.ident), [String(sound.id), Number(sound.volume)]];
+  }
+
+  function normalizeEffectInput(effect) {
+    if (effect == null) return null;
+    return effect.temp ? [String(effect.color), "Temp"] : [String(effect.color)];
+  }
+
+  function normalizeMinimapInput(minimap) {
+    if (minimap == null) return null;
+    return [String(minimap.size), String(minimap.color), String(minimap.shape)];
+  }
+
+  function resolveEditTarget(f, edit) {
+    const optionsMap = f && f.loggedGlobals ? f.loggedGlobals.OptionBasedItems : null;
+    if (!optionsMap || typeof FilterSearch === "undefined") {
+      return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+    }
+    if (edit == null || (edit.id == null && edit.entryId == null)) {
+      return {error: {code: "EDIT_TARGET_REQUIRED"}};
+    }
+    let key = edit.id != null ? String(edit.id) : null;
+    let item = key != null ? optionsMap[key] : null;
+    let entry = item ? FilterSearch.getEntryByItem_Default(item) : null;
+    if (key != null && (!item || !entry)) {
+      return {error: {code: "RULE_NOT_FOUND", details: {id: key}}};
+    }
+    if (edit.entryId != null && entry == null) {
+      const entryId = String(edit.entryId);
+      for (const candidateKey of Object.keys(optionsMap)) {
+        const candidateItem = optionsMap[candidateKey];
+        const candidateEntry = FilterSearch.getEntryByItem_Default(candidateItem);
+        if (candidateEntry && String(candidateEntry.entryId) === entryId) {
+          key = candidateKey;
+          item = candidateItem;
+          entry = candidateEntry;
+          break;
+        }
+      }
+      if (!entry) {
+        const all = f.filterData && Array.isArray(f.filterData.filterEntries)
+          ? f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === entryId)
+          : null;
+        if (!all) return {error: {code: "ENTRY_NOT_FOUND", details: {entryId}}};
+        return {error: {code: "RULE_NOT_EDITABLE", details: {entryId, kind: entryKind(all)}}};
+      }
+    }
+    if (edit.entryId != null && String(entry.entryId) !== String(edit.entryId)) {
+      return {
+        error: {
+          code: "RULE_MISMATCH",
+          details: {id: key, entryId: edit.entryId, actualEntryId: String(entry.entryId)}
+        }
+      };
+    }
+    if (key == null) key = String(entry.entryId);
+    const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
+    const names = [key, tag, item.utilStats && item.utilStats.cName].filter(Boolean).map(String);
+    return {edit, key, item, entry, tag, names};
   }
 
   function entrySummary(entry, order, deltas, sections) {
@@ -220,7 +378,7 @@ export const BRIDGE_SOURCE = String.raw`
       showHide: safeDynamic(entry, "ShowHide"),
       style: styleOf(entry),
       styleCombo: styleComboOf(entry),
-      sound: normalizeSound(safeDynamic(entry, "PlayAlertSound")),
+      sound: soundOf(entry),
       effect: normalizeEffect(safeDynamic(entry, "PlayEffect")),
       minimap: normalizeMinimap(safeDynamic(entry, "MinimapIcon")),
       disableDropSound: disableDropSound === true ? true : null,
@@ -339,12 +497,20 @@ export const BRIDGE_SOURCE = String.raw`
   }
 
   function friendlyProperty(ident) {
+    if (ident === "PlayAlertSound" || ident === "PlayAlertSoundPositional" ||
+        ident === "CustomAlertSound" || ident === "CommunitySound") {
+      return "sound";
+    }
     return {
       SetTextColor: "textColor",
       SetBorderColor: "borderColor",
       SetBackgroundColor: "backgroundColor",
       SetFontSize: "fontSize",
-      ShowHide: "visibility"
+      ShowHide: "visibility",
+      MinimapIcon: "minimap",
+      PlayEffect: "effect",
+      DisableDropSound: "disableDropSound",
+      UsedEntryStyleCombi: "styleCombo"
     }[ident] || ident;
   }
 
@@ -455,27 +621,78 @@ export const BRIDGE_SOURCE = String.raw`
       }
 
       const planned = [];
+      const seenTargets = new Set();
       for (const edit of edits) {
-        const {item, entry} = entryFor(edit.id);
-        if (!item || !entry) return {error: {code: "RULE_NOT_FOUND", details: {id: edit.id}}};
-        if (!entry.isActive_ForUser() && !options.allowInactive) {
-          return {error: {code: "RULE_INACTIVE", details: {id: edit.id, reason: entry.getStrictnessInfo()}}};
+        const target = resolveEditTarget(f, edit);
+        if (target.error) return target;
+        const {item, entry, names} = target;
+        const targetId = String(entry.entryId);
+        if (seenTargets.has(targetId)) {
+          return {error: {code: "DUPLICATE_TARGET", details: {entryId: targetId}}};
         }
-        planned.push({edit, item, entry});
+        seenTargets.add(targetId);
+        if (!entry.isActive_ForUser() && !options.allowInactive) {
+          return {error: {code: "RULE_INACTIVE", details: {id: target.key, reason: entry.getStrictnessInfo()}}};
+        }
+        const style = edit.style || null;
+        const styleKeys = style ? Object.keys(style) : [];
+        if (styleKeys.length === 0 && !edit.visibility) {
+          return {error: {code: "EDIT_EMPTY", details: {id: target.key}}};
+        }
+        if (style && style.styleCombo != null) {
+          const individual = INDIVIDUAL_APPEARANCE.filter((key) => own(style, key));
+          if (individual.length > 0) {
+            return {
+              error: {
+                code: "STYLE_COMBO_CONFLICT",
+                details: {id: target.key, fields: individual}
+              }
+            };
+          }
+          if (!styleComboExists(style.styleCombo)) {
+            return {
+              error: {
+                code: "STYLE_COMBO_NOT_FOUND",
+                details: {id: target.key, styleCombo: style.styleCombo}
+              }
+            };
+          }
+        }
+        if (style && !own(style, "styleCombo")) {
+          const individual = INDIVIDUAL_APPEARANCE.filter((key) => own(style, key));
+          const activeCombo = styleComboOf(entry);
+          if (individual.length > 0 && activeCombo != null) {
+            return {
+              error: {
+                code: "STYLE_COMBO_ACTIVE",
+                details: {id: target.key, styleCombo: activeCombo, fields: individual}
+              }
+            };
+          }
+        }
+        const invalidAppearance = validateAppearanceStyle(style);
+        if (invalidAppearance) return {error: invalidAppearance};
+        planned.push({...target, edit, item, entry, names});
       }
 
       const effectiveBefore = new Map();
-      for (const {edit, item, entry} of planned) {
-        const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
+      for (const {entry, names} of planned) {
         const style = styleOf(entry);
         const values = {
           SetTextColor: style.textColor,
           SetBorderColor: style.borderColor,
           SetBackgroundColor: style.backgroundColor,
           SetFontSize: style.fontSize,
-          ShowHide: entry.getDynamicValue("ShowHide")
+          ShowHide: safeDynamic(entry, "ShowHide"),
+          PlayAlertSound: safeDynamic(entry, "PlayAlertSound"),
+          PlayAlertSoundPositional: safeDynamic(entry, "PlayAlertSoundPositional"),
+          CustomAlertSound: safeDynamic(entry, "CustomAlertSound"),
+          CommunitySound: safeDynamic(entry, "CommunitySound"),
+          PlayEffect: safeDynamic(entry, "PlayEffect"),
+          MinimapIcon: safeDynamic(entry, "MinimapIcon"),
+          DisableDropSound: safeDynamic(entry, "DisableDropSound"),
+          UsedEntryStyleCombi: styleComboOf(entry)
         };
-        const names = [edit.id, tag, item.utilStats && item.utilStats.cName].filter(Boolean);
         for (const name of names) {
           for (const [ident, value] of Object.entries(values)) {
             effectiveBefore.set(name + "|" + ident, value);
@@ -484,35 +701,62 @@ export const BRIDGE_SOURCE = String.raw`
       }
 
       const allowed = new Set();
+      const allow = (names, properties) => {
+        for (const name of names) {
+          for (const property of properties) allowed.add(name + "|" + property);
+        }
+      };
       try {
-        for (const {edit, item, entry} of planned) {
-          const tag = item.utilStats && item.utilStats.itemTag ? item.utilStats.itemTag.value : "";
+        for (const {edit, item, entry, names} of planned) {
+          const style = edit.style || null;
           const ve = new VisualEditor(entry, [item], "");
           ve.getValuesFromFilterEntry();
-          if (edit.style && edit.style.textColor) {
-            await ve.set_Value(0, normalizeColor(edit.style.textColor));
-            allowed.add(edit.id + "|textColor");
-            allowed.add(tag + "|textColor");
-          }
-          if (edit.style && edit.style.borderColor) {
-            await ve.set_Value(1, normalizeColor(edit.style.borderColor));
-            allowed.add(edit.id + "|borderColor");
-            allowed.add(tag + "|borderColor");
-          }
-          if (edit.style && edit.style.backgroundColor) {
-            await ve.set_Value(2, normalizeColor(edit.style.backgroundColor));
-            allowed.add(edit.id + "|backgroundColor");
-            allowed.add(tag + "|backgroundColor");
-          }
-          if (edit.style && edit.style.fontSize != null) {
-            await ve.set_Value(3, edit.style.fontSize);
-            allowed.add(edit.id + "|fontSize");
-            allowed.add(tag + "|fontSize");
+          if (style) {
+            if (own(style, "styleCombo") && style.styleCombo != null) {
+              await ve.set_Value(9, String(style.styleCombo));
+              allow(names, APPEARANCE_PROPERTIES);
+            } else {
+              if (own(style, "styleCombo")) {
+                await ve.set_Value(9, null);
+                allow(names, APPEARANCE_PROPERTIES);
+              }
+              if (own(style, "textColor")) {
+                await ve.set_Value(0, style.textColor == null ? null : normalizeColor(style.textColor));
+                allow(names, ["textColor"]);
+              }
+              if (own(style, "borderColor")) {
+                await ve.set_Value(1, style.borderColor == null ? null : normalizeColor(style.borderColor));
+                allow(names, ["borderColor"]);
+              }
+              if (own(style, "backgroundColor")) {
+                await ve.set_Value(2, style.backgroundColor == null ? null : normalizeColor(style.backgroundColor));
+                allow(names, ["backgroundColor"]);
+              }
+              if (own(style, "fontSize")) {
+                await ve.set_Value(3, style.fontSize == null ? null : style.fontSize);
+                allow(names, ["fontSize"]);
+              }
+              if (own(style, "sound")) {
+                await ve.set_Value(4, normalizeSoundInput(style.sound));
+                allow(names, ["sound"]);
+              }
+              if (own(style, "effect")) {
+                await ve.set_Value(7, normalizeEffectInput(style.effect));
+                allow(names, ["effect"]);
+              }
+              if (own(style, "minimap")) {
+                await ve.set_Value(6, normalizeMinimapInput(style.minimap));
+                allow(names, ["minimap"]);
+              }
+              if (own(style, "disableDropSound")) {
+                await ve.set_Value(8, style.disableDropSound == null ? null : style.disableDropSound === true);
+                allow(names, ["disableDropSound"]);
+              }
+            }
           }
           if (edit.visibility) {
             await ve.set_Value(5, edit.visibility);
-            allowed.add(edit.id + "|visibility");
-            allowed.add(tag + "|visibility");
+            allow(names, ["visibility"]);
           }
         }
       } catch (error) {
@@ -625,6 +869,77 @@ export const BRIDGE_SOURCE = String.raw`
         raw = "";
       }
       return {...summary, revision, conditions: entryConditions(entry), raw};
+    },
+
+    async appearanceOptions() {
+      const f = app();
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      if (typeof VisualEditor === "undefined") {
+        return {error: {code: "APPEARANCE_OPTIONS_UNAVAILABLE", details: {missing: ["VisualEditor"]}}};
+      }
+      const save = f.changeStorage.getAutoSave();
+      const styles = f.filterData && f.filterData.filterEntryStyles ? f.filterData.filterEntryStyles : null;
+      const details = styles && styles.styleToDetails ? styles.styleToDetails : {};
+      const styleCombos = Object.keys(details)
+        .filter((id) => !details[id] || details[id].isValid !== false)
+        .map((id) => {
+          const detail = details[id] || {};
+          return {
+            id: String(id),
+            category: detail.entryCategory == null ? null : String(detail.entryCategory),
+            name: detail.entryName == null ? null : String(detail.entryName),
+            description: detail.styleDescription == null || detail.styleDescription === ""
+              ? null
+              : String(detail.styleDescription)
+          };
+        })
+        .sort((left, right) =>
+          String(left.category ?? "").localeCompare(String(right.category ?? "")) ||
+          String(left.name ?? "").localeCompare(String(right.name ?? "")) ||
+          left.id.localeCompare(right.id),
+        );
+      const soundTypes = appearanceList("soundTypes") ?? [];
+      const soundTypeNames = appearanceList("soundTypeNames") ?? [];
+      const soundIds = appearanceList("soundID") ?? [];
+      const soundNames = appearanceList("soundList") ?? [];
+      const communitySounds = appearanceStringSet("communitySounds");
+      const effectColors = appearanceStringSet("beamColors");
+      const sizes = appearanceList("mapIconSizes");
+      const mapIconColors = appearanceStringSet("mapIconColors");
+      const mapIconShapes = appearanceStringSet("mapIconShapes");
+      const missing = [];
+      if (soundTypes.length === 0) missing.push("soundTypes");
+      if (soundIds.length === 0) missing.push("soundID");
+      if (!communitySounds || communitySounds.size === 0) missing.push("communitySounds");
+      if (!effectColors || effectColors.size === 0) missing.push("beamColors");
+      if (!sizes || sizes.length === 0) missing.push("mapIconSizes");
+      if (!mapIconColors || mapIconColors.size === 0) missing.push("mapIconColors");
+      if (!mapIconShapes || mapIconShapes.size === 0) missing.push("mapIconShapes");
+      if (missing.length > 0) {
+        return {error: {code: "APPEARANCE_OPTIONS_UNAVAILABLE", details: {missing}}};
+      }
+      return {
+        revision: await sha256(canonicalJson(save)),
+        soundTypes: soundTypes.map((ident, index) => ({
+          ident: String(ident),
+          name: String(soundTypeNames[index] ?? ident)
+        })),
+        sounds: soundIds.map((id, index) => ({
+          id: String(id),
+          name: String(soundNames[index] ?? id)
+        })),
+        communitySounds: Array.from(communitySounds).map(String),
+        effectColors: Array.from(effectColors).map(String),
+        minimap: {
+          sizes: sizes.map((entry) => ({
+            value: Number(entry[0]),
+            label: String(entry[1] ?? entry[0])
+          })),
+          colors: Array.from(mapIconColors).map(String),
+          shapes: Array.from(mapIconShapes).map(String)
+        },
+        styleCombos
+      };
     },
 
     listRules(filter) {
@@ -942,6 +1257,14 @@ export const BRIDGE_SOURCE = String.raw`
         if (!VisualEditor.prototype || typeof VisualEditor.prototype.set_Value !== "function") {
           missing.push("VisualEditor.prototype.set_Value");
         }
+        for (const table of [
+          "soundTypes", "soundID", "communitySounds", "beamColors",
+          "mapIconSizes", "mapIconColors", "mapIconShapes"
+        ]) {
+          if (!Array.isArray(VisualEditor[table]) || VisualEditor[table].length === 0) {
+            missing.push("VisualEditor." + table);
+          }
+        }
       }
       if (!f || !f.loggedGlobals || !f.loggedGlobals.OptionBasedItems) {
         missing.push("gFilterBlade.loggedGlobals.OptionBasedItems");
@@ -967,6 +1290,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v17 = bridge;
+  window.__fbBridge_v19 = bridge;
 })();
 `;

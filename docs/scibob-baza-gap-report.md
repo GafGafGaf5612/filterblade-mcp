@@ -1,7 +1,7 @@
 # `scibob baza` gap report
 
-Date: 2026-11-29
-Scope: Stage A MCP against a real 1.6 MB user filter. Stage B1 read-model is implemented; write stages B2-D3 are not.
+Date: 2026-11-30
+Scope: Stage A + B2 MCP against a real 1.6 MB user filter. The B1 read model, S0 journal/async work, and B2 catalog appearance writes are implemented; Stage C-D are not.
 
 ## 1. Filter shape
 
@@ -58,10 +58,9 @@ rules.
 
 ## 3. Stage A coverage gaps
 
-### 3.1 Appearance
+### 3.1 Appearance (closed by B2)
 
-Only `SetTextColor`, `SetBorderColor`, `SetBackgroundColor`, `SetFontSize`, and `ShowHide`
-are editable.
+Stage A could edit only `SetTextColor`, `SetBorderColor`, `SetBackgroundColor`, `SetFontSize`, and `ShowHide`. B2 adds sound, effect, minimap, `DisableDropSound`, and style-combo set/detach, with `null` clears.
 
 | Effective appearance | Catalog entries | Custom/tier entries |
 |---|---:|---:|
@@ -71,33 +70,31 @@ are editable.
 | `DisableDropSound` | 9 | 11 |
 
 The save state contains 432 sound changes, 311 effect changes, 359 minimap changes, and 2
-`DisableDropSound` changes. None are visible or editable through Stage A.
+`DisableDropSound` changes. B2 exposes and edits them for catalog rules.
 
-### 3.2 Stable identity
+### 3.2 Stable identity (closed for catalog rules by B2)
 
-Stage A uses the option-file display name as the rule id. The custom part has 284 conditional
+Stage A used the option-file display name as the rule id. The custom part has 284 conditional
 rules, 49 duplicated names, and 72 entries literally named `Unnamed Custom Rule`. Name-based
-lookup cannot address them. `fb_get_rule("79 A")` and `fb_get_rule("?CUniversalCustomRuleBSduIIh")`
-both return `RULE_NOT_FOUND`.
+lookup cannot address them. B2 accepts a stable catalog `entryId` by scanning the option map,
+rejects a mismatched `id`/`entryId` pair, and returns `RULE_NOT_EDITABLE` for non-catalog
+entries. Custom, tier, section, filler, and comment writes remain Stage D work.
 
-Any Stage B-D tool must accept the stable page `entryId` and treat a name as a convenience
-only when it resolves to exactly one entry.
-
-### 3.3 Style combos
+### 3.3 Style combos (closed by B2)
 
 - 92 style definitions exist.
 - 256 entries are subscribed to a style combo.
 - 225 save-state changes clear `UsedEntryStyleCombi`; most customized rules are detached.
 
-Stage A never exposes `UsedEntryStyleCombi`. Editing colors on a subscribed rule may be
-overwritten when the style is reapplied. Stage B needs `styleCombo` in rule details and an
-explicit detach option.
+B2 exposes `styleCombo` in the read model, validates combo ids, sets or detaches them, and
+refuses individual appearance edits on a subscribed rule with `STYLE_COMBO_ACTIVE` unless the
+same edit includes `styleCombo: null`.
 
-### 3.4 Clearing overrides
+### 3.4 Clearing overrides (closed by B2)
 
 Colors can be `false`/`null` ("inherit"), not only an RGB string. Counts in this filter:
-47 `SetTextColor`, 60 `SetBorderColor`, 25 `SetBackgroundColor` false values. Stage A cannot
-clear an override because its schema accepts only a color string.
+47 `SetTextColor`, 60 `SetBorderColor`, 25 `SetBackgroundColor` false values. B2 accepts
+`null` for colors, font size, sound, effect, minimap, `DisableDropSound`, and `styleCombo`.
 
 ### 3.5 Custom rules
 
@@ -164,8 +161,7 @@ only flat catalog rules and cannot list sections, move a rule, or change priorit
 - `fb_resolve_entry` returns every name match and marks duplicates as ambiguous.
 - The Node catalog caches summaries per revision; cursors are revision-bound and return
   `CURSOR_STALE` after a manual edit.
-- Writes remain Stage A only (text/border/background color, font size, Show/Hide on catalog
-  rules).
+- B2 adds writes for catalog rules by `id` or stable `entryId`; non-catalog entries stay read-only.
 
 ### S0a implemented: operation journal and idempotency
 
@@ -204,9 +200,38 @@ only flat catalog rules and cannot list sections, move a rule, or change priorit
   queue.
 - Deferred to S0c: dry-run on an isolated clone.
 
-### B2-D3 proposed
+### B2 implemented: catalog appearance writes
 
-Extend the existing rule tools rather than add parallel ones.
+- `fb_edit_rules` targets a catalog rule by `id` or stable `entryId` (string or number);
+  sending both requires them to resolve to the same entry (`RULE_MISMATCH`). Non-catalog
+  entries return `RULE_NOT_EDITABLE`. Batches reject a repeated target with
+  `DUPLICATE_TARGET` so a later edit cannot bypass the style-combo guard.
+- Writable appearance: text/border/background color, font size, sound, effect, minimap,
+  `DisableDropSound`, and `styleCombo`. All accept `null` to clear; sound accepts
+  `PlayAlertSoundPositional` as well as the other three idents. Built-in sound ids, community
+  sounds, effect colors, and minimap sizes/colors/shapes are validated against the live
+  option tables (`APPEARANCE_VALUE_INVALID` / `APPEARANCE_OPTIONS_UNAVAILABLE`); custom alert
+  sounds accept the configured name and reject control characters.
+- Style combos: a non-null combo cannot be combined with individual appearance fields
+  (`STYLE_COMBO_CONFLICT`), unknown ids return `STYLE_COMBO_NOT_FOUND`, and individual edits
+  on a subscribed rule return `STYLE_COMBO_ACTIVE` unless the same edit includes
+  `styleCombo: null` to detach.
+- `fb_list_appearance_options` returns the revision-bound sound types/ids, community sounds,
+  effect colors, minimap sizes/colors/shapes, and style-combo ids; it fails with
+  `APPEARANCE_OPTIONS_UNAVAILABLE` rather than silently returning empty tables.
+- `fb_list_entries` adds `styleCombo` and `hasStyleCombo` filters. `fb_get_entry` accepts a
+  numeric or string `entryId`, matching the numeric id returned by `fb_list_rules`.
+- `fb_diff` maps the new appearance idents to `sound`, `effect`, `minimap`,
+  `disableDropSound`, and `styleCombo`.
+- Live verification on `scibob baza`: sound (positional), effect, minimap, and
+  `DisableDropSound` were applied, cleared with `null`, and read back; a style combo was set
+  and cleared non-dry; `Uniques Tier 1` (`entryId` 355) was restored from a pre-edit snapshot
+  to fixpoint `sha256:c3063374...bcc5` with no open operations.
+
+### B2-D3 design notes
+
+The remaining B2-D3 design notes below are kept for Stage C-D. B2-specific pieces are
+implemented as described above.
 
 ### `fb_list_rules` additions
 
@@ -255,14 +280,14 @@ style?: {
   borderColor?: string | null;
   backgroundColor?: string | null;
   fontSize?: number | null;
-  sound?: {ident: "PlayAlertSound" | "CustomAlertSound" | "CommunitySound";
+  sound?: {ident: "PlayAlertSound" | "PlayAlertSoundPositional" |
+                  "CustomAlertSound" | "CommunitySound";
            id: string | number; volume: number} | null;
   effect?: {color: string; temp?: boolean} | null;
   minimap?: {size: number; color: string; shape: string} | null;
   disableDropSound?: boolean | null;
   styleCombo?: string | null;       // null detaches
 };
-soundVolume?: number;               // optional shorthand
 ```
 
 Page value formats to preserve:
@@ -371,8 +396,8 @@ Return the 64 section entries and their waypoints; move a rule by `Target` and r
 2. **Effective values, not change entries.** A rule can inherit a color from the base style
    and still have a `null` change entry. Read via `VisualEditor.value.getValue(index, false)`,
    not only `changeGroups`.
-3. **Style combos can override edits.** Expose `UsedEntryStyleCombi`; either detach before
-   editing or return `STYLE_COMBO_ACTIVE` unless `detachStyle: true`.
+3. **Style combos can override edits.** Expose `UsedEntryStyleCombi` and require detaching
+   with `styleCombo: null`, or return `STYLE_COMBO_ACTIVE` (implemented in B2).
 4. **Performance.** The save state is 1.6 MB. Cache parsed change indexes per revision;
    `listRules` currently re-parses it on every page. Export ~51 s, load ~47 s, dry run ~40 s
    are within the 155 s server timeout but leave little headroom. Add a progress-friendly
@@ -381,14 +406,17 @@ Return the 64 section entries and their waypoints; move a rule by `Target` and r
    deltas. Cap the status list or summarize by section; do not return 131 ids in every status.
 6. **Privacy.** The live filter contains user-authored names and base types. Keep sessions,
    exports, and generated fixtures out of git and out of reports.
-7. **Fake-app tests.** Extend the fake app with one custom conditional rule, duplicate names,
-   a sound/effect/minimap value, a style combo, a tier list, and a BTM layer before Stage B.
+7. **Fake-app tests.** B2 extended the fake app with sound, effect, minimap,
+   `DisableDropSound`, a style combo, and appearance constants. Tier lists and BTM fixtures
+   remain for Stage C.
 
 ## 8. Suggested order
 
 1. Stage B stable ids + full appearance read/write + clearing + style combo handling.
    - B1 read-only catalog: implemented.
    - S0a edit journal + idempotency: implemented.
+   - S0b1-b3 recovery gate, journaled mutations, async operations: implemented.
+   - B2 catalog appearance writes: implemented and verified live.
 2. Stage C tier lists and BTM.
 3. Stage D custom rules, conditions, sections, and ordering.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud

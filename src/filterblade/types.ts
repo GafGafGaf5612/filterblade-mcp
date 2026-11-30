@@ -34,14 +34,41 @@ export type ListRulesFilter = {
   limit?: number;
 };
 
+export type SoundIdent = "PlayAlertSound" | "PlayAlertSoundPositional" | "CustomAlertSound" | "CommunitySound";
+
+export type RuleSound = {
+  ident: SoundIdent;
+  id: string | number;
+  volume: number;
+};
+
+export type RuleEffect = {
+  color: string;
+  temp?: boolean;
+};
+
+export type RuleMinimap = {
+  size: number;
+  color: string;
+  shape: string;
+};
+
+export type EditStyle = {
+  textColor?: string | null;
+  borderColor?: string | null;
+  backgroundColor?: string | null;
+  fontSize?: number | null;
+  sound?: RuleSound | null;
+  effect?: RuleEffect | null;
+  minimap?: RuleMinimap | null;
+  disableDropSound?: boolean | null;
+  styleCombo?: string | null;
+};
+
 export type EditOp = {
-  id: string;
-  style?: Partial<{
-    textColor: string;
-    borderColor: string;
-    backgroundColor: string;
-    fontSize: number;
-  }>;
+  id?: string;
+  entryId?: string | number;
+  style?: EditStyle;
   visibility?: "Show" | "Hide" | "Disable";
 };
 
@@ -124,6 +151,8 @@ export type ListEntriesFilter = {
   hasEffect?: boolean;
   hasMinimap?: boolean;
   disableDropSound?: boolean;
+  styleCombo?: string;
+  hasStyleCombo?: boolean;
   cursor?: string;
   limit?: number;
 };
@@ -133,6 +162,25 @@ export type ListEntriesResult = {
   total: number;
   entries: EntrySummary[];
   nextCursor: string | null;
+};
+
+export type AppearanceOptions = {
+  revision: string;
+  soundTypes: Array<{ident: string; name: string}>;
+  sounds: Array<{id: string; name: string}>;
+  communitySounds: string[];
+  effectColors: string[];
+  minimap: {
+    sizes: Array<{value: number; label: string}>;
+    colors: string[];
+    shapes: string[];
+  };
+  styleCombos: Array<{
+    id: string;
+    category: string | null;
+    name: string | null;
+    description: string | null;
+  }>;
 };
 
 export type EntryMatch = Pick<EntrySummary, "entryId" | "name" | "kind" | "section" | "conditional"> & {

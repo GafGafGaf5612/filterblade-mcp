@@ -34,6 +34,7 @@ import type {FingerprintGate} from "./fingerprint.js";
 import {OperationJournal, isTerminalPhase, type OperationRecord} from "../state/operationJournal.js";
 import {EntryCatalog} from "./entryCatalog.js";
 import type {
+  AppearanceOptions,
   ChangeDiff,
   EditResult,
   EditRulesInput,
@@ -173,7 +174,24 @@ function errorMessage(error: BridgeError["error"]): string {
 }
 
 function isKnownNotApplied(error: BridgeError["error"]): boolean {
-  if (["STATE_CHANGED", "RULE_NOT_FOUND", "RULE_INACTIVE", "FILTERBLADE_NOT_LOADED", "STATE_INVALID"].includes(error.code)) {
+  if ([
+    "STATE_CHANGED",
+    "RULE_NOT_FOUND",
+    "RULE_INACTIVE",
+    "RULE_NOT_EDITABLE",
+    "RULE_MISMATCH",
+    "ENTRY_NOT_FOUND",
+    "EDIT_TARGET_REQUIRED",
+    "EDIT_EMPTY",
+    "STYLE_COMBO_CONFLICT",
+    "STYLE_COMBO_ACTIVE",
+    "STYLE_COMBO_NOT_FOUND",
+    "DUPLICATE_TARGET",
+    "APPEARANCE_VALUE_INVALID",
+    "APPEARANCE_OPTIONS_UNAVAILABLE",
+    "FILTERBLADE_NOT_LOADED",
+    "STATE_INVALID",
+  ].includes(error.code)) {
     return true;
   }
   if (error.code === "EDIT_FAILED" || error.code === "POSTCONDITION_FAILED") {
@@ -461,12 +479,16 @@ export class FilterBladeSession {
     return this.entries.list(filter);
   }
 
-  async getEntry(entryId: string): Promise<EntryDetails> {
+  async getEntry(entryId: string | number): Promise<EntryDetails> {
     return this.entries.get(entryId);
   }
 
   async resolveEntry(name: string, kind?: EntryKind): Promise<ResolveEntryResult> {
     return this.entries.resolve(name, kind);
+  }
+
+  async appearanceOptions(): Promise<AppearanceOptions> {
+    return this.entries.options();
   }
 
   async getState(): Promise<unknown> {

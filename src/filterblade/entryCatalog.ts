@@ -1,6 +1,7 @@
 import {z} from "zod";
 import type {Bridge} from "./bridge.js";
 import type {
+  AppearanceOptions,
   EntryDetails,
   EntryKind,
   EntrySummary,
@@ -76,6 +77,25 @@ const entryDetailsSchema = entrySummarySchema.extend({
   raw: z.string(),
 });
 
+const appearanceOptionsSchema = z.object({
+  revision: revisionSchema,
+  soundTypes: z.array(z.object({ident: z.string(), name: z.string()})),
+  sounds: z.array(z.object({id: z.string(), name: z.string()})),
+  communitySounds: z.array(z.string()),
+  effectColors: z.array(z.string()),
+  minimap: z.object({
+    sizes: z.array(z.object({value: z.number(), label: z.string()})),
+    colors: z.array(z.string()),
+    shapes: z.array(z.string()),
+  }),
+  styleCombos: z.array(z.object({
+    id: z.string(),
+    category: z.string().nullable(),
+    name: z.string().nullable(),
+    description: z.string().nullable(),
+  })),
+});
+
 type BridgeError = {error: {code: string; message?: string; details?: unknown}};
 
 function isBridgeError(value: unknown): value is BridgeError {
@@ -120,6 +140,8 @@ function matchesFilter(entry: EntrySummary, filter: ListEntriesFilter): boolean 
   if (filter.hasEffect && entry.effect == null) return false;
   if (filter.hasMinimap && entry.minimap == null) return false;
   if (filter.disableDropSound && entry.disableDropSound !== true) return false;
+  if (filter.styleCombo && entry.styleCombo !== filter.styleCombo) return false;
+  if (filter.hasStyleCombo && entry.styleCombo == null) return false;
   if (filter.query) {
     const query = normalizeText(filter.query);
     const haystack = normalizeText(`${entry.name} ${entry.entryId} ${entry.section ?? ""}`);
@@ -149,9 +171,14 @@ export class EntryCatalog {
     };
   }
 
-  async get(entryId: string): Promise<EntryDetails> {
-    const raw = await this.bridge.call<EntryDetails | BridgeError>("getEntry", [entryId], 120_000);
+  async get(entryId: string | number): Promise<EntryDetails> {
+    const raw = await this.bridge.call<EntryDetails | BridgeError>("getEntry", [String(entryId)], 120_000);
     return entryDetailsSchema.parse(unwrap(raw)) as EntryDetails;
+  }
+
+  async options(): Promise<AppearanceOptions> {
+    const raw = await this.bridge.call<AppearanceOptions | BridgeError>("appearanceOptions", [], 60_000);
+    return appearanceOptionsSchema.parse(unwrap(raw)) as AppearanceOptions;
   }
 
   async resolve(name: string, kind?: EntryKind): Promise<ResolveEntryResult> {

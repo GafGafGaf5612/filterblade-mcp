@@ -49,6 +49,25 @@ test("reports a removed change", () => {
   ]);
 });
 
+test("reports appearance idents with friendly names", () => {
+  const idents = [
+    "PlayAlertSound",
+    "PlayAlertSoundPositional",
+    "CustomAlertSound",
+    "CommunitySound",
+    "MinimapIcon",
+    "PlayEffect",
+    "DisableDropSound",
+    "UsedEntryStyleCombi",
+  ];
+  const after = saveStateWith(idents.map((ident) => normalChange("Uniques Tier 1", ident, true)));
+  const changes = diffSaveStates(saveStateWith([]), after);
+  assert.deepEqual(
+    changes.map((change) => change.property),
+    ["sound", "sound", "sound", "sound", "minimap", "effect", "disableDropSound", "styleCombo"],
+  );
+});
+
 test("renders a short text diff", () => {
   const text = textDiffOfChanges([
     {ruleId: "Uniques Tier 1", property: "textColor", identifier: "SetTextColor", from: "rgb(1, 2, 3)", to: "rgb(4, 5, 6)"},

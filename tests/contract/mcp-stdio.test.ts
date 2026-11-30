@@ -89,7 +89,7 @@ test("stdio server keeps stdout pure JSON-RPC", {skip: !enabled}, async () => {
     send({jsonrpc: "2.0", method: "notifications/initialized"});
     const listed = await request(2, "tools/list", {});
     const listResult = listed.result as {tools?: Array<{name: string}>};
-    assert.equal(listResult.tools?.length, 24);
+    assert.equal(listResult.tools?.length, 25);
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_status"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_list_entries"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_get_operation"));

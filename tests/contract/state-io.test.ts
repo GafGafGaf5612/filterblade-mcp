@@ -127,8 +127,7 @@ test("state IO contract", {skip: !enabled}, async (t) => {
       await session.editRules({
         expectedRevision: before.revision,
         edits: [
-          {id: "Uniques Tier 1", style: {textColor: "rgb(10, 20, 30)"}},
-          {id: "Uniques Tier 1", style: {borderColor: "rgb(40, 50, 60)"}},
+          {id: "Uniques Tier 1", style: {textColor: "rgb(10, 20, 30)", borderColor: "rgb(40, 50, 60)"}},
         ],
       });
       const file = path.join(projectRoot, "two-changes.filterBladeSaveFile");

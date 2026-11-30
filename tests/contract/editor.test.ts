@@ -207,6 +207,269 @@ test("editor contract", {skip: !enabled}, async (t) => {
         /IDEMPOTENCY_KEY_REUSED/,
       );
     });
+
+    await t.test("edits and clears appearance by entryId", async () => {
+      const before = await session.status();
+      const style = {
+        sound: {ident: "PlayAlertSoundPositional" as const, id: 6, volume: 154},
+        effect: {color: "White", temp: true},
+        minimap: {size: 2, color: "White", shape: "Circle"},
+        disableDropSound: true,
+      };
+      const dry = await session.editRules({
+        expectedRevision: before.revision,
+        dryRun: true,
+        edits: [{entryId: 355, style}],
+      });
+      assert.equal(dry.dryRun, true);
+      for (const property of ["sound", "effect", "minimap", "disableDropSound"]) {
+        assert.ok(dry.changes.some((change) => change.property === property), property);
+      }
+
+      const current = await session.status();
+      const applied = await session.editRules({
+        expectedRevision: current.revision,
+        edits: [{entryId: 355, style}],
+      });
+      assert.ok(applied.changes.length >= 4);
+      const detail = await session.getEntry(355);
+      assert.deepEqual(detail.sound, {ident: "PlayAlertSoundPositional", id: "6", volume: 154});
+      assert.deepEqual(detail.effect, {color: "White", temp: true});
+      assert.deepEqual(detail.minimap, {size: 2, color: "White", shape: "Circle"});
+      assert.equal(detail.disableDropSound, true);
+
+      const after = await session.status();
+      const cleared = await session.editRules({
+        expectedRevision: after.revision,
+        edits: [{
+          entryId: 355,
+          style: {
+            textColor: null,
+            fontSize: null,
+            sound: null,
+            effect: null,
+            minimap: null,
+            disableDropSound: null,
+          },
+        }],
+      });
+      assert.ok(cleared.changes.some((change) => change.property === "sound" && change.to === null));
+      const clean = await session.getEntry(355);
+      assert.equal(clean.sound, null, `clean.sound=${JSON.stringify(clean.sound)}`);
+      assert.equal(clean.effect, null, `clean.effect=${JSON.stringify(clean.effect)}`);
+      assert.equal(clean.minimap, null, `clean.minimap=${JSON.stringify(clean.minimap)}`);
+      assert.equal(clean.disableDropSound, null, `clean.disableDropSound=${JSON.stringify(clean.disableDropSound)}`);
+      assert.equal(clean.style.textColor, null, `clean.textColor=${JSON.stringify(clean.style.textColor)}`);
+      assert.equal(clean.style.fontSize, null, `clean.fontSize=${JSON.stringify(clean.style.fontSize)}`);
+    });
+
+    await t.test("accepts custom and community sounds", async () => {
+      const custom = await session.editRules({
+        expectedRevision: (await session.status()).revision,
+        edits: [{
+          entryId: 355,
+          style: {sound: {ident: "CustomAlertSound", id: "my_custom.ogg", volume: 100}},
+        }],
+      });
+      assert.ok(custom.changes.some((change) => change.property === "sound"));
+      assert.deepEqual((await session.getEntry(355)).sound, {
+        ident: "CustomAlertSound",
+        id: "my_custom.ogg",
+        volume: 100,
+      });
+
+      const community = await session.editRules({
+        expectedRevision: (await session.status()).revision,
+        edits: [{
+          entryId: 355,
+          style: {sound: {ident: "CommunitySound", id: "Maven_ah1.ogg", volume: 100}},
+        }],
+      });
+      assert.ok(community.changes.some((change) => change.property === "sound"));
+      assert.deepEqual((await session.getEntry(355)).sound, {
+        ident: "CommunitySound",
+        id: "Maven_ah1.ogg",
+        volume: 100,
+      });
+
+      await session.editRules({
+        expectedRevision: (await session.status()).revision,
+        edits: [{entryId: 355, style: {sound: null}}],
+      });
+      assert.equal((await session.getEntry(355)).sound, null);
+    });
+
+    await t.test("sets and clears a style combo", async () => {
+      const before = await session.status();
+      const set = await session.editRules({
+        expectedRevision: before.revision,
+        edits: [{entryId: "355", style: {styleCombo: "gold_pilehuge"}}],
+      });
+      assert.ok(
+        set.changes.some((change) => change.property === "styleCombo" && change.to === "gold_pilehuge"),
+      );
+      assert.equal((await session.getEntry("355")).styleCombo, "gold_pilehuge");
+
+      const after = await session.status();
+      const cleared = await session.editRules({
+        expectedRevision: after.revision,
+        edits: [{entryId: "355", style: {styleCombo: null}}],
+      });
+      assert.ok(cleared.changes.some((change) => change.property === "styleCombo" && change.to === null));
+      assert.equal((await session.getEntry("355")).styleCombo, null);
+    });
+
+    await t.test("requires detaching a style combo before individual edits", async () => {
+      const start = await session.status();
+      await session.editRules({
+        expectedRevision: start.revision,
+        edits: [{entryId: "355", style: {styleCombo: "gold_pilehuge"}}],
+      });
+
+      const active = await session.status();
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: active.revision,
+          edits: [{entryId: "355", style: {textColor: "rgb(1, 2, 3)"}}],
+        }),
+        /STYLE_COMBO_ACTIVE/,
+      );
+      assert.equal((await session.status()).revision, active.revision);
+
+      const detached = await session.editRules({
+        expectedRevision: active.revision,
+        edits: [{entryId: "355", style: {styleCombo: null, textColor: "rgb(1, 2, 3)"}}],
+      });
+      assert.ok(
+        detached.changes.some((change) => change.property === "styleCombo" && change.to === null),
+      );
+      const entry = await session.getEntry("355");
+      assert.equal(entry.styleCombo, null);
+      assert.equal(entry.style.textColor, "rgb(1, 2, 3)");
+
+      const restore = await session.status();
+      await session.editRules({
+        expectedRevision: restore.revision,
+        edits: [{entryId: "355", style: {textColor: null}}],
+      });
+    });
+
+    await t.test("rejects a style combo mixed with individual fields", async () => {
+      const before = await session.status();
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          edits: [{entryId: "355", style: {styleCombo: "gold_pilehuge", textColor: "rgb(1, 2, 3)"}}],
+        }),
+        /STYLE_COMBO_CONFLICT/,
+      );
+      assert.equal((await session.status()).revision, before.revision);
+    });
+
+    await t.test("rejects an unknown style combo", async () => {
+      const before = await session.status();
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          edits: [{entryId: "355", style: {styleCombo: "missing_combo"}}],
+        }),
+        /STYLE_COMBO_NOT_FOUND/,
+      );
+    });
+
+    await t.test("rejects a non-catalog entryId", async () => {
+      const before = await session.status();
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          edits: [{entryId: "?CustomRuleA", style: {textColor: "rgb(1, 2, 3)"}}],
+        }),
+        /RULE_NOT_EDITABLE/,
+      );
+    });
+
+    await t.test("rejects an entryId mismatch", async () => {
+      const before = await session.status();
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          edits: [{id: "Uniques Tier 1", entryId: "900", style: {textColor: "rgb(1, 2, 3)"}}],
+        }),
+        /RULE_MISMATCH/,
+      );
+    });
+
+    await t.test("rejects an edit without a target", async () => {
+      const before = await session.status();
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          edits: [{}],
+        }),
+        /EDIT_TARGET_REQUIRED/,
+      );
+      assert.equal((await session.status()).revision, before.revision);
+    });
+
+    await t.test("rejects duplicate targets in one batch", async () => {
+      const before = await session.status();
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          edits: [
+            {entryId: 355, style: {textColor: "rgb(1, 2, 3)"}},
+            {entryId: "355", visibility: "Hide"},
+          ],
+        }),
+        /DUPLICATE_TARGET/,
+      );
+      assert.equal((await session.status()).revision, before.revision);
+    });
+
+    await t.test("rejects invalid appearance values", async () => {
+      const before = await session.status();
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          edits: [{entryId: 355, style: {sound: {ident: "PlayAlertSound", id: 999, volume: 100}}}],
+        }),
+        /APPEARANCE_VALUE_INVALID/,
+      );
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          edits: [{entryId: 355, style: {effect: {color: "NotAColor"}}}],
+        }),
+        /APPEARANCE_VALUE_INVALID/,
+      );
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          edits: [{entryId: 355, style: {minimap: {size: 2, color: "White", shape: "NotAShape"}}}],
+        }),
+        /APPEARANCE_VALUE_INVALID/,
+      );
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: before.revision,
+          edits: [{entryId: 355, style: {sound: {ident: "CustomAlertSound", id: "bad\nname", volume: 100}}}],
+        }),
+        /APPEARANCE_VALUE_INVALID/,
+      );
+      assert.equal((await session.status()).revision, before.revision);
+    });
+
+    await t.test("lists appearance options", async () => {
+      const options = await session.appearanceOptions();
+      assert.match(options.revision, /^sha256:/);
+      assert.ok(options.soundTypes.some((entry) => entry.ident === "PlayAlertSound"));
+      assert.ok(options.sounds.some((entry) => entry.id === "1"));
+      assert.ok(options.communitySounds.includes("Maven_ah1.ogg"));
+      assert.ok(options.effectColors.includes("White"));
+      assert.ok(options.minimap.sizes.some((entry) => entry.value === 2));
+      assert.ok(options.minimap.shapes.includes("Circle"));
+      assert.ok(options.styleCombos.some((entry) => entry.id === "gold_pilehuge"));
+    });
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);

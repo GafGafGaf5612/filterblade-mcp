@@ -1,6 +1,6 @@
 ---
 name: poe2-lootfilter
-description: Edit Path of Exile 2 loot filters through a live FilterBlade session with the filterblade MCP server. Use for reading the full entry catalog, rule colors, font sizes, Show/Hide, diffs, snapshots, revert, exporting all strictnesses, and explicit My Filters cloud saves.
+description: Edit Path of Exile 2 loot filters through a live FilterBlade session with the filterblade MCP server. Use for reading the full entry catalog, rule colors, font sizes, Show/Hide, sounds, effects, minimap icons, DisableDropSound, style combos, diffs, snapshots, revert, exporting all strictnesses, and explicit My Filters cloud saves.
 ---
 
 # PoE2 loot filter through FilterBlade
@@ -11,16 +11,16 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 
 - In OpenCode Code Mode, tools are grouped under the server name: `tools.filterblade.fb_status(...)`, `tools.filterblade.fb_edit_rules(...)`, and so on.
 - In clients without Code Mode, call the same tools directly by name: `fb_status`, `fb_edit_rules`, and so on.
-- Stage A tools: `fb_status`, `fb_open`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_recover_operation`, `fb_list_operations`, `fb_get_operation`, `fb_wait_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
-- Full read-only entry catalog: `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`. They cover catalog, custom, tier, section, filler, and comment entries by stable `entryId`, including conditions, style subscriptions, sound, effect, minimap, and `DisableDropSound`. Use them for inspection even though writes are still Stage A only.
-- Stage A edits: text color, border color, background color, font size, and Show/Hide visibility. Sounds, effects, minimap icons, DisableDropSound, global styles, tier lists, and custom-rule edits are later stages. Do not claim they work or fake them with direct file edits.
+- The server registers 25 tools: `fb_status`, `fb_open`, `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`, `fb_list_appearance_options`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_recover_operation`, `fb_list_operations`, `fb_get_operation`, `fb_wait_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
+- Catalog reads: `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`. They cover catalog, custom, tier, section, filler, and comment entries by stable `entryId`, including conditions, style combos, sound, effect, minimap, and `DisableDropSound`.
+- Editable now: text color, border color, background color, font size, Show/Hide, sound, effect, minimap icon, `DisableDropSound`, and style-combo set/detach, on catalog rules by `id` or stable `entryId`. Tier lists, BTM, and custom-rule edits are later stages. Do not claim they work or fake them with direct file edits.
 
 ## Mandatory workflow
 
 1. Call `fb_status` first and read `loggedIn`, `verified`, `multipleTabs`, `revision`, `savedRevision`, `unsavedChanges`, `strictness`, and `atRiskRules`.
 2. If `loggedIn` is false, ask the user to log in in the visible Chrome window and stop. Never ask for the password, token, or cookies.
 3. If `verified` is false, call `fb_self_test`. It can run with any filter loaded and restores that filter's content. Run it alone: it stages the golden fixture but is not journaled as one operation. If it still is not verified, stay read-only and explain what changed. Check `goldenCompared`, `restored`, and `warnings`: `GOLDEN_HASH_MISMATCH` means the app build changed and the fingerprint was deliberately not recorded; the user must run `npm.cmd run golden:update` with the live browser and then re-run self-test. A failed restore means the tab may still hold the golden fixture.
-4. Identify the rule with `fb_list_rules` and confirm it with `fb_get_rule`. Do not invent rule ids. Use `query`, `type`, `tier`, `activeOnly`, `hasDelta`, `limit`, and `cursor`; follow `nextCursor` when the list is paginated.
+4. Identify the rule with `fb_list_rules` and confirm it with `fb_get_rule`; for non-catalog entries use `fb_list_entries`, `fb_get_entry`, or `fb_resolve_entry` and their stable `entryId`. Do not invent rule ids. Use `query`, `type`, `tier`, `activeOnly`, `hasDelta`, `limit`, and `cursor`; follow `nextCursor` when the list is paginated. For appearance edits, call `fb_list_appearance_options` first.
 5. Run `fb_edit_rules` with `dryRun: true` and the current `expectedRevision`. Inspect the returned changes. Give the real edit a stable `idempotencyKey`; retry a timed-out call with the same key and payload.
 6. Apply the same edits with the revision returned by the dry run (or a fresh `fb_status`) and no `dryRun`. Every call needs a fresh revision from `fb_status` or the previous mutation result.
 7. Call `fb_diff` and report the changed rules and properties to the user.
@@ -35,17 +35,28 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 
 - Use CSS color strings such as `rgb(255, 215, 0)` or `#ffd700`. If a dry run shows no change, read the rule again instead of retrying blindly.
 - `fontSize` is an integer; keep it within the schema's 1–100 range.
-- Prefer `Show` and `Hide` in Stage A. `Disable` is exposed for forward compatibility but is not validated as a Stage A feature; do not use it without explicit user confirmation.
-- Batch related edits into one `fb_edit_rules` call so they share one revision and one rollback boundary.
+- Prefer `Show` and `Hide`. `Disable` is exposed for forward compatibility but is not validated live; do not use it without explicit user confirmation.
+- Batch related edits into one `fb_edit_rules` call so they share one revision and one rollback boundary. Put all changes for a single rule in one edit object; a batch may not target the same rule twice (`DUPLICATE_TARGET`).
 - Do not add `allowInactive: true` unless the user explicitly agrees after you explain that FilterBlade may drop the change on reload. Prefer switching strictness with `fb_set_strictness`.
 - `fb_set_strictness` changes the working level. A later `fb_save_state` persists it; `fb_export_all` restores the original working level.
 
+## Appearance writes
+
+- Call `fb_list_appearance_options` first. It returns the valid sound types, built-in sound ids, community sounds, effect colors, minimap sizes/colors/shapes, and style-combo ids for the loaded filter revision. The server validates sound ids, effect colors, minimap values, control characters, and combo ids against this live data before applying; an unknown value fails with `APPEARANCE_VALUE_INVALID`.
+- `sound`: `{ident, id, volume}`. `ident` is `PlayAlertSound`, `PlayAlertSoundPositional`, `CustomAlertSound`, or `CommunitySound`; `volume` is 0-300. Use a numeric built-in sound id for `PlayAlertSound`/`PlayAlertSoundPositional`, a community filename for `CommunitySound`, and the configured custom sound name for `CustomAlertSound`.
+- `effect`: `{color, temp?}`. `temp: true` selects the temporary beam variant.
+- `minimap`: `{size, color, shape}`. Sizes are `0` large, `1` medium, `2` small.
+- `disableDropSound`: `true` disables the drop sound; `false` or `null` clears the override.
+- `styleCombo`: a combo id sets the style; `null` detaches it. A non-null combo cannot be combined with individual appearance fields (`STYLE_COMBO_CONFLICT`). If the rule already subscribes to a combo, include `styleCombo: null` in the same edit before changing individual fields, or the call fails with `STYLE_COMBO_ACTIVE`.
+- `null` clears colors, font size, sound, effect, minimap, `DisableDropSound`, and `styleCombo` back to inherit/default.
+- Setting or clearing a combo can rewrite many appearance changes at once. The bridge accepts the full appearance set for a combo operation in its postcondition, but still rolls back the batch on failure.
+
 ## Entry catalog
 
-- `fb_list_entries` is the complete read model. Use `kind`, `section`, `hasSound`, `hasEffect`, `hasMinimap`, `hasDelta`, and `disableDropSound` filters instead of guessing names.
-- `fb_get_entry` takes the stable `entryId`, not a display name. It returns conditions, raw text, style, section, and appearance.
+- `fb_list_entries` is the complete read model. Use `kind`, `section`, `hasSound`, `hasEffect`, `hasMinimap`, `hasDelta`, `disableDropSound`, `styleCombo`, and `hasStyleCombo` filters instead of guessing names.
+- `fb_get_entry` takes the stable `entryId`, not a display name; it accepts the string form and the numeric form returned by `fb_list_rules`. It returns conditions, raw text, style, section, and appearance.
 - Call `fb_resolve_entry` before referring to a rule by name. Each candidate carries `match: "exact" | "caseInsensitive" | "substring"`; `ambiguous` is false only when exactly one strong (exact or case-insensitive) match exists. If `ambiguous` is true, show the candidates and ask; never choose the first match.
-- Stage A writes still accept only catalog rule ids. A name or `entryId` that appears only in the full catalog is read-only until a later stage.
+- Writes accept catalog rule ids or stable catalog `entryId`s. Custom, tier, section, filler, and comment entries are read-only with `RULE_NOT_EDITABLE` until Stage D. If both `id` and `entryId` are sent, they must resolve to the same catalog rule (`RULE_MISMATCH`).
 
 ## Errors and stop conditions
 
@@ -59,6 +70,16 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 - `EDIT_FAILED`: a batch threw while applying; the bridge restored the pre-edit state when `rolledBack: true`. Re-read the rule and stop.
 - `ROLLBACK_FAILED`: the bridge could not restore the pre-edit state. Stop immediately, do not retry, and tell the user the page may be partially changed; use `fb_diff` and snapshots to inspect.
 - `RULE_INACTIVE`: the rule is inactive at this strictness. Offer to switch strictness; never enable `allowInactive` silently.
+- `STYLE_COMBO_ACTIVE`: the rule uses a style combo. Retry the individual edit with `styleCombo: null` in the same `style` object to detach it first.
+- `STYLE_COMBO_CONFLICT`: a non-null `styleCombo` was combined with individual appearance fields. Send either the combo or the individual fields, not both.
+- `STYLE_COMBO_NOT_FOUND`: the combo id from `fb_list_appearance_options` is unknown or invalid. Re-read the options.
+- `DUPLICATE_TARGET`: the batch edits the same rule twice. Combine the fields into one edit object.
+- `APPEARANCE_VALUE_INVALID`: a sound id, effect color, minimap size/color/shape, or control character is not accepted. Use a value from `fb_list_appearance_options`.
+- `APPEARANCE_OPTIONS_UNAVAILABLE`: a required appearance option table is missing from the page. Run `fb_self_test`; do not guess values or bypass validation.
+- `RULE_NOT_EDITABLE`: the `entryId` is not a catalog rule. Custom, tier, section, filler, and comment entries are read-only until Stage D.
+- `RULE_MISMATCH`: `id` and `entryId` refer to different rules. Re-read the entry and choose one target.
+- `ENTRY_NOT_FOUND`: the `entryId` does not exist in the live filter. Re-read `fb_list_entries` or `fb_resolve_entry`.
+- `EDIT_TARGET_REQUIRED` / `EDIT_EMPTY`: each edit needs `id` or `entryId`, and at least one style field or a visibility value.
 - `APP_CHANGED_UNVERIFIED`: stop mutations and run `fb_self_test`. If it returns `GOLDEN_HASH_MISMATCH` or `goldenCompared: false`, do not treat the build as verified; ask the user to regenerate the baseline. If it returns `SELF_TEST_RESTORE_FAILED` or `VERIFY_RECORD_FAILED`, stay read-only and report the warnings.
 - `CLOUD_CONFLICT`: the cloud copy changed. Do not overwrite it; show both iteration counts and ask.
 - `CONFIRM_REQUIRED`: deletion needs the literal `confirm: "DELETE"` and an explicit user request.
@@ -95,6 +116,9 @@ My Filters is a separate cloud store and is never synced automatically.
 ## Examples
 
 - "Make Tier 1 uniques gold": `fb_list_rules({query: "Uniques Tier 1"})` → `fb_get_rule` → `fb_edit_rules({dryRun: true, edits: [{id, style: {textColor: "rgb(255, 215, 0)"}}]})` → apply → `fb_diff` → `fb_save_state`.
+- "Give Tier 1 uniques a white beam and a small circle minimap icon": `fb_list_appearance_options` → dry run with `{effect: {color: "White"}, minimap: {size: 2, color: "White", shape: "Circle"}}` → apply → `fb_diff` → `fb_save_state`.
+- "Alert sound 6 at 154": use `{sound: {ident: "PlayAlertSound", id: 6, volume: 154}}`; use `sound: null` to clear it. Sound id 6 must appear in `fb_list_appearance_options`.
+- "Detach the style combo on Tier 1 uniques and set gold text": one edit with `{styleCombo: null, textColor: "rgb(255, 215, 0)"}`.
 - "Hide Tier 3 uniques": same flow with `visibility: "Hide"`.
 - "Increase the font size to 40": dry run, inspect, apply, diff, save.
 - "Show what changed": `fb_diff`.

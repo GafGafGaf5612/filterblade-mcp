@@ -12,6 +12,7 @@ const expectedTools = [
   "fb_get_entry",
   "fb_get_operation",
   "fb_get_rule",
+  "fb_list_appearance_options",
   "fb_list_entries",
   "fb_list_operations",
   "fb_list_rules",
@@ -118,7 +119,7 @@ function firstText(result: unknown): string {
   return text as string;
 }
 
-test("registers every stage A tool", async () => {
+test("registers every tool", async () => {
   const {session} = fakeSession();
   await withClient(session, async (client) => {
     const listed = await client.listTools();
@@ -193,6 +194,90 @@ test("fb_edit_rules forwards an idempotency key", async () => {
       (calls.find((call) => call.method === "editRules")?.args[0] as {idempotencyKey?: string}).idempotencyKey,
       "key-1",
     );
+  });
+});
+
+test("fb_get_entry accepts a numeric entryId", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({name: "fb_get_entry", arguments: {entryId: 355}});
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    assert.deepEqual(calls.find((call) => call.method === "getEntry")?.args, [355]);
+  });
+});
+
+test("fb_list_appearance_options reads the appearance catalog", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({name: "fb_list_appearance_options", arguments: {}});
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    assert.ok(calls.some((call) => call.method === "appearanceOptions"));
+  });
+});
+
+test("fb_edit_rules forwards entryId and appearance fields", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_edit_rules",
+      arguments: {
+        expectedRevision: "sha256:test",
+        edits: [
+          {
+            entryId: 355,
+            style: {
+              sound: {ident: "PlayAlertSound", id: 6, volume: 154},
+              effect: {color: "White", temp: true},
+              minimap: {size: 2, color: "White", shape: "Circle"},
+              disableDropSound: true,
+              styleCombo: null,
+            },
+          },
+        ],
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    const edit = (calls.find((call) => call.method === "editRules")?.args[0] as {
+      edits: Array<Record<string, unknown>>;
+    }).edits[0];
+    assert.equal(edit?.entryId, 355);
+    assert.deepEqual(edit?.style, {
+      sound: {ident: "PlayAlertSound", id: 6, volume: 154},
+      effect: {color: "White", temp: true},
+      minimap: {size: 2, color: "White", shape: "Circle"},
+      disableDropSound: true,
+      styleCombo: null,
+    });
+  });
+});
+
+test("fb_edit_rules requires id or entryId on every edit", async () => {
+  const {session} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_edit_rules",
+      arguments: {
+        expectedRevision: "sha256:test",
+        edits: [{style: {textColor: "rgb(1, 2, 3)"}}],
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, true);
+    assert.match(firstText(result), /id or entryId/);
+  });
+});
+
+test("fb_edit_rules requires a style or visibility on every edit", async () => {
+  const {session} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_edit_rules",
+      arguments: {
+        expectedRevision: "sha256:test",
+        edits: [{id: "Uniques Tier 1"}],
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, true);
+    assert.match(firstText(result), /style or visibility/);
   });
 });
 

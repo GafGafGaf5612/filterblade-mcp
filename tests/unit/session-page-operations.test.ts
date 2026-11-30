@@ -16,6 +16,7 @@ type FakeContext = {state: Record<string, unknown>; revision: string};
 type FakeOptions = {
   loadState?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   myFiltersSave?: (args: unknown[]) => Promise<unknown>;
+  applyEdits?: (args: unknown[]) => Promise<unknown>;
   operationState?: () => {busy: boolean; opId: string | null};
 };
 
@@ -66,6 +67,11 @@ async function withSession(
         }
         if (method === "myFiltersSave") {
           return options.myFiltersSave ? options.myFiltersSave(args) : {saveStateName: "saved", iterationCount: 0, revision};
+        }
+        if (method === "applyEdits") {
+          return options.applyEdits
+            ? options.applyEdits(args)
+            : {error: {code: "SHOULD_NOT_BE_CALLED"}};
         }
         throw new Error(`UNEXPECTED_BRIDGE_CALL: ${method}`);
       },
@@ -181,6 +187,39 @@ test("a bridge-reported pre-apply conflict is terminal failed", async () => {
   }, {
     myFiltersSave: async () => ({error: {code: "CLOUD_CONFLICT", details: {expected: 9, actual: 1}}}),
   });
+});
+
+test("bridge pre-apply edit errors are terminal failed", async () => {
+  const codes = [
+    "EDIT_TARGET_REQUIRED",
+    "EDIT_EMPTY",
+    "STYLE_COMBO_ACTIVE",
+    "STYLE_COMBO_CONFLICT",
+    "STYLE_COMBO_NOT_FOUND",
+    "RULE_NOT_EDITABLE",
+    "RULE_MISMATCH",
+    "DUPLICATE_TARGET",
+    "APPEARANCE_VALUE_INVALID",
+    "APPEARANCE_OPTIONS_UNAVAILABLE",
+  ];
+  for (const code of codes) {
+    await withSession(async (session, state) => {
+      const revision = revisionOf(state);
+      await assert.rejects(
+        () => session.editRules({
+          expectedRevision: revision,
+          edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(1, 2, 3)"}}],
+        }),
+        new RegExp(code),
+      );
+      const operation = (await session.listOperations(5))[0];
+      assert.equal(operation?.tool, "fb_edit_rules");
+      assert.equal(operation?.phase, "failed");
+      assert.equal((await session.status()).recoveryRequired, false);
+    }, {
+      applyEdits: async () => ({error: {code}}),
+    });
+  }
 });
 
 test("an async load returns an operation id before the page finishes", async () => {

@@ -29,6 +29,42 @@ const colorSchema = z
 
 const entryKindSchema = z.enum(["catalog", "custom", "tier", "section", "filler", "comment", "unknown"]);
 
+const entryIdInputSchema = z.union([z.string().min(1), z.number().int().nonnegative()]);
+
+const soundSchema = z.object({
+  ident: z.enum([
+    "PlayAlertSound",
+    "PlayAlertSoundPositional",
+    "CustomAlertSound",
+    "CommunitySound",
+  ]),
+  id: z.union([z.string().min(1), z.number().int()]),
+  volume: z.number().int().min(0).max(300),
+});
+
+const effectSchema = z.object({
+  color: z.string().min(1),
+  temp: z.boolean().optional(),
+});
+
+const minimapSchema = z.object({
+  size: z.number().int().min(0).max(2),
+  color: z.string().min(1),
+  shape: z.string().min(1),
+});
+
+const styleSchema = z.object({
+  textColor: colorSchema.nullable().optional(),
+  borderColor: colorSchema.nullable().optional(),
+  backgroundColor: colorSchema.nullable().optional(),
+  fontSize: z.number().int().min(1).max(100).nullable().optional(),
+  sound: soundSchema.nullable().optional(),
+  effect: effectSchema.nullable().optional(),
+  minimap: minimapSchema.nullable().optional(),
+  disableDropSound: z.boolean().nullable().optional(),
+  styleCombo: z.string().min(1).max(200).nullable().optional(),
+});
+
 export function createServer(session: FilterBladeSession, hooks: ToolHooks = {}): McpServer {
   const server = new McpServer({name: "filterblade-mcp", version: "0.1.0"});
 
@@ -198,6 +234,8 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         hasEffect: z.boolean().optional(),
         hasMinimap: z.boolean().optional(),
         disableDropSound: z.boolean().optional(),
+        styleCombo: z.string().min(1).optional(),
+        hasStyleCombo: z.boolean().optional(),
         cursor: z.string().min(1).optional(),
         limit: z.number().int().min(1).max(100).optional(),
       },
@@ -212,7 +250,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       title: "Get one entry",
       description:
         "Read one entry by its stable entryId, including structured conditions, raw filter text, appearance, section, and capabilities.",
-      inputSchema: {entryId: z.string().min(1)},
+      inputSchema: {entryId: entryIdInputSchema},
       annotations: {readOnlyHint: true},
     },
     (args) => handle(() => session.getEntry(args.entryId)),
@@ -234,11 +272,23 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_list_appearance_options",
+    {
+      title: "List appearance options",
+      description:
+        "Read valid sound types, built-in sounds, community sounds, effect colors, minimap sizes/colors/shapes, and style combo ids for the loaded filter. Values are bound to the current revision.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.appearanceOptions()),
+  );
+
+  server.registerTool(
     "fb_edit_rules",
     {
       title: "Edit rules",
       description:
-        "Apply color, font-size, or Show/Hide/Disable edits in one batch. Requires expectedRevision from fb_status. Use dryRun first.",
+        "Apply color, font-size, Show/Hide/Disable, sound, effect, minimap, DisableDropSound, or style-combo edits in one batch. Target a catalog rule by id or stable entryId. Null clears a value. Requires expectedRevision from fb_status. Use dryRun first.",
       inputSchema: {
         expectedRevision: z.string().min(1),
         idempotencyKey: z.string().min(1).max(200).optional(),
@@ -247,19 +297,26 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         edits: z
           .array(
             z.object({
-              id: z.string().min(1),
-              style: z
-                .object({
-                  textColor: colorSchema.optional(),
-                  borderColor: colorSchema.optional(),
-                  backgroundColor: colorSchema.optional(),
-                  fontSize: z.number().int().min(1).max(100).optional(),
-                })
-                .optional(),
+              id: z.string().min(1).optional(),
+              entryId: entryIdInputSchema.optional(),
+              style: styleSchema.optional(),
               visibility: z.enum(["Show", "Hide", "Disable"]).optional(),
             }),
           )
-          .min(1),
+          .min(1)
+          .refine(
+            (edits) => edits.every((edit) => edit.id != null || edit.entryId != null),
+            {message: "each edit needs id or entryId"},
+          )
+          .refine(
+            (edits) =>
+              edits.every(
+                (edit) =>
+                  edit.visibility != null ||
+                  (edit.style != null && Object.keys(edit.style).length > 0),
+              ),
+            {message: "each edit needs style or visibility"},
+          ),
       },
     },
     (args) =>

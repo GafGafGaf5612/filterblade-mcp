@@ -21,6 +21,14 @@ function friendlyProperty(ident: string): string {
       SetBackgroundColor: "backgroundColor",
       SetFontSize: "fontSize",
       ShowHide: "visibility",
+      PlayAlertSound: "sound",
+      PlayAlertSoundPositional: "sound",
+      CustomAlertSound: "sound",
+      CommunitySound: "sound",
+      MinimapIcon: "minimap",
+      PlayEffect: "effect",
+      DisableDropSound: "disableDropSound",
+      UsedEntryStyleCombi: "styleCombo",
     } as Record<string, string>
   )[ident] ?? ident;
 }
