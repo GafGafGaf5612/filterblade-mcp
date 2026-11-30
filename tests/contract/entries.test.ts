@@ -45,7 +45,7 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
     await t.test("lists every entry kind with a stable id", async () => {
       const result = await bridge.call<{revision: string; entries: Array<Record<string, any>>}>("listEntries");
       assert.match(result.revision, /^sha256:[0-9a-f]{64}$/);
-      assert.equal(result.entries.length, 12);
+      assert.equal(result.entries.length, 26);
       assert.deepEqual(
         new Set(result.entries.map((entry) => entry.kind)),
         new Set(["catalog", "custom", "tier", "section", "filler", "comment", "unknown"]),
@@ -110,7 +110,7 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
     await t.test("paginates from cache and invalidates cursors after a state change", async () => {
       const session = new FilterBladeSession(bridge, new StateStore(projectRoot));
       const first = await session.listEntries({limit: 2});
-      assert.equal(first.total, 12);
+      assert.equal(first.total, 26);
       assert.ok(first.nextCursor);
       const second = await session.listEntries({limit: 2, cursor: first.nextCursor!});
       assert.equal(second.entries.length, 2);
@@ -142,7 +142,7 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
       const started = Date.now();
       const large = await session.listEntries({limit: 50});
       const firstMs = Date.now() - started;
-      assert.equal(large.total, 1012);
+      assert.equal(large.total, 1026);
       const cachedStart = Date.now();
       await session.listEntries({limit: 50});
       const cachedMs = Date.now() - cachedStart;

@@ -37,6 +37,8 @@ import {TierCatalog} from "./tierCatalog.js";
 import type {
   AppearanceOptions,
   BtmDetails,
+  BtmEditInput,
+  BtmEditResult,
   BtmListResult,
   ChangeDiff,
   EditResult,
@@ -53,6 +55,7 @@ import type {
   TierListDetails,
   TierListListResult,
 } from "./types.js";
+import {TieringEditor, TieringError} from "./tiering.js";
 
 const ruleStyleSchema = z.object({
   textColor: z.string().nullable(),
@@ -196,6 +199,16 @@ function isKnownNotApplied(error: BridgeError["error"]): boolean {
     "APPEARANCE_OPTIONS_UNAVAILABLE",
     "FILTERBLADE_NOT_LOADED",
     "STATE_INVALID",
+    "OPS_REQUIRED",
+    "OPS_INVALID",
+    "BASE_TYPE_NOT_FOUND",
+    "TIER_OUT_OF_RANGE",
+    "BTM_MODE_INVALID",
+    "BTM_NOT_FOUND",
+    "BTM_DEFINITIONS_UNAVAILABLE",
+    "BTM_TIER_ENTRY_MISSING",
+    "BTM_DATA_UNAVAILABLE",
+    "NO_CHANGES",
   ].includes(error.code)) {
     return true;
   }
@@ -272,6 +285,7 @@ export class FilterBladeSession {
   private lastMutationBaseRevision: string | null = null;
   private readonly entries: EntryCatalog;
   private readonly tiers: TierCatalog;
+  private readonly tiering: TieringEditor;
   private readonly operations: OperationJournal;
 
   constructor(
@@ -281,6 +295,7 @@ export class FilterBladeSession {
   ) {
     this.entries = new EntryCatalog(bridge);
     this.tiers = new TierCatalog(bridge);
+    this.tiering = new TieringEditor(bridge);
     this.operations = new OperationJournal(store.root);
   }
 
@@ -831,6 +846,180 @@ export class FilterBladeSession {
       await this.operations.noteError(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
       throw error;
     }
+  }
+
+  async editBtm(input: BtmEditInput): Promise<BtmEditResult> {
+    if (!Array.isArray(input.ops) || input.ops.length === 0) throw new Error("OPS_REQUIRED");
+    return this.editTiering({
+      tool: "fb_edit_btm",
+      input,
+      requestHash: revisionOf({
+        btmName: input.btmName,
+        ops: input.ops,
+        dryRun: !!input.dryRun,
+      }),
+      call: (opId) => this.tiering.editBtm(input, opId),
+    });
+  }
+
+  private async editTiering<TChange>(args: {
+    tool: string;
+    input: {expectedRevision: string; dryRun?: boolean; idempotencyKey?: string};
+    requestHash: string;
+    call: (opId: string) => Promise<{
+      revision: string;
+      changes: TChange[];
+      dryRun: boolean;
+      saveState: unknown;
+    }>;
+  }): Promise<{
+    revision: string;
+    changes: TChange[];
+    snapshot: string;
+    dryRun: boolean;
+    operationId: string;
+  }> {
+    if (!args.input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    await this.requireWritable(false, true);
+    await this.assertPageIdle();
+
+    const before = await this.getState();
+    const beforeRevision = revisionOf(before);
+    const started = await this.operations.begin({
+      tool: args.tool,
+      requestHash: args.requestHash,
+      idempotencyKey: args.input.idempotencyKey ?? null,
+      expectedRevision: args.input.expectedRevision,
+      preRevision: beforeRevision,
+    });
+    if (started.cachedResult !== undefined) {
+      return started.cachedResult as {
+        revision: string;
+        changes: TChange[];
+        snapshot: string;
+        dryRun: boolean;
+        operationId: string;
+      };
+    }
+    const opId = started.record.opId;
+
+    let pre;
+    try {
+      pre = await this.store.saveSnapshot(before, {
+        label: `pre-${args.tool}`,
+        tool: args.tool,
+        parentRevision: args.input.expectedRevision,
+      });
+      this.lastMutationBaseRevision = pre.revision;
+      await this.operations.attachSnapshot(opId, pre.id);
+      await this.operations.markApplying(opId);
+    } catch (error) {
+      await this.operations.fail(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+      throw error;
+    }
+
+    let data: {
+      revision: string;
+      changes: TChange[];
+      dryRun: boolean;
+      saveState: unknown;
+    };
+    try {
+      data = await args.call(opId);
+    } catch (error) {
+      if (error instanceof TieringError && this.isTieringNotApplied(error)) {
+        await this.operations.fail(opId, error.message).catch(() => undefined);
+      } else {
+        await this.operations.markUnknown(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+      }
+      throw error;
+    }
+
+    if (!isSaveState(data.saveState)) {
+      await this.operations.markUnknown(opId, "STATE_INVALID: tiering edit returned no saveState").catch(() => undefined);
+      throw new Error("STATE_INVALID: tiering edit returned no saveState");
+    }
+    const postRevision = revisionOf(data.saveState);
+    if (data.revision !== postRevision) {
+      await this.operations.markUnknown(
+        opId,
+        `REVISION_MISMATCH: reported ${data.revision}, computed ${postRevision}`,
+      ).catch(() => undefined);
+      throw new Error(`REVISION_MISMATCH: reported ${data.revision}, computed ${postRevision}`);
+    }
+    if (data.dryRun !== !!args.input.dryRun) {
+      await this.operations.markUnknown(opId, "DRY_RUN_MISMATCH").catch(() => undefined);
+      throw new Error("DRY_RUN_MISMATCH");
+    }
+    if (data.dryRun) {
+      const beforeContent = contentRevision(before);
+      const restoredContent = contentRevision(data.saveState);
+      if (beforeContent == null || restoredContent == null || beforeContent !== restoredContent) {
+        await this.operations.markUnknown(
+          opId,
+          `ROLLBACK_FAILED: dry run restored content ${restoredContent}, expected ${beforeContent}`,
+        ).catch(() => undefined);
+        throw new Error(
+          `ROLLBACK_FAILED: dry run restored content ${restoredContent}, expected ${beforeContent}`,
+        );
+      }
+    }
+
+    let checkpointed = false;
+    try {
+      let snapshot = pre.id;
+      if (!data.dryRun) {
+        const post = await this.store.saveSnapshot(data.saveState, {
+          label: `post-${args.tool}`,
+          tool: args.tool,
+          parentRevision: pre.revision,
+        });
+        snapshot = post.id;
+      }
+      const result = {
+        revision: postRevision,
+        changes: data.changes,
+        snapshot,
+        dryRun: data.dryRun,
+        operationId: opId,
+      };
+      await this.operations.checkpointApplied(opId, result, postRevision);
+      checkpointed = true;
+      if (!data.dryRun) await this.store.writeCurrent(data.saveState);
+      await this.operations.complete(opId, result, postRevision);
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (checkpointed) {
+        await this.operations.noteError(opId, message).catch(() => undefined);
+      } else {
+        await this.operations.markUnknown(opId, message).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  private isTieringNotApplied(error: TieringError): boolean {
+    if (error.code === "POSTCONDITION_FAILED" || error.code === "EDIT_FAILED") {
+      const details = error.details;
+      return details != null && typeof details === "object" && (details as {rolledBack?: unknown}).rolledBack === true;
+    }
+    return [
+      "STATE_CHANGED",
+      "FILTERBLADE_NOT_LOADED",
+      "OPS_REQUIRED",
+      "OPS_INVALID",
+      "BASE_TYPE_NOT_FOUND",
+      "BASE_TYPE_NOT_APPLICABLE",
+      "TIER_OUT_OF_RANGE",
+      "BTM_MODE_INVALID",
+      "BTM_NOT_FOUND",
+      "BTM_DEFINITIONS_UNAVAILABLE",
+      "BTM_TIER_ENTRY_MISSING",
+      "BTM_DATA_UNAVAILABLE",
+      "DUPLICATE_TARGET",
+      "NO_CHANGES",
+    ].includes(error.code);
   }
 
   async saveState(targetPath?: string): Promise<{path: string; revision: string; changeCount: number; roundTrip: "ok"}> {

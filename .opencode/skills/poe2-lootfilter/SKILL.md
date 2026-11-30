@@ -1,6 +1,6 @@
 ---
 name: poe2-lootfilter
-description: Edit Path of Exile 2 loot filters through a live FilterBlade session with the filterblade MCP server. Use for reading the full entry catalog, tier lists, base-tier mapping, rule colors, font sizes, Show/Hide, sounds, effects, minimap icons, DisableDropSound, style combos, diffs, snapshots, revert, exporting all strictnesses, and explicit My Filters cloud saves.
+description: Edit Path of Exile 2 loot filters through a live FilterBlade session with the filterblade MCP server. Use for reading the full entry catalog, tier lists, base-tier mapping, rule colors, font sizes, Show/Hide, sounds, effects, minimap icons, DisableDropSound, style combos, BTM tier/lock writes, diffs, snapshots, revert, exporting all strictnesses, and explicit My Filters cloud saves.
 ---
 
 # PoE2 loot filter through FilterBlade
@@ -11,10 +11,10 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 
 - In OpenCode Code Mode, tools are grouped under the server name: `tools.filterblade.fb_status(...)`, `tools.filterblade.fb_edit_rules(...)`, and so on.
 - In clients without Code Mode, call the same tools directly by name: `fb_status`, `fb_edit_rules`, and so on.
-- The server registers 29 tools: `fb_status`, `fb_open`, `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`, `fb_list_appearance_options`, `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_recover_operation`, `fb_list_operations`, `fb_get_operation`, `fb_wait_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
+- The server registers 30 tools: `fb_status`, `fb_open`, `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`, `fb_list_appearance_options`, `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`, `fb_edit_btm`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_recover_operation`, `fb_list_operations`, `fb_get_operation`, `fb_wait_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
 - Catalog reads: `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`. They cover catalog, custom, tier, section, filler, and comment entries by stable `entryId`, including conditions, style combos, sound, effect, minimap, and `DisableDropSound`.
-- Tier and BTM reads: `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`. They are read-only in this slice; tier-list membership and BTM writes are not implemented yet.
-- Editable now: text color, border color, background color, font size, Show/Hide, sound, effect, minimap icon, `DisableDropSound`, and style-combo set/detach, on catalog rules by `id` or stable `entryId`. Tier lists, BTM, and custom-rule edits are later stages. Do not claim they work or fake them with direct file edits.
+- Tier and BTM reads: `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`. Tier-list writes are not implemented yet. BTM writes use `fb_edit_btm`.
+- Editable now: text color, border color, background color, font size, Show/Hide, sound, effect, minimap icon, `DisableDropSound`, and style-combo set/detach, on catalog rules by `id` or stable `entryId`; BTM tier and lock changes for base types already represented in the BTM tier entries. Tier-list and custom-rule edits are later stages. Do not claim they work or fake them with direct file edits.
 
 ## Mandatory workflow
 
@@ -61,13 +61,22 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 
 ## Tier lists and BTM
 
-These tools are read-only in the current slice. Use them for inspection and to answer questions about tier membership; do not attempt to write tier-list or BTM changes yet.
+Tier-list writes are not implemented in this slice. Use the tier-list tools for inspection and to answer questions about membership; do not attempt to write tier-list changes yet. BTM writes are implemented for base types already represented in the BTM tier entries.
 
 - `fb_list_tier_lists` returns every tier list with a stable `tierListId`, a human-friendly `label`, entry/tier counts, tier keys, groups, builder ids, and lock count. The result includes the auto-save `revision`. On the current `scibob baza` filter there are 82 lists; `1000016` is the Uniques list.
 - `fb_get_tier_list` accepts a string or numeric `tierListId`. It returns each entry's `entryId`, name, tier key, group, visibility, style combo, base types, and locked base types, plus `lockedItems` for the whole list. Entries with an empty tier key are preserved with `tier: ""`.
 - `fb_list_btm` returns the BTM definitions parsed from the option file plus current layers: `btmName`, version, tier count, catchall flag, change count, lock count, and layer id/version. The result includes the auto-save `revision`. The live filter uses `MasterBtmGear` and `MasterBtmJewellery`.
 - `fb_get_btm` returns the layer's changes as `{baseType, tier, mode, locked}`, every tier from `0` through the catchall tier, locked base types, and `unknownBaseTypes` for changes that do not match the item data. `mode: 2` means locked.
 - `TIER_LIST_NOT_FOUND`, `BTM_NOT_FOUND`, and `BTM_DEFINITIONS_UNAVAILABLE` mean the page data is missing or the id/name is wrong; re-read the list and do not invent ids.
+
+## BTM writes
+
+- Call `fb_get_btm` and pick an existing change. Only base types already represented in the BTM tier entries are writable; layer-only entries return `BASE_TYPE_NOT_APPLICABLE` rather than being moved into the filter.
+- `fb_edit_btm` takes `expectedRevision`, one `btmName`, and `ops`. `set` is `{op: "set", baseType, tier, mode?}`; `mode: 2` locks, `0` unlocks. `clear` returns the base type to its initial tier and removes the local layer override.
+- Valid tiers are `0` through `tierCount - 1`, plus the catchall tier when `catchall` is true. `TIER_OUT_OF_RANGE` and `BTM_MODE_INVALID` reject bad values before writing.
+- Start with `dryRun: true` and the current `expectedRevision`. The returned change is the effective assignment: `from` and `to` are `{tier, mode}` even when clearing an override.
+- Batch all changes for one BTM in a single call. Duplicate base types return `DUPLICATE_TARGET`; a no-op returns `NO_CHANGES` without writing.
+- The bridge snapshots the pre-state, validates that only the requested base types and the target BTM layer changed, and restores the pre-state on any failure. A successful write returns a post-snapshot and operation id. Use `fb_save_state` after accepted edits.
 
 ## Errors and stop conditions
 
@@ -87,6 +96,12 @@ These tools are read-only in the current slice. Use them for inspection and to a
 - `DUPLICATE_TARGET`: the batch edits the same rule twice. Combine the fields into one edit object.
 - `APPEARANCE_VALUE_INVALID`: a sound id, effect color, minimap size/color/shape, or control character is not accepted. Use a value from `fb_list_appearance_options`.
 - `APPEARANCE_OPTIONS_UNAVAILABLE`: a required appearance option table is missing from the page. Run `fb_self_test`; do not guess values or bypass validation.
+- `BASE_TYPE_NOT_APPLICABLE`: the BTM layer mentions this base type, but it is not represented in the BTM tier entries. Do not force it; check `fb_get_btm` and choose a base type that is actually mapped.
+- `BASE_TYPE_NOT_FOUND`: the base type is unknown to the BTM definition or item data. Re-read `fb_get_btm`.
+- `TIER_OUT_OF_RANGE`: the requested BTM tier is outside `0..tierCount-1` and the catchall tier. Re-read `fb_list_btm` for `tierCount` and `catchall`.
+- `BTM_MODE_INVALID`: `mode` must be `0` (normal) or `2` (locked).
+- `BTM_TIER_ENTRY_MISSING` / `BTM_DATA_UNAVAILABLE`: the page did not expose enough BTM tier data to apply the write safely. Stay read-only and report it.
+- `NO_CHANGES`: the requested BTM assignment already matches the effective state. Do not retry; no snapshot or revision change was made.
 - `RULE_NOT_EDITABLE`: the `entryId` is not a catalog rule. Custom, tier, section, filler, and comment entries are read-only until Stage D.
 - `RULE_MISMATCH`: `id` and `entryId` refer to different rules. Re-read the entry and choose one target.
 - `ENTRY_NOT_FOUND`: the `entryId` does not exist in the live filter. Re-read `fb_list_entries` or `fb_resolve_entry`.

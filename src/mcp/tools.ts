@@ -332,6 +332,47 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_edit_btm",
+    {
+      title: "Edit base tier mapping",
+      description:
+        "Apply base-tier-mapping (BTM) tier and lock changes in one batch. Target one btmName. Requires expectedRevision from fb_status or fb_get_btm. Use dryRun first. Only base types already present in the BTM definition are writable.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        btmName: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+        dryRun: z.boolean().optional(),
+        ops: z
+          .array(
+            z.discriminatedUnion("op", [
+              z.object({
+                op: z.literal("set"),
+                baseType: z.string().min(1),
+                tier: z.number().int().min(0).max(100),
+                mode: z.union([z.literal(0), z.literal(2)]).optional(),
+              }),
+              z.object({
+                op: z.literal("clear"),
+                baseType: z.string().min(1),
+              }),
+            ]),
+          )
+          .min(1),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.editBtm({
+          expectedRevision: args.expectedRevision,
+          btmName: args.btmName,
+          ops: args.ops,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+        }),
+      ),
+  );
+
+  server.registerTool(
     "fb_edit_rules",
     {
       title: "Edit rules",

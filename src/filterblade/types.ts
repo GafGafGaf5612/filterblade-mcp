@@ -251,6 +251,32 @@ export type BtmListResult = {
   btms: BtmSummary[];
 };
 
+export type BtmEditOp =
+  | {op: "set"; baseType: string; tier: number; mode?: 0 | 2 | undefined}
+  | {op: "clear"; baseType: string};
+
+export type BtmEditInput = {
+  expectedRevision: string;
+  btmName: string;
+  ops: BtmEditOp[];
+  dryRun?: boolean;
+  idempotencyKey?: string;
+};
+
+export type BtmEditChange = {
+  baseType: string;
+  from: {tier: number; mode: number};
+  to: {tier: number; mode: number};
+};
+
+export type BtmEditResult = {
+  revision: string;
+  changes: BtmEditChange[];
+  snapshot: string;
+  dryRun: boolean;
+  operationId: string;
+};
+
 export type EntryMatch = Pick<EntrySummary, "entryId" | "name" | "kind" | "section" | "conditional"> & {
   match: "exact" | "caseInsensitive" | "substring";
 };

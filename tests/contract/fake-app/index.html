@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
+  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, badBtmPostcondition: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
 
   function makeEntry(config) {
     const values = {
@@ -19,7 +19,7 @@
       UsedEntryStyleCombi: config.styleCombo ?? null,
       BaseType: config.baseTypes ?? null
     };
-    const initial = JSON.parse(JSON.stringify(values));
+    const initialValuesForEntry = JSON.parse(JSON.stringify(values));
     return {
       entryId: config.entryId,
       tierTagType: config.type,
@@ -36,10 +36,10 @@
         if (index != null && config.conditionValues && config.conditionValues[ident]) {
           return config.conditionValues[ident][index - 1] ?? null;
         }
-        return values[ident] ?? null;
+        return (initial ? initialValuesForEntry[ident] : values[ident]) ?? null;
       },
       setDynamicValue: (ident, value) => { values[ident] = value; },
-      reset: () => { for (const key of Object.keys(values)) values[key] = initial[key] ?? null; },
+      reset: () => { for (const key of Object.keys(values)) values[key] = initialValuesForEntry[key] ?? null; },
       getIdentList: () => {
         if (config.rawIdents) return config.rawIdents;
         const conditions = [...(config.conditions ?? [])];
@@ -56,7 +56,7 @@
       },
       isActive_ForUser: () => config.active !== false,
       getStrictnessInfo: () => config.inactiveReason ?? "",
-      isValueChanged: (ident) => ({isChanged_SaveState: JSON.stringify(values[ident]) !== JSON.stringify(initial[ident])}),
+      isValueChanged: (ident) => ({isChanged_SaveState: JSON.stringify(values[ident]) !== JSON.stringify(initialValuesForEntry[ident])}),
       getAppearanceIdents: () => VisualEditor.indexToFilterIdentifier,
       compileFullText: () => config.raw ?? ""
     };
@@ -141,6 +141,25 @@
     makeEntry({entryId: "comment:0", name: "", conditional: false, active: true}),
     makeEntry({entryId: "", name: "Unknown Entry", conditional: false, active: true})
   ];
+
+  const btmEntries = [
+    makeEntry({entryId: "btm:R1Top", name: "Btm R1Top", type: "btm", tier: "r1top", baseTypes: ["Mageblood", "Gold Pile", "Ring", "Pyrophyte Staff"]}),
+    makeEntry({entryId: "btm:R1Other", name: "Btm R1Other", type: "btm", tier: "r1other", baseTypes: []}),
+    makeEntry({entryId: "btm:R2Top", name: "Btm R2Top", type: "btm", tier: "r2top", baseTypes: []}),
+    makeEntry({entryId: "btm:R2Other", name: "Btm R2Other", type: "btm", tier: "r2other", baseTypes: []}),
+    makeEntry({entryId: "btm:R3Top", name: "Btm R3Top", type: "btm", tier: "r3top", baseTypes: []}),
+    makeEntry({entryId: "btm:R3Other", name: "Btm R3Other", type: "btm", tier: "r3other", baseTypes: []}),
+    makeEntry({entryId: "btm:R4Top", name: "Btm R4Top", type: "btm", tier: "r4top", baseTypes: []}),
+    makeEntry({entryId: "btm:R4Other", name: "Btm R4Other", type: "btm", tier: "r4other", baseTypes: []}),
+    makeEntry({entryId: "btm:J1", name: "Btm J1", type: "btm", tier: "j1", baseTypes: []}),
+    makeEntry({entryId: "btm:J2", name: "Btm J2", type: "btm", tier: "j2", baseTypes: []}),
+    makeEntry({entryId: "btm:J3", name: "Btm J3", type: "btm", tier: "j3", baseTypes: []}),
+    makeEntry({entryId: "btm:J4", name: "Btm J4", type: "btm", tier: "j4", baseTypes: []}),
+    makeEntry({entryId: "btm:E1", name: "Btm E1", type: "btm", tier: "e1", baseTypes: []}),
+    makeEntry({entryId: "btm:E2", name: "Btm E2", type: "btm", tier: "e2", baseTypes: []})
+  ];
+  const btmByName = {};
+  for (const entry of btmEntries) btmByName[entry.getDisplayName().replace(/^Btm /, "")] = entry;
 
   const byTag = {};
   for (const entry of entries) byTag[entry.tierTagType + ";" + entry.tierTagTier] = entry;
@@ -325,6 +344,7 @@
 
   function resetEntries() {
     for (const entry of entries) entry.reset();
+    for (const entry of btmEntries) entry.reset();
   }
 
   function applyContent() {
@@ -489,11 +509,141 @@
   VisualEditor.mapIconColors = ["Blue", "Green", "Red", "White", "Yellow"];
   VisualEditor.mapIconShapes = ["Circle", "Diamond", "Star", "Cross"];
 
+  function FakeBaseTypeMatrixData(parent, params, catchall) {
+    this.parent = parent;
+    this.params = params;
+    this.name = params.btmName;
+    this.version = params.btmVersion;
+    this.catchall = catchall;
+    this.tierData = params.tierData;
+    this.totalTiers = params.tierData.length;
+    this.tierToEntryOverview = {};
+    this.initial_b2t = {};
+    this.entryCluster = {entryList: []};
+    this.data = {localLayer: {id: "", version: "", changes: {}}};
+  }
+  FakeBaseTypeMatrixData.createParamObj = function (tierData, btmName, btmVersion, ruleSetName, extraClasses) {
+    return {tierData, btmName, btmVersion, ruleSetName, extraClasses};
+  };
+  FakeBaseTypeMatrixData.prototype.init = function () {
+    for (let tier = 0; tier < this.tierData.length; tier++) {
+      this.tierToEntryOverview[tier] = this.tierData[tier].entries;
+      for (const cluster of this.tierData[tier].entries) {
+        const list = cluster && Array.isArray(cluster.entryList) ? cluster.entryList : (cluster ? [cluster] : []);
+        for (const entry of list) {
+          this.entryCluster.entryList.push(entry);
+          const bases = entry.getDynamicValue("BaseType", true) || [];
+          for (const base of bases) {
+            if (!(base in this.initial_b2t)) this.initial_b2t[base] = tier;
+          }
+        }
+      }
+    }
+  };
+  FakeBaseTypeMatrixData.prototype.getTierCount = function () {
+    return this.totalTiers + (this.catchall ? 1 : 0);
+  };
+  FakeBaseTypeMatrixData.prototype.getTierOfBaseType = function (baseType) {
+    const change = this.data.localLayer.changes[baseType];
+    return change ? change.tier : this.initial_b2t[baseType];
+  };
+  FakeBaseTypeMatrixData.prototype.setBatch = async function (changes, mode) {
+    for (const baseType of Object.keys(changes)) {
+      const tier = Number(changes[baseType]);
+      for (const entry of this.entryCluster.entryList) {
+        const bases = entry.getDynamicValue("BaseType") || [];
+        if (bases.includes(baseType)) {
+          entry.setDynamicValue("BaseType", bases.filter((base) => base !== baseType));
+        }
+      }
+      const cluster = this.tierData[tier] && this.tierData[tier].entries[0];
+      const target = cluster ? (Array.isArray(cluster.entryList) ? cluster.entryList[0] : cluster) : null;
+      if (target) {
+        const bases = target.getDynamicValue("BaseType") || [];
+        if (!bases.includes(baseType)) target.setDynamicValue("BaseType", bases.concat(baseType));
+      }
+      if (tier === this.initial_b2t[baseType] && (mode || 0) === 0) {
+        delete this.data.localLayer.changes[baseType];
+      } else {
+        this.data.localLayer.changes[baseType] = {baseType, tier, mode: mode || 0};
+      }
+    }
+    if (window.__testState.badBtmPostcondition) {
+      const extra = "Mageblood";
+      for (const entry of this.entryCluster.entryList) {
+        const bases = entry.getDynamicValue("BaseType") || [];
+        if (bases.includes(extra)) entry.setDynamicValue("BaseType", bases.filter((base) => base !== extra));
+      }
+      const cluster = this.tierData[3] && this.tierData[3].entries[0];
+      const target = cluster ? (Array.isArray(cluster.entryList) ? cluster.entryList[0] : cluster) : null;
+      if (target) {
+        const bases = target.getDynamicValue("BaseType") || [];
+        if (!bases.includes(extra)) target.setDynamicValue("BaseType", bases.concat(extra));
+      }
+    }
+  };
+  FakeBaseTypeMatrixData.prototype.updateChanges = function () {
+    const content = JSON.parse(saveState.saveStateContent);
+    content.changeGroups = content.changeGroups || [];
+    let group = content.changeGroups[0];
+    if (!group) {
+      group = {presetDataObj: {display_name: "UserChanges", is_preset: false, date_modified: 0, meta_json_string: {}, tags: []}, groupChanges: [], changeGroupVersion: 4};
+      content.changeGroups.push(group);
+    }
+    let index = -1;
+    for (let i = 0; i < group.groupChanges.length; i++) {
+      const change = group.groupChanges[i];
+      const value = change.changeValue || {};
+      if (change.changeType === "dynamic" && value.btmName === this.name && value.logicName === "btmMergedChange2026Q1") {
+        index = i;
+        break;
+      }
+    }
+    const changes = {};
+    for (const baseType of Object.keys(this.data.localLayer.changes)) {
+      const change = this.data.localLayer.changes[baseType];
+      changes[baseType] = {tier: change.tier, mode: change.mode};
+    }
+    if (Object.keys(changes).length === 0) {
+      if (index >= 0) group.groupChanges.splice(index, 1);
+    } else {
+      const change = {
+        changeType: "dynamic",
+        changeValue: {
+          btmName: this.name,
+          btmVersion: this.version,
+          logicName: "btmMergedChange2026Q1",
+          layer: {
+            id: this.data.localLayer.id || "local",
+            version: this.data.localLayer.version || 1,
+            changes
+          }
+        }
+      };
+      if (index >= 0) group.groupChanges[index] = change;
+      else group.groupChanges.push(change);
+    }
+    saveState.saveStateContent = JSON.stringify(content);
+    saveState.meta_json_string.changeCount = (content.changeGroups || []).reduce(
+      (sum, candidate) => sum + (candidate.groupChanges ? candidate.groupChanges.length : 0),
+      0
+    );
+  };
+  window.BaseTypeMatrixData = FakeBaseTypeMatrixData;
+
   window.gFilterBlade = {
     isLoaded: true,
     aversion: "test-1",
     filterData: {
-      filterEntries: [...entries, ...customEntries],
+      filterEntries: [...entries, ...customEntries, ...btmEntries],
+      filterStructure: {
+        children: Object.keys(btmByName).map((name) => ({
+          name,
+          entryList: [btmByName[name]],
+          getDisplayName: () => btmByName[name].getDisplayName(),
+          getDynamicValue: (...args) => btmByName[name].getDynamicValue(...args)
+        }))
+      },
       tierListData: {tierLists},
       filterEntryStyles: {
         styleToDetails: {

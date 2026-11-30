@@ -7,6 +7,7 @@ import type {FilterBladeSession} from "../../src/filterblade/session.js";
 
 const expectedTools = [
   "fb_diff",
+  "fb_edit_btm",
   "fb_edit_rules",
   "fb_export_all",
   "fb_get_entry",
@@ -236,6 +237,41 @@ test("fb_list_btm and fb_get_btm forward reads", async () => {
     assert.equal((detail as {isError?: boolean}).isError, undefined);
     assert.ok(calls.some((call) => call.method === "listBtm"));
     assert.deepEqual(calls.find((call) => call.method === "getBtm")?.args, ["MasterBtmGear"]);
+  });
+});
+
+test("fb_edit_btm forwards revision, ops, dryRun, and idempotency key", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_edit_btm",
+      arguments: {
+        expectedRevision: "sha256:test",
+        btmName: "MasterBtmGear",
+        idempotencyKey: "btm-key-1",
+        dryRun: true,
+        ops: [
+          {op: "set", baseType: "Pyrophyte Staff", tier: 2, mode: 2},
+          {op: "clear", baseType: "Mageblood"},
+        ],
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    const input = calls.find((call) => call.method === "editBtm")?.args[0] as {
+      expectedRevision?: string;
+      btmName?: string;
+      idempotencyKey?: string;
+      dryRun?: boolean;
+      ops?: unknown[];
+    };
+    assert.equal(input.expectedRevision, "sha256:test");
+    assert.equal(input.btmName, "MasterBtmGear");
+    assert.equal(input.idempotencyKey, "btm-key-1");
+    assert.equal(input.dryRun, true);
+    assert.deepEqual(input.ops, [
+      {op: "set", baseType: "Pyrophyte Staff", tier: 2, mode: 2},
+      {op: "clear", baseType: "Mageblood"},
+    ]);
   });
 });
 

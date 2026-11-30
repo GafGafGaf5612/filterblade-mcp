@@ -1,7 +1,7 @@
 # `scibob baza` gap report
 
 Date: 2026-11-30
-Scope: Stage A + B2 + C1 MCP against a real 1.6 MB user filter. The B1 read model, S0 journal/async work, B2 catalog appearance writes, and C1 tier-list/BTM reads are implemented; Stage C2 and D are not.
+Scope: Stage A + B2 + C1 + C2a MCP against a real 1.6 MB user filter. The B1 read model, S0 journal/async work, B2 catalog appearance writes, C1 tier-list/BTM reads, and C2a BTM writes are implemented; C2b tier-list writes and Stage D are not.
 
 ## 1. Filter shape
 
@@ -128,7 +128,7 @@ Stage A exposes none of these rules, their priority (`2998`, `6000`, ...), their
   - `MasterBtmGear`: 301 base types.
 
 The `MasterBtmGear` change assigns custom tiers 0/1/2/4 to 301 base types. C1 exposes the
-tier lists and both BTM layers read-only; Stage C2 owns writes.
+tier lists and both BTM layers read-only; C2a adds BTM writes, and C2b owns tier-list writes.
 
 ### 3.7 Cloud load is not a byte-identical fixpoint
 
@@ -319,9 +319,22 @@ names.
   ones, locked base types, and `unknownBaseTypes` for names absent from the item data.
 - All four reads are revision-bound and do not mutate filter content.
 
-### C2 proposed: tier-list and BTM writes
+### C2a implemented: BTM writes
 
-### `fb_tier_edit`
+- `fb_edit_btm` takes `expectedRevision`, one `btmName`, and `ops` of `set`/`clear`.
+  `set` supports tier and `mode: 0|2`; `clear` removes the local override back to the initial tier.
+- Writes are limited to base types currently represented in the BTM tier entries. Layer-only
+  names return `BASE_TYPE_NOT_APPLICABLE`; unknown names return `BASE_TYPE_NOT_FOUND`.
+- The bridge pre-validates tiers/modes, snapshots the pre-state, applies the BTM data, verifies
+  that only the requested assignments and the target dynamic layer changed, and restores on
+  any failure. `dryRun` restores the content before returning.
+- The live `MasterBtmGear` round-trip moved `Akoyan Spear` from tier 1 to tier 3 and back,
+  restored content fixpoint `sha256:c3063374...bcc5`, and left no open operation.
+- C2a does not add tier-list writes, create/delete tier, or rule-condition edits.
+
+### C2b proposed: tier-list writes
+
+### `fb_edit_tier_list`
 
 ```ts
 {
@@ -338,21 +351,21 @@ names.
 }
 ```
 
-### `fb_btm_edit`
+### `fb_edit_btm` (implemented in C2a)
 
 ```ts
 {
   expectedRevision: string;
+  btmName: string;
   dryRun?: boolean;
   ops: Array<
-    | {op: "set"; btm: "MasterBtmGear" | "MasterBtmJewellery"; baseType: string;
-       tier: 0 | 1 | 2 | 3 | 4; mode?: number}
-    | {op: "clear"; btm: string; baseType: string}
+    | {op: "set"; baseType: string; tier: number; mode?: 0 | 2}
+    | {op: "clear"; baseType: string}
   >;
 }
 ```
 
-This directly addresses the 315 base-type overrides hidden in the two dynamic changes.
+### `fb_edit_tier_list` (proposed, C2b)
 
 ## 6. Proposed Stage D: custom rules, conditions, sections, order
 
@@ -428,7 +441,8 @@ Return the 64 section entries and their waypoints; move a rule by `Target` and r
    - B2 catalog appearance writes: implemented and verified live.
 2. Stage C tier lists and BTM.
    - C1 read-only tier lists and BTM: implemented and verified live.
-   - C2 tier-list and BTM writes: proposed.
+   - C2a BTM writes: implemented and verified live.
+   - C2b tier-list writes: proposed.
 3. Stage D custom rules, conditions, sections, and ordering.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud
    iteration 0 state after the test.

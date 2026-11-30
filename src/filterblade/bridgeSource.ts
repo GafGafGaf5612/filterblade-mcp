@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 21;
-export const BRIDGE_GLOBAL = "__fbBridge_v21";
+export const BRIDGE_VERSION = 26;
+export const BRIDGE_GLOBAL = "__fbBridge_v26";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -470,6 +470,76 @@ export const BRIDGE_SOURCE = String.raw`
     return count;
   }
 
+  function splitTopLevel(value) {
+    const text = String(value == null ? "" : value).trim();
+    const parts = [];
+    let start = 0;
+    let depth = 0;
+    let quote = null;
+    let escaped = false;
+    for (let index = 0; index < text.length; index++) {
+      const char = text[index];
+      if (quote) {
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (char === "\\") {
+          escaped = true;
+          continue;
+        }
+        if (char === quote) quote = null;
+        continue;
+      }
+      if (char === '"' || char === "'") {
+        quote = char;
+        continue;
+      }
+      if (char === "[" || char === "{" || char === "(") depth++;
+      else if (char === "]" || char === "}" || char === ")") depth--;
+      else if (char === "," && depth === 0) {
+        parts.push(text.slice(start, index).trim());
+        start = index + 1;
+      }
+    }
+    parts.push(text.slice(start).trim());
+    return parts;
+  }
+
+  function optionName(value) {
+    const text = String(value == null ? "" : value).trim();
+    if (text === "") return null;
+    if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+      try {
+        return JSON.parse(text);
+      } catch (error) {
+        return text.slice(1, -1);
+      }
+    }
+    return text;
+  }
+
+  function parseNestedStringArrays(value) {
+    const text = String(value == null ? "" : value).trim();
+    if (!text.startsWith("[") || !text.endsWith("]")) return null;
+    const inner = text.slice(1, -1).trim();
+    if (inner === "") return [];
+    const rows = [];
+    for (const rawRow of splitTopLevel(inner)) {
+      const row = rawRow.trim();
+      if (!row.startsWith("[") || !row.endsWith("]")) return null;
+      const body = row.slice(1, -1).trim();
+      if (body === "") {
+        rows.push([]);
+        continue;
+      }
+      const names = splitTopLevel(body).map(optionName);
+      if (names.some((name) => name == null || name === "")) return null;
+      rows.push(names);
+    }
+    return rows;
+  }
+
   function btmDefinitions() {
     const f = app();
     const raw = f && f.optionData && f.optionData.inputFile ? f.optionData.inputFile.raw : null;
@@ -499,12 +569,13 @@ export const BRIDGE_SOURCE = String.raw`
       const args = splitCallArguments(raw.slice(open + 1, close));
       const name = optionString(args[0]);
       const version = optionString(args[1]);
-      const defaultCategory = optionString(args[2]);
+      const ruleSetName = optionString(args[2]);
       const catchall = args[3] == null ? "" : args[3].trim();
-      const tierCount = countTopLevelArrayItems(args[5]);
-      if (!name || version == null || defaultCategory == null ||
+      const tierArgument = args.length >= 6 ? args[5] : args[4];
+      const tiers = parseNestedStringArrays(tierArgument);
+      if (!name || version == null || ruleSetName == null ||
           (catchall !== "true" && catchall !== "false") ||
-          tierCount == null || tierCount === 0) {
+          tiers == null || tiers.length === 0 || tiers.some((tier) => tier.length === 0)) {
         errors.push("invalid BaseTypeMatrix definition" + (name ? ": " + name : ""));
         cursor = close + 1;
         continue;
@@ -512,9 +583,10 @@ export const BRIDGE_SOURCE = String.raw`
       definitions.set(name, {
         btmName: name,
         version,
-        defaultCategory,
+        ruleSetName,
         catchall: catchall === "true",
-        tierCount
+        tiers,
+        tierCount: tiers.length
       });
       cursor = close + 1;
     }
@@ -564,6 +636,178 @@ export const BRIDGE_SOURCE = String.raw`
       }
     }
     return layers;
+  }
+
+  function btmChange(baseType, tier, mode) {
+    if (typeof BtmChange !== "undefined") return new BtmChange(baseType, tier, mode);
+    return {
+      baseType,
+      tier,
+      mode,
+      equals(other) {
+        return !!other && this.baseType === other.baseType && this.tier === other.tier && this.mode === other.mode;
+      }
+    };
+  }
+
+  function btmTierClusters(f, definition) {
+    const wanted = new Set();
+    for (const tier of definition.tiers) for (const name of tier) wanted.add(name);
+    const found = new Map();
+    const seen = new Set();
+    const walk = (value, depth) => {
+      if (!value || typeof value !== "object" || depth > 20 || seen.has(value)) return;
+      seen.add(value);
+      if (typeof value.name === "string" && wanted.has(value.name) && Array.isArray(value.entryList)) {
+        const existing = found.get(value.name);
+        if (!existing || (existing.entryList.length === 0 && value.entryList.length > 0)) {
+          found.set(value.name, value);
+        }
+      }
+      for (const key of Object.keys(value)) {
+        let child = null;
+        try {
+          child = value[key];
+        } catch (error) {
+          continue;
+        }
+        if (child && typeof child === "object") walk(child, depth + 1);
+      }
+    };
+    walk(f.filterData ? f.filterData.filterStructure : null, 0);
+    if (f.customizeTree && f.customizeTree.root) walk(f.customizeTree.root, 0);
+    const missing = [...wanted].filter((name) => {
+      const cluster = found.get(name);
+      return !cluster || !Array.isArray(cluster.entryList) || cluster.entryList.length === 0;
+    });
+    if (missing.length > 0) {
+      return {error: {code: "BTM_TIER_ENTRY_MISSING", details: {missing: missing.slice(0, 20)}}};
+    }
+    return {clusters: found};
+  }
+
+  function buildBtmData(f, definition, save) {
+    if (typeof BaseTypeMatrixData === "undefined" || typeof BaseTypeMatrixData.createParamObj !== "function") {
+      return {error: {code: "BTM_DATA_UNAVAILABLE", details: {missing: ["BaseTypeMatrixData"]}}};
+    }
+    const resolved = btmTierClusters(f, definition);
+    if (resolved.error) return resolved;
+    const tierData = definition.tiers.map((names, tier) => ({
+      tier,
+      entries: names.map((name) => resolved.clusters.get(name)),
+      items: []
+    }));
+    const params = BaseTypeMatrixData.createParamObj(
+      tierData,
+      definition.btmName,
+      definition.version,
+      definition.ruleSetName,
+      []
+    );
+    const data = new BaseTypeMatrixData({id: "fb-bridge-btm"}, params, definition.catchall);
+    data.init();
+    const local = data.data && data.data.localLayer ? data.data.localLayer : null;
+    if (!local) return {error: {code: "BTM_DATA_UNAVAILABLE", details: {missing: ["localLayer"]}}};
+    const layer = btmLayers(save).get(definition.btmName) || null;
+    local.id = layer && layer.layerId ? layer.layerId : "local";
+    local.version = layer && layer.layerVersion != null ? layer.layerVersion : 1;
+    local.changes = {};
+    for (const change of layer ? layer.changes : []) {
+      local.changes[change.baseType] = btmChange(change.baseType, change.tier, change.mode);
+    }
+    return {data, layer};
+  }
+
+  function btmAssignments(data) {
+    const map = new Map();
+    const addEntry = (entry) => {
+      if (!entry || typeof entry.getDynamicValue !== "function") return;
+      const baseTypes = entry.getDynamicValue("BaseType");
+      if (!Array.isArray(baseTypes)) return;
+      const id = entry.entryId == null ? "" : String(entry.entryId);
+      for (const baseType of baseTypes) {
+        if (!map.has(baseType)) map.set(baseType, new Set());
+        map.get(baseType).add(id);
+      }
+    };
+    for (const tier of Object.keys(data.tierToEntryOverview || {})) {
+      for (const entry of data.tierToEntryOverview[tier] || []) {
+        if (entry && Array.isArray(entry.entryList)) {
+          for (const child of entry.entryList) addEntry(child);
+        } else {
+          addEntry(entry);
+        }
+      }
+    }
+    return map;
+  }
+
+  function btmEntryTiers(data) {
+    const map = new Map();
+    for (const tier of Object.keys(data.tierToEntryOverview || {})) {
+      for (const entry of data.tierToEntryOverview[tier] || []) {
+        if (!entry) continue;
+        if (Array.isArray(entry.entryList)) {
+          for (const child of entry.entryList) map.set(String(child.entryId), Number(tier));
+        } else {
+          map.set(String(entry.entryId), Number(tier));
+        }
+      }
+    }
+    return map;
+  }
+
+  function btmLayerMap(layer) {
+    const map = new Map();
+    for (const change of layer ? layer.changes : []) {
+      map.set(change.baseType, {tier: change.tier, mode: change.mode});
+    }
+    return map;
+  }
+
+  function btmLayerDiff(before, after) {
+    const beforeMap = btmLayerMap(before);
+    const afterMap = btmLayerMap(after);
+    const changes = [];
+    const names = new Set([...beforeMap.keys(), ...afterMap.keys()]);
+    for (const baseType of names) {
+      const from = beforeMap.get(baseType) || null;
+      const to = afterMap.get(baseType) || null;
+      if (!from && !to) continue;
+      if (from && to && from.tier === to.tier && from.mode === to.mode) continue;
+      changes.push({baseType, from, to});
+    }
+    return changes.sort((left, right) => left.baseType.localeCompare(right.baseType));
+  }
+
+  function saveChangeMap(save) {
+    const map = new Map();
+    const content = parseContent(save);
+    for (const group of content && content.changeGroups ? content.changeGroups : []) {
+      for (const change of group.groupChanges ? group.groupChanges : []) {
+        const value = change.changeValue || {};
+        let key = null;
+        if (change.changeType === "dynamic") {
+          key = "dynamic|" + String(value.btmName || "") + "|" + String(value.logicName || "");
+        } else {
+          const ident = value.identifier && value.identifier.identifier ? value.identifier.identifier : value.identifier;
+          const item = value.items && value.items[0];
+          const ruleId = item && item.utilStats
+            ? (item.utilStats.cName || (item.utilStats.itemTag && item.utilStats.itemTag.value) || "unknown")
+            : (value.entryId != null ? "entry:" + String(value.entryId) : "global");
+          key = String(change.changeType) + "|" + String(ruleId) + "|" + String(ident);
+        }
+        map.set(key, canonicalJson(value));
+      }
+    }
+    return map;
+  }
+
+  function changedSaveKeys(before, after) {
+    const beforeMap = saveChangeMap(before);
+    const afterMap = saveChangeMap(after);
+    const keys = new Set([...beforeMap.keys(), ...afterMap.keys()]);
+    return [...keys].filter((key) => beforeMap.get(key) !== afterMap.get(key)).sort();
   }
 
   function normalizeEffectInput(effect) {
@@ -1301,7 +1545,7 @@ export const BRIDGE_SOURCE = String.raw`
       const byName = new Map(definitions.map((definition) => [definition.btmName, definition]));
       for (const name of layers.keys()) {
         if (!byName.has(name)) {
-          byName.set(name, {btmName: name, version: "", defaultCategory: "", catchall: null, tierCount: null});
+          byName.set(name, {btmName: name, version: "", ruleSetName: "", catchall: null, tiers: [], tierCount: null});
         }
       }
       const btms = [...byName.values()].map((definition) => {
@@ -1367,6 +1611,206 @@ export const BRIDGE_SOURCE = String.raw`
         lockedBaseTypes: changes.filter((change) => change.locked).map((change) => change.baseType).sort(),
         unknownBaseTypes
       };
+    },
+
+    async applyBtmEdits(btmName, ops, options) {
+      const opId = options && options.opId ? String(options.opId) : null;
+      if (opId) window.__fbOperation = {busy: true, opId};
+      try {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (!options || options.expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        if (!Array.isArray(ops) || ops.length === 0) return {error: {code: "OPS_REQUIRED"}};
+        const parsed = btmDefinitions();
+        if (parsed.errors.length > 0) {
+          return {error: {code: "BTM_DEFINITIONS_UNAVAILABLE", details: {errors: parsed.errors}}};
+        }
+        const name = String(btmName);
+        const definition = parsed.definitions.find((candidate) => candidate.btmName === name) || null;
+        if (!definition) return {error: {code: "BTM_NOT_FOUND", details: {btmName: name}}};
+
+        const built = buildBtmData(f, definition, before);
+        if (built.error) return built;
+        const data = built.data;
+        const initial = data.initial_b2t || {};
+        const currentAssignments = btmAssignments(data);
+        const maxTier = definition.catchall ? definition.tierCount : definition.tierCount - 1;
+        const requested = new Set();
+        for (const op of ops) {
+          if (!op || typeof op !== "object") return {error: {code: "OPS_INVALID"}};
+          const baseType = String(op.baseType == null ? "" : op.baseType);
+          if (baseType === "") return {error: {code: "BASE_TYPE_NOT_FOUND", details: {baseType}}};
+          if (requested.has(baseType)) {
+            return {error: {code: "DUPLICATE_TARGET", details: {baseType}}};
+          }
+          requested.add(baseType);
+          if (!Object.prototype.hasOwnProperty.call(initial, baseType)) {
+            return {error: {code: "BASE_TYPE_NOT_FOUND", details: {baseType}}};
+          }
+          if (!currentAssignments.has(baseType)) {
+            return {error: {code: "BASE_TYPE_NOT_APPLICABLE", details: {baseType}}};
+          }
+          if (op.op === "set") {
+            const tier = Number(op.tier);
+            const mode = op.mode == null ? 0 : Number(op.mode);
+            if (!Number.isInteger(tier) || tier < 0 || tier > maxTier) {
+              return {error: {code: "TIER_OUT_OF_RANGE", details: {baseType, tier, minTier: 0, maxTier}}};
+            }
+            if (mode !== 0 && mode !== 2) {
+              return {error: {code: "BTM_MODE_INVALID", details: {baseType, mode}}};
+            }
+          } else if (op.op !== "clear") {
+            return {error: {code: "OPS_INVALID", details: {op: op.op}}};
+          }
+        }
+
+        const beforeLayer = btmLayers(before).get(name) || null;
+        const beforeAssignments = btmAssignments(data);
+        const entryTiers = btmEntryTiers(data);
+        try {
+          for (const op of ops) {
+            if (op.op === "clear") {
+              await data.setBatch({[op.baseType]: Number(initial[op.baseType])}, 0);
+            } else {
+              await data.setBatch({[op.baseType]: Number(op.tier)}, op.mode == null ? 0 : Number(op.mode));
+            }
+          }
+          data.updateChanges();
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+
+        const after = f.changeStorage.getAutoSave();
+        const afterRevision = await sha256(canonicalJson(after));
+        const afterLayer = btmLayers(after).get(name) || null;
+        const layerChanges = btmLayerDiff(beforeLayer, afterLayer);
+        const unexpectedLayer = layerChanges.filter((change) => !requested.has(change.baseType));
+        const afterMap = btmLayerMap(afterLayer);
+        const afterAssignments = btmAssignments(data);
+        const problems = [];
+        for (const op of ops) {
+          const baseType = String(op.baseType);
+          const initialTier = Number(initial[baseType]);
+          const expectedTier = op.op === "clear" ? initialTier : Number(op.tier);
+          const ids = afterAssignments.get(baseType) || new Set();
+          if (ids.size === 0) problems.push({baseType, reason: "not assigned"});
+          for (const entryId of ids) {
+            if (entryTiers.get(entryId) !== expectedTier) {
+              problems.push({
+                baseType,
+                entryId,
+                reason: "wrong tier entry",
+                actual: entryTiers.get(entryId) ?? null,
+                expected: expectedTier
+              });
+            }
+          }
+          const to = afterMap.get(baseType) || null;
+          const expectedMode = op.op === "set" && op.mode != null ? Number(op.mode) : 0;
+          const expectLayerEntry = op.op === "set" &&
+            (Number(op.tier) !== initialTier || expectedMode !== 0);
+          if (expectLayerEntry) {
+            if (!to || to.tier !== Number(op.tier) || to.mode !== expectedMode) {
+              problems.push({baseType, reason: "layer mismatch", actual: to, expected: {tier: Number(op.tier), mode: expectedMode}});
+            }
+          } else if (to && !(to.tier === initialTier && to.mode === 0)) {
+            problems.push({baseType, reason: "unexpected layer entry", actual: to});
+          }
+        }
+        for (const [baseType, ids] of beforeAssignments) {
+          if (requested.has(baseType)) continue;
+          const now = afterAssignments.get(baseType) || new Set();
+          if ([...ids].sort().join("|") !== [...now].sort().join("|")) {
+            problems.push({baseType, reason: "unexpected assignment change"});
+          }
+        }
+        for (const baseType of afterAssignments.keys()) {
+          if (!beforeAssignments.has(baseType) && !requested.has(baseType)) {
+            problems.push({baseType, reason: "new unexpected assignment"});
+          }
+        }
+        const changedKeys = changedSaveKeys(before, after);
+        const allowedPrefix = "dynamic|" + name + "|";
+        const unexpectedKeys = changedKeys.filter((key) => !key.startsWith(allowedPrefix));
+        if (unexpectedLayer.length > 0 || problems.length > 0 || unexpectedKeys.length > 0) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+              details: {
+                rolledBack: restored.ok,
+                restoreError: restored.message,
+                unexpectedLayer,
+                problems,
+                unexpectedKeys
+              }
+            }
+          };
+        }
+
+        const beforeMap = btmLayerMap(beforeLayer);
+        const effective = [];
+        for (const op of ops) {
+          const baseType = String(op.baseType);
+          const initialTier = Number(initial[baseType]);
+          const from = beforeMap.get(baseType) || {tier: initialTier, mode: 0};
+          const to = afterMap.get(baseType) || {tier: initialTier, mode: 0};
+          if (from.tier !== to.tier || from.mode !== to.mode) {
+            effective.push({baseType, from, to});
+          }
+        }
+        if (effective.length === 0) {
+          if (afterRevision !== beforeRevision) {
+            const restored = await restoreState(before);
+            return {
+              error: {
+                code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+                details: {reason: "revision changed without effective changes", rolledBack: restored.ok}
+              }
+            };
+          }
+          return {error: {code: "NO_CHANGES"}};
+        }
+        if (options.dryRun) {
+          const restored = await restoreState(before);
+          if (!restored.ok) {
+            return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
+          }
+          const restoredSave = f.changeStorage.getAutoSave();
+          const restoredRevision = await sha256(canonicalJson(restoredSave));
+          return {
+            data: {
+              beforeRevision,
+              revision: restoredRevision,
+              changes: effective,
+              dryRun: true,
+              saveState: restoredSave
+            }
+          };
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: afterRevision,
+            changes: effective,
+            dryRun: false,
+            saveState: after
+          }
+        };
+      } finally {
+        if (opId) window.__fbOperation = {busy: false, opId};
+      }
     },
 
     listRules(filter) {
@@ -1717,6 +2161,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v21 = bridge;
+  window.__fbBridge_v26 = bridge;
 })();
 `;
