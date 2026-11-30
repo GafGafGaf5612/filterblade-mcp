@@ -49,7 +49,7 @@ test("tier and btm read model contract", {skip: !enabled}, async (t) => {
       const uniques = result.tierLists.find((list) => list.tierListId === "1000016");
       assert.ok(uniques);
       assert.equal(uniques.label, "Uniques");
-      assert.equal(uniques.entryCount, 2);
+      assert.equal(uniques.entryCount, 3);
       assert.equal(uniques.tierCount, 2);
       assert.deepEqual(uniques.tiers, ["t1", "t3"]);
       assert.deepEqual(uniques.groups, ["Uniques"]);
@@ -73,7 +73,7 @@ test("tier and btm read model contract", {skip: !enabled}, async (t) => {
       const details = await bridge.call<any>("getTierList", [1000016]);
       assert.match(details.revision, /^sha256:[0-9a-f]{64}$/);
       assert.deepEqual(details.lockedItems, ["Diamond", "Ring"]);
-      assert.equal(details.entries.length, 2);
+      assert.equal(details.entries.length, 3);
       const first = details.entries.find((entry: any) => entry.entryId === "355");
       assert.ok(first);
       assert.equal(first.index, 0);
@@ -215,6 +215,19 @@ test("tier and btm read model contract", {skip: !enabled}, async (t) => {
       try {
         const unavailable = await bridge.call<any>("listBtm");
         assert.equal(unavailable.error.code, "BTM_DEFINITIONS_UNAVAILABLE");
+      } finally {
+        await cdp!.evaluate("gFilterBlade.optionData.inputFile.raw = window.__savedOptionRaw");
+      }
+
+      await cdp!.evaluate(
+        "window.__savedOptionRaw = gFilterBlade.optionData.inputFile.raw; gFilterBlade.optionData.inputFile.raw = 'BaseTypeMatrix(\"SparseBtm\", \"1.0\", \"Default\", true, [[], [SparseTop]],)'",
+      );
+      try {
+        const sparse = await bridge.call<any>("listBtm");
+        assert.equal(sparse.error, undefined);
+        const definition = sparse.btms.find((btm: any) => btm.btmName === "SparseBtm");
+        assert.equal(definition?.tierCount, 2);
+        assert.equal(definition?.catchall, true);
       } finally {
         await cdp!.evaluate("gFilterBlade.optionData.inputFile.raw = window.__savedOptionRaw");
       }

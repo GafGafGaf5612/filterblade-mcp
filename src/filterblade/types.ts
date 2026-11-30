@@ -277,6 +277,44 @@ export type BtmEditResult = {
   operationId: string;
 };
 
+export type TierListEditOp =
+  | {
+      op: "move" | "add";
+      items: string[];
+      targetTier?: string | undefined;
+      targetEntryId?: string | number | undefined;
+    }
+  | {op: "remove"; items: string[]}
+  | {op: "lock"; items: string[]; locked: boolean};
+
+export type TierListEditInput = {
+  expectedRevision: string;
+  tierListId: string | number;
+  ops: TierListEditOp[];
+  dryRun?: boolean;
+  idempotencyKey?: string;
+};
+
+export type TierListPlacement = {
+  entryId: string;
+  tier: string;
+  locked: boolean;
+};
+
+export type TierListEditChange = {
+  baseType: string;
+  from: TierListPlacement | null;
+  to: TierListPlacement | null;
+};
+
+export type TierListEditResult = {
+  revision: string;
+  changes: TierListEditChange[];
+  snapshot: string;
+  dryRun: boolean;
+  operationId: string;
+};
+
 export type EntryMatch = Pick<EntrySummary, "entryId" | "name" | "kind" | "section" | "conditional"> & {
   match: "exact" | "caseInsensitive" | "substring";
 };

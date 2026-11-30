@@ -1,7 +1,7 @@
 # `scibob baza` gap report
 
 Date: 2026-11-30
-Scope: Stage A + B2 + C1 + C2a MCP against a real 1.6 MB user filter. The B1 read model, S0 journal/async work, B2 catalog appearance writes, C1 tier-list/BTM reads, and C2a BTM writes are implemented; C2b tier-list writes and Stage D are not.
+Scope: Stage A + B2 + C1 + C2 MCP against a real 1.6 MB user filter. The B1 read model, S0 journal/async work, B2 catalog appearance writes, C1 tier-list/BTM reads, and C2a/C2b tiering writes are implemented; Stage D is not.
 
 ## 1. Filter shape
 
@@ -324,34 +324,43 @@ names.
 - `fb_edit_btm` takes `expectedRevision`, one `btmName`, and `ops` of `set`/`clear`.
   `set` supports tier and `mode: 0|2`; `clear` removes the local override back to the initial tier.
 - Writes are limited to base types currently represented in the BTM tier entries. Layer-only
-  names return `BASE_TYPE_NOT_APPLICABLE`; unknown names return `BASE_TYPE_NOT_FOUND`.
-- The bridge pre-validates tiers/modes, snapshots the pre-state, applies the BTM data, verifies
-  that only the requested assignments and the target dynamic layer changed, and restores on
-  any failure. `dryRun` restores the content before returning.
+  names return `BASE_TYPE_NOT_APPLICABLE`; unknown names return `BASE_TYPE_NOT_FOUND`. The
+  catchall tier is read-only, so a catchall target returns `TIER_OUT_OF_RANGE`; a target tier
+  with no entry clusters returns `TIER_EMPTY` before any mutation.
+- The session saves the pre-snapshot; the bridge pre-validates tiers/modes, applies the BTM data,
+  verifies that only the requested assignments and the target dynamic layer changed, and restores
+  on any failure. `dryRun` restores the content before returning.
 - The live `MasterBtmGear` round-trip moved `Akoyan Spear` from tier 1 to tier 3 and back,
   restored content fixpoint `sha256:c3063374...bcc5`, and left no open operation.
-- C2a does not add tier-list writes, create/delete tier, or rule-condition edits.
+- C2a itself does not add create/delete tier or rule-condition edits.
 
-### C2b proposed: tier-list writes
+### C2b implemented: tier-list writes
+
+`fb_edit_tier_list` takes `expectedRevision`, one `tierListId`, and `ops` of `move`, `add`,
+`remove`, or `lock`. `move`/`add` target a panel by `targetTier`, `targetEntryId`, or both;
+`targetEntryId` is required when a tier has multiple entries. `add` requires an item not already
+in the list, and a repeated `remove` of an item already in the hidden tier returns
+`BASE_TYPE_ALREADY_HIDDEN`. Moves preserve lock state; `remove` moves to the hidden tier when
+present, otherwise deletes and unlocks. Create/delete tier remain deferred.
+The live `1000016` Uniques round-trip moved `Ring` from tier 1 to tier 2 and back, preserved
+its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open operation.
 
 ### `fb_edit_tier_list`
 
 ```ts
 {
   expectedRevision: string;
+  tierListId: string | number;
   dryRun?: boolean;
   ops: Array<
-    | {op: "add"; tierList: string; items: string[]; targetTier: string}
-    | {op: "remove"; tierList: string; items: string[]}
-    | {op: "move"; tierList: string; items: string[]; targetTier: string}
-    | {op: "createTier"; tierList: string; name: string; after?: string}
-    | {op: "deleteTier"; tierList: string; name: string}
-    | {op: "lock"; tierList: string; items: string[]; locked: boolean}
+    | {op: "move" | "add"; items: string[]; targetTier?: string; targetEntryId?: string | number}
+    | {op: "remove"; items: string[]}
+    | {op: "lock"; items: string[]; locked: boolean}
   >;
 }
 ```
 
-### `fb_edit_btm` (implemented in C2a)
+### `fb_edit_btm`
 
 ```ts
 {
@@ -364,8 +373,6 @@ names.
   >;
 }
 ```
-
-### `fb_edit_tier_list` (proposed, C2b)
 
 ## 6. Proposed Stage D: custom rules, conditions, sections, order
 
@@ -442,7 +449,7 @@ Return the 64 section entries and their waypoints; move a rule by `Target` and r
 2. Stage C tier lists and BTM.
    - C1 read-only tier lists and BTM: implemented and verified live.
    - C2a BTM writes: implemented and verified live.
-   - C2b tier-list writes: proposed.
+   - C2b tier-list writes: implemented and verified live.
 3. Stage D custom rules, conditions, sections, and ordering.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud
    iteration 0 state after the test.

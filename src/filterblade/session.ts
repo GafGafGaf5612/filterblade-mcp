@@ -53,6 +53,8 @@ import type {
   RuleSummary,
   Status,
   TierListDetails,
+  TierListEditInput,
+  TierListEditResult,
   TierListListResult,
 } from "./types.js";
 import {TieringEditor, TieringError} from "./tiering.js";
@@ -862,7 +864,46 @@ export class FilterBladeSession {
     });
   }
 
+  async editTierList(input: TierListEditInput): Promise<TierListEditResult> {
+    if (!Array.isArray(input.ops) || input.ops.length === 0) throw new Error("OPS_REQUIRED");
+    return this.editTiering({
+      tool: "fb_edit_tier_list",
+      input,
+      requestHash: revisionOf({
+        tierListId: String(input.tierListId),
+        ops: input.ops,
+        dryRun: !!input.dryRun,
+      }),
+      call: (opId) => this.tiering.editTierList(input, opId),
+    });
+  }
+
   private async editTiering<TChange>(args: {
+    tool: string;
+    input: {expectedRevision: string; dryRun?: boolean; idempotencyKey?: string};
+    requestHash: string;
+    call: (opId: string) => Promise<{
+      revision: string;
+      changes: TChange[];
+      dryRun: boolean;
+      saveState: unknown;
+    }>;
+  }): Promise<{
+    revision: string;
+    changes: TChange[];
+    snapshot: string;
+    dryRun: boolean;
+    operationId: string;
+  }> {
+    const release = this.acquireMutation(args.tool);
+    try {
+      return await this.editTieringLocked(args);
+    } finally {
+      release();
+    }
+  }
+
+  private async editTieringLocked<TChange>(args: {
     tool: string;
     input: {expectedRevision: string; dryRun?: boolean; idempotencyKey?: string};
     requestHash: string;
@@ -1012,6 +1053,7 @@ export class FilterBladeSession {
       "BASE_TYPE_NOT_FOUND",
       "BASE_TYPE_NOT_APPLICABLE",
       "TIER_OUT_OF_RANGE",
+      "TIER_EMPTY",
       "BTM_MODE_INVALID",
       "BTM_NOT_FOUND",
       "BTM_DEFINITIONS_UNAVAILABLE",
@@ -1019,6 +1061,15 @@ export class FilterBladeSession {
       "BTM_DATA_UNAVAILABLE",
       "DUPLICATE_TARGET",
       "NO_CHANGES",
+      "TIER_LIST_NOT_EDITABLE",
+      "TIER_TARGET_REQUIRED",
+      "TIER_TARGET_NOT_FOUND",
+      "TIER_NOT_FOUND",
+      "TIER_TARGET_AMBIGUOUS",
+      "TIER_LIST_ITEM_AMBIGUOUS",
+      "BASE_TYPE_NOT_IN_TIER_LIST",
+      "BASE_TYPE_ALREADY_IN_TIER_LIST",
+      "BASE_TYPE_ALREADY_HIDDEN",
     ].includes(error.code);
   }
 

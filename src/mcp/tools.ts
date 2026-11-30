@@ -336,7 +336,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Edit base tier mapping",
       description:
-        "Apply base-tier-mapping (BTM) tier and lock changes in one batch. Target one btmName. Requires expectedRevision from fb_status or fb_get_btm. Use dryRun first. Only base types already present in the BTM definition are writable.",
+        "Apply base-tier-mapping (BTM) tier and lock changes in one batch. Target one btmName. Requires expectedRevision from fb_status or fb_get_btm. Use dryRun first. Only base types represented in the BTM's initial tier entries are writable; layer-only names return BASE_TYPE_NOT_APPLICABLE. The catchall tier is read-only.",
       inputSchema: {
         expectedRevision: z.string().min(1),
         btmName: z.string().min(1),
@@ -365,6 +365,58 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         session.editBtm({
           expectedRevision: args.expectedRevision,
           btmName: args.btmName,
+          ops: args.ops,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_edit_tier_list",
+    {
+      title: "Edit tier list",
+      description:
+        "Apply tier-list moves, adds, removes, and locks for one tierListId. Target a tier by targetTier, or by targetEntryId when the tier has multiple entries (or to target a specific panel directly). Requires expectedRevision. Use dryRun first. Moves preserve the item's lock state; add requires an item not already in the list.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        tierListId: entryIdInputSchema,
+        idempotencyKey: z.string().min(1).max(200).optional(),
+        dryRun: z.boolean().optional(),
+        ops: z
+          .array(
+            z.discriminatedUnion("op", [
+              z.object({
+                op: z.literal("move"),
+                items: z.array(z.string().min(1)).min(1),
+                targetTier: z.string().max(200).optional(),
+                targetEntryId: entryIdInputSchema.optional(),
+              }),
+              z.object({
+                op: z.literal("add"),
+                items: z.array(z.string().min(1)).min(1),
+                targetTier: z.string().max(200).optional(),
+                targetEntryId: entryIdInputSchema.optional(),
+              }),
+              z.object({
+                op: z.literal("remove"),
+                items: z.array(z.string().min(1)).min(1),
+              }),
+              z.object({
+                op: z.literal("lock"),
+                items: z.array(z.string().min(1)).min(1),
+                locked: z.boolean(),
+              }),
+            ]),
+          )
+          .min(1),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.editTierList({
+          expectedRevision: args.expectedRevision,
+          tierListId: args.tierListId,
           ops: args.ops,
           ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
           ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),

@@ -1,6 +1,6 @@
 import {z} from "zod";
 import type {Bridge} from "./bridge.js";
-import type {BtmEditChange, BtmEditInput} from "./types.js";
+import type {BtmEditChange, BtmEditInput, TierListEditChange, TierListEditInput} from "./types.js";
 
 const revisionSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 
@@ -19,6 +19,28 @@ export const btmEditPayloadSchema = z.object({
 });
 
 export type BtmEditPayload = z.infer<typeof btmEditPayloadSchema> & {saveState: unknown};
+
+const tierListPlacementSchema = z.object({
+  entryId: z.string(),
+  tier: z.string(),
+  locked: z.boolean(),
+});
+
+const tierListEditChangeSchema = z.object({
+  baseType: z.string(),
+  from: tierListPlacementSchema.nullable(),
+  to: tierListPlacementSchema.nullable(),
+});
+
+export const tierListEditPayloadSchema = z.object({
+  beforeRevision: revisionSchema,
+  revision: revisionSchema,
+  changes: z.array(tierListEditChangeSchema),
+  dryRun: z.boolean(),
+  saveState: z.unknown(),
+});
+
+export type TierListEditPayload = z.infer<typeof tierListEditPayloadSchema> & {saveState: unknown};
 
 type BridgeError = {error: {code: string; message?: string; details?: unknown}};
 
@@ -70,5 +92,30 @@ export class TieringEditor {
       throw new Error("STATE_INVALID: BTM edit returned no saveState");
     }
     return {...data, changes: data.changes as BtmEditChange[], saveState: data.saveState} as BtmEditPayload;
+  }
+
+  async editTierList(input: TierListEditInput, opId: string): Promise<TierListEditPayload> {
+    const raw = await this.bridge.call<unknown>(
+      "applyTierListEdits",
+      [
+        String(input.tierListId),
+        input.ops,
+        {
+          expectedRevision: input.expectedRevision,
+          dryRun: input.dryRun ?? false,
+          opId,
+        },
+      ],
+      120_000,
+    );
+    const value = unwrap(raw);
+    const payload = value != null && typeof value === "object" && "data" in value
+      ? (value as {data: unknown}).data
+      : value;
+    const data = tierListEditPayloadSchema.parse(payload);
+    if (data.saveState == null || typeof data.saveState !== "object") {
+      throw new Error("STATE_INVALID: tier-list edit returned no saveState");
+    }
+    return {...data, changes: data.changes as TierListEditChange[], saveState: data.saveState} as TierListEditPayload;
   }
 }

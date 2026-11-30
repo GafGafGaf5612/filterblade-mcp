@@ -9,6 +9,161 @@ import {revisionOf} from "../../src/core/revision.js";
 const live = process.env.FILTERBLADE_LIVE === "1";
 const endpoint = `http://127.0.0.1:${process.env.FILTERBLADE_CDP_PORT ?? "9222"}`;
 
+test("live tier list writes", {skip: !live}, async () => {
+  const target = await selectFilterBladeTarget(endpoint);
+  const cdp = await CdpConnection.connect(target.webSocketDebuggerUrl, 60_000);
+  try {
+    await waitForAppPage(cdp, "https://www.filterblade.xyz");
+    const bridge = new Bridge(cdp);
+    await bridge.inject();
+    const session = new FilterBladeSession(bridge, new StateStore(process.cwd()));
+
+    const listId = 1000016;
+    const before = await session.status();
+    const beforeState = await session.getState() as {saveStateContent: string};
+    const beforeContent = revisionOf(JSON.parse(beforeState.saveStateContent));
+    const list = await session.getTierList(listId);
+    const source = list.entries.find((entry) => entry.baseTypes.includes("Ring")) ??
+      list.entries.find((entry) => entry.baseTypes.length > 0);
+    assert.ok(source, "no tier-list entry with base types");
+    const item = source.baseTypes.includes("Ring") ? "Ring" : source.baseTypes[0];
+    const destination = list.entries.find((entry) => entry.entryId !== source.entryId && entry.tier !== source.tier);
+    assert.ok(destination, "no second tier to move into");
+    const originalLocked = source.lockedBaseTypes.includes(item);
+    const stamp = Date.now();
+    let mutated = false;
+    let restoreError: unknown = null;
+    try {
+      const dry = await session.editTierList({
+        expectedRevision: (await session.status()).revision,
+        tierListId: listId,
+        dryRun: true,
+        ops: [{
+          op: "move",
+          items: [item],
+          targetTier: destination.tier,
+          targetEntryId: destination.entryId,
+        }],
+      });
+      assert.equal(dry.dryRun, true);
+      assert.deepEqual(dry.changes, [{
+        baseType: item,
+        from: {entryId: source.entryId, tier: source.tier, locked: originalLocked},
+        to: {entryId: destination.entryId, tier: destination.tier, locked: originalLocked},
+      }]);
+      const afterDryState = await session.getState() as {saveStateContent: string};
+      assert.equal(
+        revisionOf(JSON.parse(afterDryState.saveStateContent)),
+        beforeContent,
+        "tier-list dry run did not restore content",
+      );
+      const afterDry = await session.getTierList(listId);
+      assert.equal(
+        afterDry.entries.find((entry) => entry.entryId === source.entryId)?.lockedBaseTypes.includes(item),
+        originalLocked,
+        "tier-list dry run did not restore lock state",
+      );
+
+      mutated = true;
+      const applied = await session.editTierList({
+        expectedRevision: (await session.status()).revision,
+        tierListId: listId,
+        idempotencyKey: `live-tier-${stamp}-set`,
+        ops: [{
+          op: "move",
+          items: [item],
+          targetTier: destination.tier,
+          targetEntryId: destination.entryId,
+        }],
+      });
+      assert.equal(applied.dryRun, false);
+      assert.equal(applied.changes[0]?.to.entryId, destination.entryId);
+      const moved = await session.getTierList(listId);
+      assert.equal(
+        moved.entries.find((entry) => entry.entryId === source.entryId)?.baseTypes.includes(item),
+        false,
+      );
+      assert.ok(
+        moved.entries.find((entry) => entry.entryId === destination.entryId)?.baseTypes.includes(item),
+      );
+      assert.equal(
+        moved.entries.find((entry) => entry.entryId === destination.entryId)?.lockedBaseTypes.includes(item),
+        originalLocked,
+      );
+
+      const back = await session.editTierList({
+        expectedRevision: (await session.status()).revision,
+        tierListId: listId,
+        idempotencyKey: `live-tier-${stamp}-back`,
+        ops: [{
+          op: "move",
+          items: [item],
+          targetTier: source.tier,
+          targetEntryId: source.entryId,
+        }],
+      });
+      assert.equal(back.changes[0]?.to.entryId, source.entryId);
+      const restored = await session.getTierList(listId);
+      assert.ok(
+        restored.entries.find((entry) => entry.entryId === source.entryId)?.baseTypes.includes(item),
+      );
+      assert.equal(
+        restored.entries.find((entry) => entry.entryId === source.entryId)?.lockedBaseTypes.includes(item),
+        originalLocked,
+      );
+
+      const stale = await session.status();
+      await assert.rejects(
+        () => session.editTierList({
+          expectedRevision: `sha256:${"0".repeat(64)}`,
+          tierListId: listId,
+          ops: [{
+            op: "move",
+            items: [item],
+            targetTier: destination.tier,
+            targetEntryId: destination.entryId,
+          }],
+        }),
+        /STATE_CHANGED/,
+      );
+      assert.equal((await session.status()).revision, stale.revision);
+    } finally {
+      const currentState = await session.getState() as {saveStateContent: string};
+      const currentContent = revisionOf(JSON.parse(currentState.saveStateContent));
+      if (mutated && currentContent !== beforeContent) {
+        try {
+          const snapshots = await session.listSnapshots(200);
+          const targetSnapshot = snapshots.find(
+            (snapshot) => snapshot.label === "pre-fb_edit_tier_list" && snapshot.revision === before.revision,
+          )?.id;
+          if (!targetSnapshot) throw new Error("no pre-tier-list-edit snapshot for the live test");
+          await session.revert(
+            targetSnapshot,
+            (await session.status()).revision,
+            `live-tier-${stamp}-restore`,
+          );
+        } catch (error) {
+          restoreError = error;
+        }
+      }
+    }
+
+    const finalState = await session.getState() as {saveStateContent: string};
+    const finalContent = revisionOf(JSON.parse(finalState.saveStateContent));
+    assert.equal(
+      finalContent,
+      beforeContent,
+      `live tier-list state was not restored: ${String(restoreError ?? "content mismatch")}`,
+    );
+    const open = (await session.listOperations(50)).filter(
+      (operation) => !["committed", "failed", "rolled_back"].includes(operation.phase),
+    );
+    assert.deepEqual(open, []);
+  } finally {
+    cdp.close();
+  }
+});
+
 test("live btm writes", {skip: !live}, async () => {
   const target = await selectFilterBladeTarget(endpoint);
   const cdp = await CdpConnection.connect(target.webSocketDebuggerUrl, 60_000);

@@ -9,6 +9,7 @@ const expectedTools = [
   "fb_diff",
   "fb_edit_btm",
   "fb_edit_rules",
+  "fb_edit_tier_list",
   "fb_export_all",
   "fb_get_entry",
   "fb_get_operation",
@@ -271,6 +272,43 @@ test("fb_edit_btm forwards revision, ops, dryRun, and idempotency key", async ()
     assert.deepEqual(input.ops, [
       {op: "set", baseType: "Pyrophyte Staff", tier: 2, mode: 2},
       {op: "clear", baseType: "Mageblood"},
+    ]);
+  });
+});
+
+test("fb_edit_tier_list forwards tierListId, ops, dryRun, and idempotency key", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_edit_tier_list",
+      arguments: {
+        expectedRevision: "sha256:test",
+        tierListId: 1000016,
+        idempotencyKey: "tier-key-1",
+        dryRun: true,
+        ops: [
+          {op: "move", items: ["Ring"], targetEntryId: 357},
+          {op: "add", items: ["Mageblood"], targetTier: "t2"},
+          {op: "lock", items: ["Diamond"], locked: false},
+        ],
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    const input = calls.find((call) => call.method === "editTierList")?.args[0] as {
+      expectedRevision?: string;
+      tierListId?: string | number;
+      idempotencyKey?: string;
+      dryRun?: boolean;
+      ops?: unknown[];
+    };
+    assert.equal(input.expectedRevision, "sha256:test");
+    assert.equal(input.tierListId, 1000016);
+    assert.equal(input.idempotencyKey, "tier-key-1");
+    assert.equal(input.dryRun, true);
+    assert.deepEqual(input.ops, [
+      {op: "move", items: ["Ring"], targetEntryId: 357},
+      {op: "add", items: ["Mageblood"], targetTier: "t2"},
+      {op: "lock", items: ["Diamond"], locked: false},
     ]);
   });
 });

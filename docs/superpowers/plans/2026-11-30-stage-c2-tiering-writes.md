@@ -18,7 +18,7 @@
 - A failed postcondition or exception must restore the pre-edit save state and return a named error; if restore fails, return `ROLLBACK_FAILED`.
 - Reject unknown base types, out-of-range BTM tiers, invalid modes, duplicate items, and stale revisions before accepting an operation.
 - Do not add create-tier, delete-tier, or rule-condition writes in C2.
-- Bump the bridge version for every bridge-source change. C2a currently uses 26; C2b will bump again for its bridge changes.
+- Bump the bridge version for every bridge-source change. C2 currently uses 30.
 
 ## Review Focus
 
@@ -198,7 +198,7 @@ Run build, unit, contract, and the live test. Commit docs and the live test.
 
 - [ ] **Step 1: Write failing contract tests**
 
-Cover: move between tiers, add, remove to the hidden tier when present, remove from the list when absent, lock/unlock, ambiguous target tier with and without `targetEntryId`, unknown item, stale revision, duplicate item, dry run, exception rollback, and postcondition rollback.
+Cover: move between tiers, add, remove to the hidden tier when present, remove from the list when absent, remove a locked item from a hidden-less list and reload, lock/unlock, ambiguous target tier with and without `targetEntryId`, unknown item, stale revision, duplicate item, dry run, exception rollback, postcondition rollback, empty BTM target tier, and redundant-layer no-op restore.
 
 - [ ] **Step 2: Implement panel resolution and validation**
 

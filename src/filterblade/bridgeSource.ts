@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 26;
-export const BRIDGE_GLOBAL = "__fbBridge_v26";
+export const BRIDGE_VERSION = 30;
+export const BRIDGE_GLOBAL = "__fbBridge_v30";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -572,10 +572,13 @@ export const BRIDGE_SOURCE = String.raw`
       const ruleSetName = optionString(args[2]);
       const catchall = args[3] == null ? "" : args[3].trim();
       const tierArgument = args.length >= 6 ? args[5] : args[4];
-      const tiers = parseNestedStringArrays(tierArgument);
+      let tiers = parseNestedStringArrays(tierArgument);
+      if (tiers == null && args.length === 6 && (args[5] == null || args[5].trim() === "")) {
+        tiers = parseNestedStringArrays(args[4]);
+      }
       if (!name || version == null || ruleSetName == null ||
           (catchall !== "true" && catchall !== "false") ||
-          tiers == null || tiers.length === 0 || tiers.some((tier) => tier.length === 0)) {
+          tiers == null || tiers.length === 0) {
         errors.push("invalid BaseTypeMatrix definition" + (name ? ": " + name : ""));
         cursor = close + 1;
         continue;
@@ -810,6 +813,81 @@ export const BRIDGE_SOURCE = String.raw`
     return [...keys].filter((key) => beforeMap.get(key) !== afterMap.get(key)).sort();
   }
 
+  function tierPanelEntryId(panel) {
+    return panel && panel.filterEntry && panel.filterEntry.entryId != null
+      ? String(panel.filterEntry.entryId)
+      : String(panel && panel.id != null ? panel.id : "");
+  }
+
+  function tierPanelTier(panel) {
+    return panel && panel.filterEntry && panel.filterEntry.tierTagTier != null
+      ? String(panel.filterEntry.tierTagTier)
+      : "";
+  }
+
+  function tierPanelLocked(panel, baseType) {
+    if (!panel || !panel.filterEntry || typeof panel.filterEntry.getTierList !== "function") {
+      throw new Error("TIER_LIST_NOT_EDITABLE: lock state unavailable");
+    }
+    const list = panel.filterEntry.getTierList();
+    if (!list || typeof list.isItemLocked !== "function") {
+      throw new Error("TIER_LIST_NOT_EDITABLE: lock state unavailable");
+    }
+    return !!list.isItemLocked(baseType);
+  }
+
+  function tierPanelPlacements(group) {
+    const map = new Map();
+    for (const panel of Object.values(group.panels || {})) {
+      const id = String(panel.id);
+      for (const baseType of Array.isArray(panel.value) ? panel.value : []) {
+        if (!map.has(baseType)) map.set(baseType, new Set());
+        map.get(baseType).add(id);
+      }
+    }
+    return map;
+  }
+
+  function tierPanelLocks(group) {
+    const map = new Map();
+    for (const panel of Object.values(group.panels || {})) {
+      for (const baseType of Array.isArray(panel.value) ? panel.value : []) {
+        if (!map.has(baseType)) map.set(baseType, false);
+        if (tierPanelLocked(panel, baseType)) map.set(baseType, true);
+      }
+    }
+    return map;
+  }
+
+  function tierPanelInfo(panel, locked) {
+    return {
+      entryId: tierPanelEntryId(panel),
+      tier: tierPanelTier(panel),
+      locked: !!locked
+    };
+  }
+
+  function tierAllowedKeys(group) {
+    const allowed = new Set();
+    for (const panel of Object.values(group.panels || {})) {
+      const entry = panel.filterEntry || {};
+      const names = [
+        typeof entry.getDisplayName === "function" ? entry.getDisplayName() : null,
+        ...(Array.isArray(entry.linkedSearchNames) ? entry.linkedSearchNames : []),
+        entry.tierTagType && entry.tierTagTier ? entry.tierTagType + ";" + entry.tierTagTier : null,
+        entry.entryId != null ? "entry:" + String(entry.entryId) : null,
+        entry.entryId != null ? String(entry.entryId) : null
+      ].filter((name) => name != null && name !== "");
+      for (const name of names) {
+        for (const ident of ["BaseType", "BaseTypeLock"]) {
+          allowed.add("normal|" + name + "|" + ident);
+          allowed.add("conditional|" + name + "|" + ident);
+        }
+      }
+    }
+    return allowed;
+  }
+
   function normalizeEffectInput(effect) {
     if (effect == null) return null;
     return effect.temp ? [String(effect.color), "Temp"] : [String(effect.color)];
@@ -950,6 +1028,59 @@ export const BRIDGE_SOURCE = String.raw`
   function parseContent(save) {
     try {
       return JSON.parse(save.saveStateContent);
+    } catch {
+      return null;
+    }
+  }
+
+  function contentFingerprint(save) {
+    try {
+      const content = parseContent(save);
+      return content == null ? null : canonicalJson(content);
+    } catch {
+      return null;
+    }
+  }
+
+  function normalizedBtmContent(save, name, redundantBases) {
+    try {
+      const content = parseContent(save);
+      if (content == null || typeof content !== "object") return null;
+      const copy = JSON.parse(JSON.stringify(content));
+      if (!Array.isArray(copy.changeGroups)) return null;
+      for (const group of copy.changeGroups) {
+        if (!group || typeof group !== "object" || !Array.isArray(group.groupChanges)) continue;
+        const remaining = [];
+        for (const change of group.groupChanges) {
+          if (!change || typeof change !== "object") {
+            remaining.push(change);
+            continue;
+          }
+          const value = change.changeValue && typeof change.changeValue === "object" ? change.changeValue : {};
+          if (change.changeType !== "dynamic" || String(value.btmName == null ? "" : value.btmName) !== name) {
+            remaining.push(change);
+            continue;
+          }
+          const logicName = value.logicName == null ? null : String(value.logicName);
+          if (logicName != null && logicName !== "btmMergedChange2026Q1") {
+            remaining.push(change);
+            continue;
+          }
+          const layer = value.layer && typeof value.layer === "object" ? value.layer : {};
+          const changes = layer.changes && typeof layer.changes === "object" ? layer.changes : {};
+          let removedRedundant = false;
+          for (const baseType of redundantBases) {
+            if (Object.prototype.hasOwnProperty.call(changes, baseType)) {
+              delete changes[baseType];
+              removedRedundant = true;
+            }
+          }
+          if (removedRedundant && Object.keys(changes).length === 0) continue;
+          remaining.push(change);
+        }
+        group.groupChanges = remaining;
+      }
+      return canonicalJson(copy);
     } catch {
       return null;
     }
@@ -1324,6 +1455,329 @@ export const BRIDGE_SOURCE = String.raw`
       }
     },
 
+    async applyTierListEdits(tierListId, ops, options) {
+      const opId = options && options.opId ? String(options.opId) : null;
+      if (opId) window.__fbOperation = {busy: true, opId};
+      try {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (!options || options.expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        if (!Array.isArray(ops) || ops.length === 0) return {error: {code: "OPS_REQUIRED"}};
+        if (typeof CustomSet === "undefined" || typeof CustomSet.getGlobalSetGroupManager !== "function") {
+          return {error: {code: "TIER_LIST_NOT_EDITABLE", details: {reason: "CustomSet unavailable"}}};
+        }
+        const manager = CustomSet.getGlobalSetGroupManager();
+        const id = String(tierListId);
+        const group = manager && manager.groups ? manager.groups[id] : null;
+        const panels = group && group.panels ? Object.values(group.panels) : [];
+        if (!group || panels.length === 0) {
+          return {error: {code: "TIER_LIST_NOT_EDITABLE", details: {tierListId: id}}};
+        }
+        for (const panel of panels) {
+          const list = panel && panel.filterEntry && typeof panel.filterEntry.getTierList === "function"
+            ? panel.filterEntry.getTierList()
+            : null;
+          if (!list || typeof list.isItemLocked !== "function") {
+            return {error: {code: "TIER_LIST_NOT_EDITABLE", details: {reason: "lock state unavailable"}}};
+          }
+        }
+        const itemData = f.itemsData && f.itemsData.itemsBasetypeDictionary
+          ? f.itemsData.itemsBasetypeDictionary
+          : null;
+        if (!itemData) {
+          return {error: {code: "TIER_LIST_NOT_EDITABLE", details: {reason: "item data unavailable"}}};
+        }
+        const hiddenPanelId = group.dedicatedHiddenPanelId;
+        const hiddenPanel = hiddenPanelId == null
+          ? null
+          : panels.find((panel) => String(panel.id) === String(hiddenPanelId)) || null;
+        if (hiddenPanelId != null && !hiddenPanel) {
+          return {error: {code: "TIER_LIST_NOT_EDITABLE", details: {reason: "hidden panel missing"}}};
+        }
+        const resolveTarget = (op) => {
+          if (op.targetEntryId != null) {
+            const wanted = String(op.targetEntryId);
+            const matches = panels.filter((panel) => tierPanelEntryId(panel) === wanted);
+            if (matches.length === 0) return {error: {code: "TIER_TARGET_NOT_FOUND", details: {targetEntryId: wanted}}};
+            if (matches.length > 1) {
+              return {error: {code: "TIER_TARGET_AMBIGUOUS", details: {targetEntryId: wanted, count: matches.length}}};
+            }
+            return {panel: matches[0]};
+          }
+          if (op.targetTier == null) return {error: {code: "TIER_TARGET_REQUIRED"}};
+          const tier = String(op.targetTier);
+          const matches = panels.filter((panel) => tierPanelTier(panel) === tier);
+          if (matches.length === 0) {
+            return {
+              error: {
+                code: "TIER_NOT_FOUND",
+                details: {tier, entries: panels.map((panel) => ({entryId: tierPanelEntryId(panel), tier: tierPanelTier(panel)}))}
+              }
+            };
+          }
+          if (matches.length > 1) {
+            return {
+              error: {
+                code: "TIER_TARGET_AMBIGUOUS",
+                details: {tier, entryIds: matches.map((panel) => tierPanelEntryId(panel))}
+              }
+            };
+          }
+          return {panel: matches[0]};
+        };
+
+        const requested = new Set();
+        const planned = [];
+        for (const op of ops) {
+          if (!op || typeof op !== "object") return {error: {code: "OPS_INVALID"}};
+          if (!Array.isArray(op.items) || op.items.length === 0) {
+            return {error: {code: "OPS_INVALID", details: {op: op.op}}};
+          }
+          if (op.op !== "move" && op.op !== "add" && op.op !== "remove" && op.op !== "lock") {
+            return {error: {code: "OPS_INVALID", details: {op: op.op}}};
+          }
+          let target = null;
+          if (op.op === "move" || op.op === "add") {
+            const resolved = resolveTarget(op);
+            if (resolved.error) return resolved;
+            target = resolved.panel;
+          }
+          for (const rawItem of op.items) {
+            const item = String(rawItem == null ? "" : rawItem);
+            if (item === "") return {error: {code: "BASE_TYPE_NOT_FOUND", details: {baseType: item}}};
+            if (requested.has(item)) return {error: {code: "DUPLICATE_TARGET", details: {baseType: item}}};
+            requested.add(item);
+            if (!Object.prototype.hasOwnProperty.call(itemData, item)) {
+              return {error: {code: "BASE_TYPE_NOT_FOUND", details: {baseType: item}}};
+            }
+            const current = panels.filter((panel) => Array.isArray(panel.value) && panel.value.includes(item));
+            if (current.length > 1) {
+              return {
+                error: {
+                  code: "TIER_LIST_ITEM_AMBIGUOUS",
+                  details: {baseType: item, entryIds: current.map((panel) => tierPanelEntryId(panel))}
+                }
+              };
+            }
+            if ((op.op === "move" || op.op === "remove" || op.op === "lock") && current.length === 0) {
+              return {error: {code: "BASE_TYPE_NOT_IN_TIER_LIST", details: {baseType: item, tierListId: id}}};
+            }
+            if (op.op === "add" && current.length > 0) {
+              return {
+                error: {
+                  code: "BASE_TYPE_ALREADY_IN_TIER_LIST",
+                  details: {baseType: item, tierListId: id, entryId: tierPanelEntryId(current[0])}
+                }
+              };
+            }
+            if (op.op === "remove" && hiddenPanel && current.length === 1 && String(current[0].id) === String(hiddenPanel.id)) {
+              return {error: {code: "BASE_TYPE_ALREADY_HIDDEN", details: {baseType: item, tierListId: id}}};
+            }
+            planned.push({op, item, current: current[0] || null, target});
+          }
+        }
+
+        let beforePlacements;
+        let beforeLocks;
+        try {
+          beforePlacements = tierPanelPlacements(group);
+          beforeLocks = tierPanelLocks(group);
+        } catch (error) {
+          return {
+            error: {
+              code: "TIER_LIST_NOT_EDITABLE",
+              details: {reason: "lock state unavailable", message: String(error && error.message ? error.message : error)}
+            }
+          };
+        }
+        const setLock = async (panel, item, locked) => {
+          panel.filterEntry.getTierList().lockItem(item, locked);
+          await panel.updateChanges();
+        };
+        const moveItem = async (item, source, target) => {
+          const wasLocked = source ? tierPanelLocked(source, item) : false;
+          if (source) await group.deleteValue_AndFilter([item], true);
+          await group.addValue_AndFilter([item], target.id, undefined, false);
+          if (wasLocked) await setLock(target, item, true);
+        };
+        try {
+          for (const plan of planned) {
+            const {op, item, target} = plan;
+            if (op.op === "move" || op.op === "add") {
+              const current = plan.current;
+              if (current && String(current.id) === String(target.id)) continue;
+              if (current) await moveItem(item, current, target);
+              else await group.addValue_AndFilter([item], target.id, undefined, false);
+            } else if (op.op === "remove") {
+              const current = plan.current;
+              if (hiddenPanel && String(current.id) !== String(hiddenPanel.id)) {
+                await moveItem(item, current, hiddenPanel);
+              } else {
+                await group.deleteValue_AndFilter([item], false);
+              }
+            } else if (op.op === "lock") {
+              await setLock(plan.current, item, op.locked === true);
+            }
+          }
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+
+        const after = f.changeStorage.getAutoSave();
+        const afterRevision = await sha256(canonicalJson(after));
+        let afterPlacements;
+        let afterLocks;
+        try {
+          afterPlacements = tierPanelPlacements(group);
+          afterLocks = tierPanelLocks(group);
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+              details: {
+                reason: "postcondition unavailable",
+                rolledBack: restored.ok,
+                restoreError: restored.message,
+                message: String(error && error.message ? error.message : error)
+              }
+            }
+          };
+        }
+        const problems = [];
+        for (const plan of planned) {
+          const {op, item} = plan;
+          const actualPanels = afterPlacements.get(item) || new Set();
+          const expectedPanelId = op.op === "move" || op.op === "add"
+            ? String(plan.target.id)
+            : op.op === "remove"
+              ? (hiddenPanel && String(plan.current.id) !== String(hiddenPanel.id) ? String(hiddenPanel.id) : null)
+              : String(plan.current.id);
+          if (expectedPanelId == null) {
+            if (actualPanels.size > 0) problems.push({baseType: item, reason: "still assigned", actual: [...actualPanels]});
+          } else if (actualPanels.size !== 1 || !actualPanels.has(expectedPanelId)) {
+            problems.push({baseType: item, reason: "wrong panel", actual: [...actualPanels], expected: expectedPanelId});
+          }
+          const expectedLock = op.op === "lock"
+            ? op.locked === true
+            : op.op === "remove" && expectedPanelId == null
+              ? false
+              : (beforeLocks.get(item) || false);
+          const actualLock = afterLocks.get(item) || false;
+          if (actualLock !== expectedLock) {
+            problems.push({baseType: item, reason: "wrong lock", actual: actualLock, expected: expectedLock});
+          }
+        }
+        const allBases = new Set([...beforePlacements.keys(), ...afterPlacements.keys()]);
+        for (const baseType of allBases) {
+          if (requested.has(baseType)) continue;
+          const beforeSet = beforePlacements.get(baseType) || new Set();
+          const afterSet = afterPlacements.get(baseType) || new Set();
+          if ([...beforeSet].sort().join("|") !== [...afterSet].sort().join("|")) {
+            problems.push({baseType, reason: "unexpected placement change"});
+          }
+          if ((beforeLocks.get(baseType) || false) !== (afterLocks.get(baseType) || false)) {
+            problems.push({baseType, reason: "unexpected lock change"});
+          }
+        }
+        const allowedKeys = tierAllowedKeys(group);
+        const changedKeys = changedSaveKeys(before, after);
+        const unexpectedKeys = changedKeys.filter((key) => !allowedKeys.has(key));
+        if (problems.length > 0 || unexpectedKeys.length > 0) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+              details: {rolledBack: restored.ok, restoreError: restored.message, problems, unexpectedKeys}
+            }
+          };
+        }
+
+        const panelById = new Map(panels.map((panel) => [String(panel.id), panel]));
+        const effective = [];
+        for (const item of requested) {
+          const fromSet = beforePlacements.get(item) || new Set();
+          const toSet = afterPlacements.get(item) || new Set();
+          const fromPanel = fromSet.size === 1 ? panelById.get([...fromSet][0]) || null : null;
+          const toPanel = toSet.size === 1 ? panelById.get([...toSet][0]) || null : null;
+          const from = fromPanel
+            ? tierPanelInfo(fromPanel, beforeLocks.get(item) || false)
+            : null;
+          const to = toPanel
+            ? tierPanelInfo(toPanel, afterLocks.get(item) || false)
+            : null;
+          if (JSON.stringify(from) !== JSON.stringify(to)) {
+            effective.push({baseType: item, from, to});
+          }
+        }
+        if (effective.length === 0) {
+          const beforeContent = contentFingerprint(before);
+          const afterContent = contentFingerprint(after);
+          const contentChanged = beforeContent == null || afterContent == null || beforeContent !== afterContent;
+          if (contentChanged) {
+            const restored = await restoreState(before);
+            if (!restored.ok) {
+              return {
+                error: {
+                  code: "ROLLBACK_FAILED",
+                  details: {reason: "no effective changes", restoreError: restored.message}
+                }
+              };
+            }
+            return {
+              error: {
+                code: "POSTCONDITION_FAILED",
+                details: {
+                  reason: "content changed without effective changes",
+                  rolledBack: true,
+                  changedKeys
+                }
+              }
+            };
+          }
+          return {error: {code: "NO_CHANGES"}};
+        }
+        if (options.dryRun) {
+          const restored = await restoreState(before);
+          if (!restored.ok) {
+            return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
+          }
+          const restoredSave = f.changeStorage.getAutoSave();
+          return {
+            data: {
+              beforeRevision,
+              revision: await sha256(canonicalJson(restoredSave)),
+              changes: effective,
+              dryRun: true,
+              saveState: restoredSave
+            }
+          };
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: afterRevision,
+            changes: effective,
+            dryRun: false,
+            saveState: after
+          }
+        };
+      } finally {
+        if (opId) window.__fbOperation = {busy: false, opId};
+      }
+    },
+
     operationState() {
       return window.__fbOperation ?? {busy: false, opId: null};
     },
@@ -1638,7 +2092,9 @@ export const BRIDGE_SOURCE = String.raw`
         const data = built.data;
         const initial = data.initial_b2t || {};
         const currentAssignments = btmAssignments(data);
-        const maxTier = definition.catchall ? definition.tierCount : definition.tierCount - 1;
+        const beforeLayer = btmLayers(before).get(name) || null;
+        const beforeLayerMap = btmLayerMap(beforeLayer);
+        const maxTier = definition.tierCount - 1;
         const requested = new Set();
         for (const op of ops) {
           if (!op || typeof op !== "object") return {error: {code: "OPS_INVALID"}};
@@ -1648,8 +2104,15 @@ export const BRIDGE_SOURCE = String.raw`
             return {error: {code: "DUPLICATE_TARGET", details: {baseType}}};
           }
           requested.add(baseType);
-          if (!Object.prototype.hasOwnProperty.call(initial, baseType)) {
-            return {error: {code: "BASE_TYPE_NOT_FOUND", details: {baseType}}};
+          const hasInitial = Object.prototype.hasOwnProperty.call(initial, baseType);
+          const hasLayer = beforeLayerMap.has(baseType);
+          if (!hasInitial) {
+            return {
+              error: {
+                code: hasLayer ? "BASE_TYPE_NOT_APPLICABLE" : "BASE_TYPE_NOT_FOUND",
+                details: {baseType}
+              }
+            };
           }
           if (!currentAssignments.has(baseType)) {
             return {error: {code: "BASE_TYPE_NOT_APPLICABLE", details: {baseType}}};
@@ -1660,6 +2123,9 @@ export const BRIDGE_SOURCE = String.raw`
             if (!Number.isInteger(tier) || tier < 0 || tier > maxTier) {
               return {error: {code: "TIER_OUT_OF_RANGE", details: {baseType, tier, minTier: 0, maxTier}}};
             }
+            if (!Array.isArray(definition.tiers[tier]) || definition.tiers[tier].length === 0) {
+              return {error: {code: "TIER_EMPTY", details: {baseType, tier}}};
+            }
             if (mode !== 0 && mode !== 2) {
               return {error: {code: "BTM_MODE_INVALID", details: {baseType, mode}}};
             }
@@ -1668,7 +2134,6 @@ export const BRIDGE_SOURCE = String.raw`
           }
         }
 
-        const beforeLayer = btmLayers(before).get(name) || null;
         const beforeAssignments = btmAssignments(data);
         const entryTiers = btmEntryTiers(data);
         try {
@@ -1771,14 +2236,45 @@ export const BRIDGE_SOURCE = String.raw`
           }
         }
         if (effective.length === 0) {
-          if (afterRevision !== beforeRevision) {
+          const beforeContent = contentFingerprint(before);
+          const afterContent = contentFingerprint(after);
+          const contentChanged = beforeContent == null || afterContent == null || beforeContent !== afterContent;
+          if (contentChanged) {
+            const redundantBases = new Set();
+            const allRedundant = layerChanges.length > 0 && layerChanges.every((change) => {
+              const initialTier = Number(initial[change.baseType]);
+              const redundant = requested.has(change.baseType) &&
+                change.to == null &&
+                change.from != null &&
+                change.from.tier === initialTier &&
+                change.from.mode === 0;
+              if (redundant) redundantBases.add(change.baseType);
+              return redundant;
+            });
+            const normalizedBefore = allRedundant ? normalizedBtmContent(before, name, redundantBases) : null;
+            const explained = normalizedBefore != null && afterContent != null && normalizedBefore === afterContent;
             const restored = await restoreState(before);
-            return {
-              error: {
-                code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
-                details: {reason: "revision changed without effective changes", rolledBack: restored.ok}
-              }
-            };
+            if (!restored.ok) {
+              return {
+                error: {
+                  code: "ROLLBACK_FAILED",
+                  details: {reason: "no effective changes", restoreError: restored.message}
+                }
+              };
+            }
+            if (!explained) {
+              return {
+                error: {
+                  code: "POSTCONDITION_FAILED",
+                  details: {
+                    reason: "content changed without effective changes",
+                    rolledBack: true,
+                    changedKeys,
+                    layerChanges
+                  }
+                }
+              };
+            }
           }
           return {error: {code: "NO_CHANGES"}};
         }
@@ -2161,6 +2657,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v26 = bridge;
+  window.__fbBridge_v30 = bridge;
 })();
 `;

@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, badBtmPostcondition: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
+  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
 
   function makeEntry(config) {
     const values = {
@@ -125,6 +125,16 @@
       metaData: {CustomUserEntryDisplayName: "Tier A"},
       raw: "# FilterBlade: Conditional Entry\nShow\nBaseType == \"Mageblood\""
     }),
+    makeEntry({
+      entryId: "?UniquesNewTiersHidden",
+      name: "Hidden",
+      conditional: true,
+      showHide: "Hide",
+      conditions: [{ident: "Rarity", operator: "==", value: ["Unique"]}],
+      operators: {Rarity: "=="},
+      metaData: {CustomUserEntryDisplayName: "Hidden"},
+      raw: "# FilterBlade: Conditional Entry\nHide\nRarity Unique"
+    }),
     makeEntry({entryId: "c4.gear", name: "", conditional: false, active: true}),
     makeEntry({
       entryId: "?NameCollision",
@@ -178,7 +188,7 @@
   }
 
   function makeTierList(id, filterEntries, lockData) {
-    return {
+    const list = {
       tierListId: id,
       filterEntries,
       lockData: lockData ?? {},
@@ -192,17 +202,190 @@
       isItemLocked: function (item) { return this.lockData[item] === true; },
       lockItem: function (item, locked) { this.lockData[item] = locked; }
     };
+    for (const entry of filterEntries) entry.getTierList = () => list;
+    return list;
   }
 
   const uniquesTierOne = entries.find((entry) => entry.entryId === 355);
   const uniquesTierThree = entries.find((entry) => entry.entryId === 357);
   const goldPile = entries.find((entry) => entry.entryId === 900);
   const customTier = customEntries.find((entry) => entry.entryId === "?TierRuleANewTier");
+  const hiddenTier = customEntries.find((entry) => entry.entryId === "?UniquesNewTiersHidden");
   const tierLists = {
-    1000016: makeTierList(1000016, [uniquesTierOne, uniquesTierThree], {Ring: true, Diamond: true}),
+    1000016: makeTierList(1000016, [uniquesTierOne, uniquesTierThree, hiddenTier], {Ring: true, Diamond: true}),
     1000001: makeTierList(1000001, [goldPile], {}),
     1000094: makeTierList(1000094, [customTier, customTier], {})
   };
+
+  function upsertTierChange(entry, ident, newValue) {
+    const content = JSON.parse(saveState.saveStateContent);
+    content.changeGroups = content.changeGroups || [];
+    let group = content.changeGroups[0];
+    if (!group) {
+      group = {presetDataObj: {display_name: "UserChanges", is_preset: false, date_modified: 0, meta_json_string: {}, tags: []}, groupChanges: [], changeGroupVersion: 4};
+      content.changeGroups.push(group);
+    }
+    const conditional = entry.conditional === true;
+    const name = entry.getDisplayName();
+    const itemTag = entry.tierTagType + ";" + entry.tierTagTier;
+    const key = conditional ? String(entry.entryId) : name;
+    const index = group.groupChanges.findIndex((candidate) => {
+      const value = candidate.changeValue || {};
+      const candidateIdent = value.identifier && value.identifier.identifier ? value.identifier.identifier : value.identifier;
+      if (candidateIdent !== ident || candidate.changeType !== (conditional ? "conditional" : "normal")) return false;
+      if (conditional) return String(value.entryId) === key;
+      const item = value.items && value.items[0];
+      return !!item && !!item.utilStats && (item.utilStats.cName === name || (item.utilStats.itemTag && item.utilStats.itemTag.value === itemTag));
+    });
+    const empty = !newValue || (
+      Array.isArray(newValue.added) && newValue.added.length === 0 &&
+      Array.isArray(newValue.removed) && newValue.removed.length === 0
+    );
+    if (empty) {
+      if (index >= 0) group.groupChanges.splice(index, 1);
+    } else {
+      const changeValue = {
+        identifier: {identifier: ident, mode: "change", index: 1, version: 3, isReal: true},
+        newValue
+      };
+      if (conditional) {
+        changeValue.version = 3;
+        changeValue.entryId = entry.entryId;
+      } else {
+        changeValue.items = [{stats: {}, utilStats: {cName: name, source: "OptFileQuickSearch", cVers: "0.0", itemTag}}];
+      }
+      const change = {changeType: conditional ? "conditional" : "normal", changeValue};
+      if (index >= 0) group.groupChanges[index] = change;
+      else group.groupChanges.push(change);
+    }
+    saveState.saveStateContent = JSON.stringify(content);
+    saveState.meta_json_string.changeCount = (content.changeGroups || []).reduce(
+      (sum, candidate) => sum + (candidate.groupChanges ? candidate.groupChanges.length : 0),
+      0
+    );
+  }
+
+  function makeTierPanel(group, list, entry, index) {
+    const panel = {
+      id: String(entry.entryId) + (index === 0 ? "" : "@" + index),
+      filterEntry: entry,
+      value: (entry.getDynamicValue("BaseType") || []).slice(),
+      settings: {group: list.tierListId, isTheDedicatedHiddenPanel: String(entry.entryId).includes("Hidden")},
+      isLoaded_HTML: () => false,
+      updateChanges: function () {
+        entry.setDynamicValue("BaseType", this.value.slice());
+        const initial = entry.getDynamicValue("BaseType", true) || [];
+        const added = this.value.filter((base) => !initial.includes(base));
+        const removed = initial.filter((base) => !this.value.includes(base));
+        upsertTierChange(entry, "BaseType", added.length || removed.length
+          ? {version: 2, logic: "change", isWildcard: false, added, removed, operator: "=="}
+          : null);
+        const initialLocks = list.lockData_Initial || {};
+        const presetLocks = list.lockData_Presets || {};
+        const baseLocked = this.value.filter((base) => initialLocks[base] === true || presetLocks[base] === true);
+        const currentLocked = this.value.filter((base) => list.isItemLocked(base));
+        const addedLocks = currentLocked.filter((base) => !baseLocked.includes(base));
+        const removedLocks = baseLocked.filter((base) => !currentLocked.includes(base));
+        upsertTierChange(entry, "BaseTypeLock", addedLocks.length || removedLocks.length
+          ? {version: 1, added: addedLocks, removed: removedLocks, operator: "=="}
+          : null);
+        if (window.__testState.mutateNoopContent) {
+          const content = JSON.parse(saveState.saveStateContent);
+          content.strictness = {name: "Mutated"};
+          saveState.saveStateContent = JSON.stringify(content);
+        }
+      }
+    };
+    return panel;
+  }
+
+  function makeTierGroup(id, list) {
+    const group = {
+      valueGroupId: id,
+      panels: {},
+      dedicatedHiddenPanelId: null,
+      isCompleteTierList: () => true,
+      getAllValuesWithTier: function (initial) {
+        const values = {};
+        for (const panel of Object.values(this.panels)) {
+          const bases = panel.filterEntry.getDynamicValue("BaseType", !!initial) || [];
+          for (const base of bases) values[base] = panel.id;
+        }
+        return values;
+      },
+      getCurrentPanelForBaseType: function (baseType) {
+        return Object.values(this.panels).find((panel) => panel.value.includes(baseType)) || null;
+      },
+      getValueChild: function (baseType) {
+        const panel = this.getCurrentPanelForBaseType(baseType);
+        return panel ? {parent: panel} : null;
+      },
+      addValue_AndFilter: async function (items, targetId, _unused, lock) {
+        const target = this.panels[String(targetId)];
+        for (const item of items) {
+          if (window.__testState.throwOnTierItem === item) {
+            throw new Error("test tier failure");
+          }
+          for (const panel of Object.values(this.panels)) {
+            const index = panel.value.indexOf(item);
+            if (index >= 0) panel.value.splice(index, 1);
+          }
+          if (!target.value.includes(item)) target.value.push(item);
+          list.lockItem(item, lock !== false);
+          target.updateChanges();
+        }
+        if (window.__testState.badTierPostcondition) {
+          const extra = "Diamond";
+          for (const panel of Object.values(this.panels)) {
+            const index = panel.value.indexOf(extra);
+            if (index >= 0) panel.value.splice(index, 1);
+          }
+          if (!target.value.includes(extra)) target.value.push(extra);
+          target.updateChanges();
+        }
+      },
+      deleteValue_AndFilter: async function (items, keepLocks) {
+        for (const item of items) {
+          for (const panel of Object.values(this.panels)) {
+            const index = panel.value.indexOf(item);
+            if (index < 0) continue;
+            panel.value.splice(index, 1);
+            if (!keepLocks) list.lockItem(item, false);
+            panel.updateChanges();
+          }
+        }
+      },
+      moveValue_AndFilter: async function (items, targetId) {
+        for (const item of items) {
+          const source = this.getCurrentPanelForBaseType(item);
+          const locked = source ? list.isItemLocked(item) : false;
+          await this.deleteValue_AndFilter([item], true);
+          await this.addValue_AndFilter([item], targetId, undefined, locked);
+        }
+      },
+      removeValue_AndFilter: async function (items, targetId) {
+        await this.moveValue_AndFilter(items, targetId);
+      }
+    };
+    list.filterEntries.forEach((entry, index) => {
+      const panel = makeTierPanel(group, list, entry, index);
+      group.panels[String(panel.id)] = panel;
+      if (panel.settings.isTheDedicatedHiddenPanel) group.dedicatedHiddenPanelId = panel.id;
+    });
+    return group;
+  }
+
+  function CustomSetGetGlobalSetGroupManager() {
+    const groups = {};
+    for (const id of Object.keys(tierLists)) groups[id] = makeTierGroup(id, tierLists[id]);
+    return {groups};
+  }
+  function CustomSet() {
+    throw new Error("CustomSet is not constructed directly in the fake app");
+  }
+  CustomSet.getGlobalSetGroupManager = CustomSetGetGlobalSetGroupManager;
+  window.CustomSet = CustomSet;
+
 
   const btmOptionText = [
     'BaseTypeMatrix("MasterBtmGear", "1.0", "Default", true, [],',
@@ -227,6 +410,8 @@
     Mageblood: {},
     "Gold Pile": {},
     Ring: {},
+    Diamond: {},
+    "Spinel Ring": {},
     "Pyrophyte Staff": {}
   };
 
@@ -246,6 +431,14 @@
     meta_json_string: {changeCount: 0, lastGameType: "Poe2"},
     tags: []
   };
+
+  // Live keeps lockData_Initial empty and persists locks as BaseTypeLock changes.
+  upsertTierChange(uniquesTierOne, "BaseTypeLock", {
+    version: 1,
+    added: ["Ring", "Diamond"],
+    removed: [],
+    operator: "=="
+  });
 
   function randomName(length) {
     const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -344,19 +537,48 @@
 
   function resetEntries() {
     for (const entry of entries) entry.reset();
+    for (const entry of customEntries) entry.reset();
     for (const entry of btmEntries) entry.reset();
   }
 
   function applyContent() {
     const content = JSON.parse(saveState.saveStateContent);
+    const pool = [...entries, ...customEntries, ...btmEntries];
     for (const group of content.changeGroups || []) {
       for (const change of group.groupChanges || []) {
         const value = change.changeValue;
         if (!value || !value.identifier) continue;
+        const ident = value.identifier.identifier;
         const name = value.items && value.items[0] && value.items[0].utilStats ? value.items[0].utilStats.cName : null;
-        const entry = entries.find((candidate) => candidate.getDisplayName() === name);
-        if (entry) entry.setDynamicValue(value.identifier.identifier, value.newValue);
+        const itemTag = value.items && value.items[0] && value.items[0].utilStats && value.items[0].utilStats.itemTag
+          ? value.items[0].utilStats.itemTag.value
+          : null;
+        const entry = value.entryId != null
+          ? pool.find((candidate) => String(candidate.entryId) === String(value.entryId))
+          : pool.find((candidate) => candidate.getDisplayName() === name || (itemTag && candidate.tierTagType + ";" + candidate.tierTagTier === itemTag));
+        if (!entry) continue;
+        if (ident === "BaseType" && value.newValue && value.newValue.logic === "change") {
+          const added = Array.isArray(value.newValue.added) ? value.newValue.added : [];
+          const removed = new Set(Array.isArray(value.newValue.removed) ? value.newValue.removed : []);
+          const next = (entry.getDynamicValue("BaseType") || []).filter((base) => !removed.has(base));
+          for (const base of added) if (!next.includes(base)) next.push(base);
+          entry.setDynamicValue("BaseType", next);
+        } else if (ident === "BaseTypeLock" && value.newValue) {
+          const list = entry.getTierList ? entry.getTierList() : null;
+          if (!list) continue;
+          for (const base of value.newValue.added || []) list.lockItem(base, true);
+          for (const base of value.newValue.removed || []) list.lockItem(base, false);
+        } else {
+          entry.setDynamicValue(ident, value.newValue);
+        }
       }
+    }
+  }
+
+  function resetTierLocks() {
+    for (const list of Object.values(tierLists)) {
+      list.lockData = JSON.parse(JSON.stringify(list.lockData_Initial || {}));
+      list.lockData_Presets = JSON.parse(JSON.stringify(list.lockData_PresetInitial || {}));
     }
   }
 
@@ -628,6 +850,11 @@
       (sum, candidate) => sum + (candidate.groupChanges ? candidate.groupChanges.length : 0),
       0
     );
+    if (window.__testState.mutateBtmNoopContent) {
+      const mutated = JSON.parse(saveState.saveStateContent);
+      mutated.strictness = {name: "Mutated"};
+      saveState.saveStateContent = JSON.stringify(mutated);
+    }
   };
   window.BaseTypeMatrixData = FakeBaseTypeMatrixData;
 
@@ -700,6 +927,7 @@
           saveState.meta_json_string.changeCount = (content.changeGroups || []).reduce((sum, group) => sum + (group.groupChanges ? group.groupChanges.length : 0), 0);
         }
         resetEntries();
+        resetTierLocks();
         applyContent();
         window.__testState.changes = [];
       }
