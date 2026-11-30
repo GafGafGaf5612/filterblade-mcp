@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
+  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", saveLoaded: true, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
 
   function makeEntry(config) {
     const values = {
@@ -26,6 +26,8 @@
       tierTagTier: config.tier,
       conditional: config.conditional ?? false,
       priorityIndex: config.priority ?? 0,
+      frozen: config.frozen ?? false,
+      parentEntryBuilder: config.parentEntryBuilder ?? null,
       metaData: config.metaData ?? {},
       strictnessGroup: config.strictnessGroup ?? null,
       __styleCombo: config.styleCombo ?? null,
@@ -48,6 +50,7 @@
         }
         return conditions;
       },
+      isSectionEntry: () => config.section === true ? (config.sectionTags ?? ["", "", ""]) : false,
       get_Opera: (ident, initial, index) => {
         if (index != null && config.conditionOperators && config.conditionOperators[ident]) {
           return config.conditionOperators[ident][index - 1] ?? "";
@@ -74,6 +77,8 @@
       name: "",
       conditional: false,
       active: true,
+      section: true,
+      sectionTags: ["Start", "c0", "st"],
       rawIdents: [null, {identifier: "Show"}, {identifier: "SetTextColor"}]
     }),
     makeEntry({
@@ -81,6 +86,11 @@
       name: "Shared Name",
       conditional: true,
       priority: 6000,
+      parentEntryBuilder: {
+        name: "?CCustomRule",
+        tierListGroup: 1000095,
+        getCurrentWaypointIDforCustomRule: () => "c4.gear"
+      },
       showHide: "Show",
       textColor: ["255", "0", "0", "255"],
       borderColor: ["255", "0", "0", "255"],
@@ -135,11 +145,12 @@
       metaData: {CustomUserEntryDisplayName: "Hidden"},
       raw: "# FilterBlade: Conditional Entry\nHide\nRarity Unique"
     }),
-    makeEntry({entryId: "c4.gear", name: "", conditional: false, active: true}),
+    makeEntry({entryId: "c4.gear", name: "", conditional: false, active: true, section: true, sectionTags: ["Gear", "c4", "ge"]}),
     makeEntry({
       entryId: "?NameCollision",
       name: "Uniques Tier 1",
       conditional: true,
+      frozen: true,
       showHide: "Show",
       conditions: ["Rarity"],
       conditionValues: {Rarity: [["Unique"]]},
@@ -872,6 +883,17 @@
         }))
       },
       tierListData: {tierLists},
+      waypoints: {
+        list: [
+          {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: "c0.start"},
+          {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: "c4.gear"}
+        ],
+        lookUp: {
+          "c0.start": {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: "c0.start"},
+          "c4.gear": {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: "c4.gear"}
+        },
+        getByID: function (id) { return this.lookUp[id] ?? null; }
+      },
       filterEntryStyles: {
         styleToDetails: {
           style_1: {id: "style_1", entryCategory: "test", entryName: "Test Style", styleDescription: "test combo", isValid: true},
@@ -915,6 +937,7 @@
       handleCustomFile: async function (raw, kind) {
         if (kind !== "saveFile") throw new Error("unsupported file kind");
         saveState = JSON.parse(raw);
+        window.__testState.saveLoaded = true;
         if (window.__testState.dropOnLoad) {
           const content = JSON.parse(saveState.saveStateContent);
           for (const group of content.changeGroups || []) {
@@ -934,7 +957,12 @@
     },
     changeStorage: {
       getAutoSave: function () { return saveState; },
-      getCurrentlyLoadedSaveState: function () { return null; },
+      getCurrentlyLoadedSaveState: function () {
+        return window.__testState.saveLoaded ? saveState : null;
+      },
+      setCurrentlyActiveSaveState: function (value) {
+        window.__testState.saveLoaded = value != null;
+      },
       isCurrentlyLoadingSaveState: false,
       countChanges: function () { return saveState.meta_json_string.changeCount || 0; }
     },
@@ -946,6 +974,7 @@
     },
     downloadScreen: {},
     customizeTree: {
+      isLoaded: true,
       jumpToEntry: function (entry) { window.__testState.jumps.push(entry.getDisplayName()); }
     }
   };

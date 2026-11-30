@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 30;
-export const BRIDGE_GLOBAL = "__fbBridge_v30";
+export const BRIDGE_VERSION = 31;
+export const BRIDGE_GLOBAL = "__fbBridge_v31";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -109,6 +109,26 @@ export const BRIDGE_SOURCE = String.raw`
     if (/NewTier/.test(id)) return "tier";
     if (id.startsWith("?")) return "custom";
     return "catalog";
+  }
+
+  function loadedState(f) {
+    const save = f && f.changeStorage && typeof f.changeStorage.getCurrentlyLoadedSaveState === "function"
+      ? f.changeStorage.getCurrentlyLoadedSaveState()
+      : null;
+    return {
+      saveLoaded: !!save,
+      customizerLoaded: !!(f && f.customizeTree && f.customizeTree.isLoaded)
+    };
+  }
+
+  function requireLoaded(f) {
+    const state = loadedState(f);
+    if (state.saveLoaded) return null;
+    return {error: {code: "CUSTOMIZER_NOT_LOADED", details: state}};
+  }
+
+  function isCustomRule(entry) {
+    return !!entry && entryKind(entry) === "custom" && entry.frozen !== true;
   }
 
   function normalizeSound(value) {
@@ -1787,6 +1807,13 @@ export const BRIDGE_SOURCE = String.raw`
       if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
       const save = f.changeStorage.getAutoSave();
       const current = f.fileSelectionHandler.getCurrentFilterObject();
+      const loaded = loadedState(f);
+      const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+      const waypoints = f.filterData && f.filterData.waypoints
+        ? (Array.isArray(f.filterData.waypoints.list)
+            ? f.filterData.waypoints.list
+            : Object.values(f.filterData.waypoints.lookUp || {}))
+        : [];
       return {
         loggedIn: typeof PoeOAuthUtils !== "undefined" && PoeOAuthUtils.isLoggedIn(),
         userName: typeof PoeOAuthUtils !== "undefined" ? (PoeOAuthUtils.userName ?? null) : null,
@@ -1794,6 +1821,10 @@ export const BRIDGE_SOURCE = String.raw`
         strictness: current.strictness.name,
         style: current.style.name,
         changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
+        saveLoaded: loaded.saveLoaded,
+        customizerLoaded: loaded.customizerLoaded,
+        customRuleCount: loaded.saveLoaded ? entries.filter(isCustomRule).length : 0,
+        sectionCount: loaded.saveLoaded ? waypoints.length : 0,
         revision: await sha256(canonicalJson(save)),
         appVersion: f.aversion ?? null,
         filterVersion: filterVersion(),
@@ -2657,6 +2688,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v30 = bridge;
+  window.__fbBridge_v31 = bridge;
 })();
 `;

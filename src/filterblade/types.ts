@@ -338,6 +338,10 @@ export type Status = {
   savedStrictness: string;
   style: string;
   changeCount: number;
+  saveLoaded: boolean;
+  customizerLoaded: boolean;
+  customRuleCount: number;
+  sectionCount: number;
   revision: string;
   savedRevision: string | null;
   unsavedChanges: boolean;
