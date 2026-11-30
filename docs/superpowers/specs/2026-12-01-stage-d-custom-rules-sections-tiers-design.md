@@ -113,13 +113,14 @@ These are builder calls; they are included so the plan can proceed without re-li
   discard unsaved UI state.
 - **Stable IDs only.** All custom-rule and section operations target `entryId`/waypoint `id`.
   Display names are aliases and may be duplicated.
-- **Condition addressing.** Read conditions with `lineIndex` (position in the entry's `lineList`),
-  `identIndex` (the app's `identifier.index` among the same ident), and the raw ident. Writes
-  target a condition by `lineIndex`; the bridge resolves each op against the pre-state line list
-  and applies removals in descending line-index order, so a batch cannot shift a later target. A
-  batch may contain at most one op per `(entryId, lineIndex)` (`CONDITION_BATCH_CONFLICT`). If a
-  caller supplies only `ident` and the ident occurs once, the bridge resolves it; if it occurs
-  more than once, `CONDITION_AMBIGUOUS`.
+- **Condition addressing.** Read conditions with `lineIndex` (the read/debug position in the
+  entry's ident list), `identIndex` (the app's `identifier.index` occurrence among the same
+  ident), and the raw ident. Writes target a condition by `identIndex`, which matches
+  `FilterEntry.set_Value(ident, value, index)` and `removeLine(ident, index)`; the bridge resolves
+  each op against the pre-state line list and applies removals in descending `identIndex` order,
+  so a batch cannot shift a later target. A batch may contain at most one op per
+  `(entryId, lineIndex)` (`CONDITION_BATCH_CONFLICT`). If a caller supplies only `ident` and the
+  ident occurs once, the bridge resolves it; if it occurs more than once, `CONDITION_AMBIGUOUS`.
 - **Conditions vs structure.** `Target`, `CustomUserEntryDisplayName`,
   `ConditionalEntryPriorityIndex`, `ShowHide`, `Set*`, `Play*`, `MinimapIcon`, and
   `DisableDropSound` are structural/appearance idents and are rejected by
