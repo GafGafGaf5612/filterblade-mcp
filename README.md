@@ -12,9 +12,9 @@ The agent edits the same working state you can open and tune by hand in FilterBl
 
 ## Implemented scope
 
-Implemented: the Stage A foundation plus B2 catalog appearance writes. That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 25 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, and C1 read-only tier lists/BTM. That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 29 tools.
 
-Not implemented: Stage C tier lists and base-tier mapping, and Stage D custom-rule conditions, sections, and ordering. Full catalog writes remain limited to catalog rules; custom, tier, section, filler, and comment entries are read-only. Do not claim those stages work.
+Not implemented: Stage C2 tier-list/BTM writes, and Stage D custom-rule conditions, sections, and ordering. Full catalog writes remain limited to catalog rules; custom, tier, section, filler, and comment entries are read-only. Do not claim those stages work.
 
 ## Verified live (2026-11-30)
 
@@ -23,6 +23,7 @@ Not implemented: Stage C tier lists and base-tier mapping, and Stage D custom-ru
 - Golden export: all seven strictness files matched the SHA-256 reference byte-for-byte.
 - Edit round-trip: a `Uniques Tier 1` text-color edit survived save, load, and export.
 - B2 appearance round-trip: positional sound, effect, minimap, and `DisableDropSound` were applied and cleared with `null`; a style combo was set and cleared non-dry, then restored on `Uniques Tier 1`; the live `scibob baza` content was restored to fixpoint `sha256:c3063374...bcc5` with no open operations.
+- C1 tier read model: 82 tier lists; `1000016` is the Uniques list and contains `Uniques Tier 1` (`entryId` 355, display name `S - 1+ divine`). The BTM read model exposes `MasterBtmGear` (301 changes, 5 effective tiers) and `MasterBtmJewellery` (14 changes, 4 tiers).
 - `fb_self_test`: passed and recorded fingerprint `sha256:752dfeb2299fab73f2453f218afd4ee43b3ee9f19f86be326c365e562b5c2ec9`.
 - My Filters live read/load passed with the logged-in profile; create/update/delete remain covered by the fake-app contract suite.
 
@@ -122,7 +123,7 @@ The server does not install files into the game folder automatically.
 
 ## MCP tools
 
-The server registers 25 tools.
+The server registers 29 tools.
 
 | Tool | Purpose |
 |---|---|
@@ -132,6 +133,10 @@ The server registers 25 tools.
 | `fb_get_entry` | Read one entry by stable `entryId`, including conditions, appearance, and raw text |
 | `fb_resolve_entry` | Resolve a display name to all matching `entryId` candidates without choosing one |
 | `fb_list_appearance_options` | Valid sound types/ids, community sounds, effect colors, minimap sizes/colors/shapes, and style combo ids |
+| `fb_list_tier_lists` | Read every tier list with stable `tierListId`, label, tier/entry counts, groups, builders, and lock count |
+| `fb_get_tier_list` | Read one tier list's entries, tiers, base types, style combos, and locked base types |
+| `fb_list_btm` | Read BTM definitions and current layers with tier counts, catchall flags, changes, and locks |
+| `fb_get_btm` | Read one BTM layer's tier assignments, lock modes, and unknown base types |
 | `fb_list_rules` | Search and page through catalog rules with activity and style |
 | `fb_get_rule` | Conditions, effective style, delta flag, raw entry for a catalog rule |
 | `fb_edit_rules` | Batch colors, font size, visibility, sound, effect, minimap, `DisableDropSound`, and style combo; target `id` or `entryId` (string or number); one edit per rule; `null` clears; supports `dryRun` |
@@ -230,7 +235,7 @@ Live tests attach to the Chrome DevTools port from `fb_status` (default 9222 if 
 $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<port from fb_status>"; npm.cmd run test:live
 ```
 
-`tests/live/golden.test.ts` loads the golden fixture into the live tab, runs the golden export, one color edit round-trip, and `selfTest`. `tests/live/appearance.test.ts` applies, clears, and re-checks sound/effect/minimap/`DisableDropSound`, then sets and clears a style combo on `Uniques Tier 1` in the currently loaded filter before restoring the original content. Both restore the pre-test state when possible.
+`tests/live/golden.test.ts` loads the golden fixture into the live tab, runs the golden export, one color edit round-trip, and `selfTest`. `tests/live/appearance.test.ts` applies, clears, and re-checks sound/effect/minimap/`DisableDropSound`, then sets and clears a style combo on `Uniques Tier 1` in the currently loaded filter before restoring the original content. `tests/live/tier-model.test.ts` reads tier lists and BTM layers without changing content. Both mutation tests restore the pre-test state when possible.
 
 Optional live My Filters smoke test:
 

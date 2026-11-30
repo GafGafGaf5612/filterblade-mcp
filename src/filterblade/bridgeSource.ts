@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 19;
-export const BRIDGE_GLOBAL = "__fbBridge_v19";
+export const BRIDGE_VERSION = 21;
+export const BRIDGE_GLOBAL = "__fbBridge_v21";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -289,6 +289,281 @@ export const BRIDGE_SOURCE = String.raw`
   function normalizeSoundInput(sound) {
     if (sound == null) return null;
     return [String(sound.ident), [String(sound.id), Number(sound.volume)]];
+  }
+
+  function stringArray(value) {
+    if (typeof value === "string") return value === "" ? [] : [value];
+    if (!Array.isArray(value)) return [];
+    return value.map((item) => String(item)).filter((item) => item !== "");
+  }
+
+  function uniqueStrings(values) {
+    return [...new Set(values.map((value) => String(value == null ? "" : value)).filter((value) => value !== ""))];
+  }
+
+  function uniqueNumbers(values) {
+    return [...new Set(values.filter((value) => Number.isFinite(value)))].sort((left, right) => left - right);
+  }
+
+  function lockedItemsOf(list) {
+    try {
+      if (list && typeof list.getLockedItems === "function") {
+        return stringArray(list.getLockedItems()).sort();
+      }
+    } catch (error) {
+      // fall through to lockData
+    }
+    const lockData = list && list.lockData ? list.lockData : {};
+    return Object.keys(lockData).filter((key) => lockData[key] === true).sort();
+  }
+
+  function buildersByTierList() {
+    const f = app();
+    const builders = f && f.commandManager ? f.commandManager.entryBuilderDictionary : null;
+    const map = new Map();
+    for (const key of Object.keys(builders || {})) {
+      const group = builders[key] && builders[key].tierListGroup;
+      if (group == null) continue;
+      const id = String(group);
+      if (!map.has(id)) map.set(id, []);
+      map.get(id).push(String(key));
+    }
+    for (const list of map.values()) list.sort();
+    return map;
+  }
+
+  function tierListInfo(list, id, builders) {
+    const entries = list && Array.isArray(list.filterEntries) ? list.filterEntries : [];
+    const tiers = uniqueStrings(entries.map((entry) => entry.tierTagTier)).sort();
+    const groups = uniqueStrings(entries.map((entry) => entry.strictnessGroup)).sort();
+    const types = uniqueStrings(entries.map((entry) => entry.tierTagType)).sort();
+    const builderIds = builders.get(String(id)) || [];
+    const locked = lockedItemsOf(list);
+    return {
+      tierListId: String(id),
+      label: groups[0] || builderIds[0] || ("Tier list " + id),
+      entryCount: entries.length,
+      tierCount: tiers.length,
+      tiers,
+      groups,
+      types,
+      builders: builderIds,
+      lockedCount: locked.length
+    };
+  }
+
+  function isOptionComment(raw, index) {
+    const lineStart = raw.lastIndexOf("\n", index) + 1;
+    const prefix = raw.slice(lineStart, index);
+    return prefix.includes("//");
+  }
+
+  function matchingParen(raw, open) {
+    let depth = 0;
+    let quote = null;
+    let escaped = false;
+    for (let index = open; index < raw.length; index++) {
+      const char = raw[index];
+      if (quote) {
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (char === "\\") {
+          escaped = true;
+          continue;
+        }
+        if (char === quote) quote = null;
+        continue;
+      }
+      if (char === '"' || char === "'") {
+        quote = char;
+        continue;
+      }
+      if (char === "(") depth++;
+      else if (char === ")") {
+        depth--;
+        if (depth === 0) return index;
+      }
+    }
+    return -1;
+  }
+
+  function splitCallArguments(text) {
+    const args = [];
+    let start = 0;
+    let depth = 0;
+    let quote = null;
+    let escaped = false;
+    for (let index = 0; index < text.length; index++) {
+      const char = text[index];
+      if (quote) {
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (char === "\\") {
+          escaped = true;
+          continue;
+        }
+        if (char === quote) quote = null;
+        continue;
+      }
+      if (char === '"' || char === "'") {
+        quote = char;
+        continue;
+      }
+      if (char === "[" || char === "{" || char === "(") depth++;
+      else if (char === "]" || char === "}" || char === ")") depth--;
+      else if (char === "," && depth === 0) {
+        args.push(text.slice(start, index).trim());
+        start = index + 1;
+      }
+    }
+    args.push(text.slice(start).trim());
+    return args;
+  }
+
+  function optionString(value) {
+    const text = String(value == null ? "" : value).trim();
+    if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+      try {
+        return JSON.parse(text);
+      } catch (error) {
+        return text.slice(1, -1);
+      }
+    }
+    return null;
+  }
+
+  function countTopLevelArrayItems(value) {
+    const text = String(value == null ? "" : value).trim();
+    if (!text.startsWith("[") || !text.endsWith("]")) return null;
+    const inner = text.slice(1, -1);
+    if (inner.trim() === "") return 0;
+    let depth = 0;
+    let count = 1;
+    let quote = null;
+    let escaped = false;
+    for (let index = 0; index < inner.length; index++) {
+      const char = inner[index];
+      if (quote) {
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (char === "\\") {
+          escaped = true;
+          continue;
+        }
+        if (char === quote) quote = null;
+        continue;
+      }
+      if (char === '"' || char === "'") {
+        quote = char;
+        continue;
+      }
+      if (char === "[") depth++;
+      else if (char === "]") depth--;
+      else if (char === "," && depth === 0) count++;
+    }
+    return count;
+  }
+
+  function btmDefinitions() {
+    const f = app();
+    const raw = f && f.optionData && f.optionData.inputFile ? f.optionData.inputFile.raw : null;
+    if (typeof raw !== "string" || raw.trim() === "") {
+      return {definitions: [], errors: ["option file raw is unavailable"]};
+    }
+    const definitions = new Map();
+    const errors = [];
+    const needle = "BaseTypeMatrix";
+    let cursor = 0;
+    while (true) {
+      const index = raw.indexOf(needle, cursor);
+      if (index < 0) break;
+      cursor = index + needle.length;
+      if (isOptionComment(raw, index)) continue;
+      const open = raw.indexOf("(", cursor);
+      if (open < 0) {
+        errors.push("missing BaseTypeMatrix call parenthesis");
+        break;
+      }
+      if (raw.slice(cursor, open).trim() !== "") continue;
+      const close = matchingParen(raw, open);
+      if (close < 0) {
+        errors.push("unterminated BaseTypeMatrix call");
+        break;
+      }
+      const args = splitCallArguments(raw.slice(open + 1, close));
+      const name = optionString(args[0]);
+      const version = optionString(args[1]);
+      const defaultCategory = optionString(args[2]);
+      const catchall = args[3] == null ? "" : args[3].trim();
+      const tierCount = countTopLevelArrayItems(args[5]);
+      if (!name || version == null || defaultCategory == null ||
+          (catchall !== "true" && catchall !== "false") ||
+          tierCount == null || tierCount === 0) {
+        errors.push("invalid BaseTypeMatrix definition" + (name ? ": " + name : ""));
+        cursor = close + 1;
+        continue;
+      }
+      definitions.set(name, {
+        btmName: name,
+        version,
+        defaultCategory,
+        catchall: catchall === "true",
+        tierCount
+      });
+      cursor = close + 1;
+    }
+    return {definitions: [...definitions.values()], errors};
+  }
+
+  function btmVersion(definition, layer) {
+    if (definition && definition.version) return definition.version;
+    if (layer && layer.version) return layer.version;
+    return "";
+  }
+
+  function btmLayers(save) {
+    const layers = new Map();
+    const content = parseContent(save);
+    for (const group of content && content.changeGroups ? content.changeGroups : []) {
+      for (const change of group.groupChanges ? group.groupChanges : []) {
+        if (!change || change.changeType !== "dynamic") continue;
+        const value = change.changeValue || {};
+        if (!value.btmName) continue;
+        const logicName = value.logicName == null ? null : String(value.logicName);
+        if (logicName != null && logicName !== "btmMergedChange2026Q1") continue;
+        const layer = value.layer || {};
+        const rawChanges = layer.changes || {};
+        const changes = Object.keys(rawChanges).map((baseType) => {
+          const entry = rawChanges[baseType] || {};
+          const tierValue = entry.tier;
+          const tier = tierValue == null || tierValue === "" ? -1 : Number(tierValue);
+          const modeValue = entry.mode;
+          const mode = modeValue == null || modeValue === "" ? 0 : Number(modeValue);
+          return {
+            baseType,
+            tier: Number.isFinite(tier) ? tier : -1,
+            mode: Number.isFinite(mode) ? mode : 0,
+            locked: (Number.isFinite(mode) ? mode : 0) === 2
+          };
+        }).sort((left, right) => left.baseType.localeCompare(right.baseType));
+        // The save carries one merged layer per BTM; a later duplicate wins deterministically.
+        layers.set(String(value.btmName), {
+          version: value.btmVersion == null ? "" : String(value.btmVersion),
+          layerId: layer.id == null ? null : String(layer.id),
+          layerVersion: layer.version == null || layer.version === "" || !Number.isFinite(Number(layer.version))
+            ? null
+            : Number(layer.version),
+          changes
+        });
+      }
+    }
+    return layers;
   }
 
   function normalizeEffectInput(effect) {
@@ -942,6 +1217,158 @@ export const BRIDGE_SOURCE = String.raw`
       };
     },
 
+    async listTierLists() {
+      const f = app();
+      if (!f || !f.isLoaded || !f.filterData || !f.filterData.tierListData || !f.filterData.tierListData.tierLists) {
+        return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      }
+      const save = f.changeStorage.getAutoSave();
+      const lists = f.filterData.tierListData.tierLists;
+      const ids = Object.keys(lists);
+      for (const id of ids) {
+        if (!lists[id] || typeof lists[id] !== "object" || !Array.isArray(lists[id].filterEntries)) {
+          return {error: {code: "TIER_DATA_UNAVAILABLE", details: {tierListId: id}}};
+        }
+      }
+      const builders = buildersByTierList();
+      const tierLists = ids
+        .map((id) => tierListInfo(lists[id], id, builders))
+        .sort((left, right) =>
+          Number(left.tierListId) - Number(right.tierListId) ||
+          left.tierListId.localeCompare(right.tierListId),
+        );
+      return {revision: await sha256(canonicalJson(save)), tierLists};
+    },
+
+    async getTierList(tierListId) {
+      const f = app();
+      if (!f || !f.isLoaded || !f.filterData || !f.filterData.tierListData || !f.filterData.tierListData.tierLists) {
+        return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      }
+      const id = String(tierListId);
+      const lists = f.filterData.tierListData.tierLists;
+      if (!Object.prototype.hasOwnProperty.call(lists, id)) {
+        return {error: {code: "TIER_LIST_NOT_FOUND", details: {tierListId: id}}};
+      }
+      const list = lists[id];
+      if (!list || typeof list !== "object" || !Array.isArray(list.filterEntries)) {
+        return {error: {code: "TIER_DATA_UNAVAILABLE", details: {tierListId: id}}};
+      }
+      const save = f.changeStorage.getAutoSave();
+      const info = tierListInfo(list, id, buildersByTierList());
+      const lockedItems = lockedItemsOf(list);
+      const lockedSet = new Set(lockedItems);
+      const entries = (Array.isArray(list.filterEntries) ? list.filterEntries : []).map((entry, index) => {
+        const baseTypes = stringArray(safeDynamic(entry, "BaseType"));
+        const showHide = safeDynamic(entry, "ShowHide");
+        return {
+          index,
+          entryId: String(entry && entry.entryId != null ? entry.entryId : ""),
+          name: displayNameOf(entry),
+          tier: entry && entry.tierTagTier != null ? String(entry.tierTagTier) : "",
+          type: entry && entry.tierTagType != null ? String(entry.tierTagType) : "",
+          group: entry && entry.strictnessGroup != null ? String(entry.strictnessGroup) : null,
+          active: !!(entry && typeof entry.isActive_ForUser === "function"
+            ? entry.isActive_ForUser()
+            : entry && entry.active),
+          showHide: showHide == null ? null : String(showHide),
+          styleCombo: styleComboOf(entry),
+          baseTypes,
+          lockedBaseTypes: baseTypes.filter((baseType) => lockedSet.has(baseType))
+        };
+      });
+      return {
+        revision: await sha256(canonicalJson(save)),
+        ...info,
+        lockedItems,
+        entries
+      };
+    },
+
+    async listBtm() {
+      const f = app();
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      const save = f.changeStorage.getAutoSave();
+      const parsedDefinitions = btmDefinitions();
+      if (parsedDefinitions.errors.length > 0) {
+        return {error: {code: "BTM_DEFINITIONS_UNAVAILABLE", details: {errors: parsedDefinitions.errors}}};
+      }
+      const definitions = parsedDefinitions.definitions;
+      const layers = btmLayers(save);
+      if (definitions.length === 0 && layers.size === 0) {
+        return {error: {code: "BTM_DEFINITIONS_UNAVAILABLE"}};
+      }
+      const byName = new Map(definitions.map((definition) => [definition.btmName, definition]));
+      for (const name of layers.keys()) {
+        if (!byName.has(name)) {
+          byName.set(name, {btmName: name, version: "", defaultCategory: "", catchall: null, tierCount: null});
+        }
+      }
+      const btms = [...byName.values()].map((definition) => {
+        const layer = layers.get(definition.btmName);
+        const changes = layer ? layer.changes : [];
+        return {
+          btmName: definition.btmName,
+          version: btmVersion(definition, layer),
+          tierCount: definition.tierCount == null ? null : definition.tierCount,
+          catchall: definition.catchall == null ? null : definition.catchall,
+          changeCount: changes.length,
+          lockedCount: changes.filter((change) => change.locked).length,
+          layerId: layer ? layer.layerId : null,
+          layerVersion: layer ? layer.layerVersion : null
+        };
+      }).sort((left, right) => left.btmName.localeCompare(right.btmName));
+      return {revision: await sha256(canonicalJson(save)), btms};
+    },
+
+    async getBtm(btmName) {
+      const f = app();
+      if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      const name = String(btmName);
+      const save = f.changeStorage.getAutoSave();
+      const parsedDefinitions = btmDefinitions();
+      if (parsedDefinitions.errors.length > 0) {
+        return {error: {code: "BTM_DEFINITIONS_UNAVAILABLE", details: {errors: parsedDefinitions.errors}}};
+      }
+      const definition = parsedDefinitions.definitions.find((candidate) => candidate.btmName === name) || null;
+      const layer = btmLayers(save).get(name) || null;
+      if (!definition && !layer) return {error: {code: "BTM_NOT_FOUND", details: {btmName: name}}};
+      const changes = layer ? layer.changes : [];
+      const items = f.itemsData && f.itemsData.itemsBasetypeDictionary
+        ? f.itemsData.itemsBasetypeDictionary
+        : null;
+      const unknownBaseTypes = (items
+        ? changes.filter((change) => !Object.prototype.hasOwnProperty.call(items, change.baseType))
+        : [])
+        .map((change) => change.baseType)
+        .sort();
+      const tierCount = definition ? definition.tierCount : null;
+      const catchall = definition ? definition.catchall : null;
+      const totalTiers = tierCount == null ? null : tierCount + (catchall ? 1 : 0);
+      const tierNumbers = totalTiers != null && totalTiers >= 0
+        ? Array.from({length: totalTiers}, (_, index) => index)
+        : [];
+      const allTiers = uniqueNumbers([...tierNumbers, ...changes.map((change) => change.tier)]);
+      return {
+        revision: await sha256(canonicalJson(save)),
+        btmName: name,
+        version: btmVersion(definition, layer),
+        tierCount,
+        catchall,
+        changeCount: changes.length,
+        lockedCount: changes.filter((change) => change.locked).length,
+        layerId: layer ? layer.layerId : null,
+        layerVersion: layer ? layer.layerVersion : null,
+        changes,
+        tiers: allTiers.map((tier) => ({
+          tier,
+          baseTypes: changes.filter((change) => change.tier === tier).map((change) => change.baseType).sort()
+        })),
+        lockedBaseTypes: changes.filter((change) => change.locked).map((change) => change.baseType).sort(),
+        unknownBaseTypes
+      };
+    },
+
     listRules(filter) {
       const f = app();
       if (!f || !f.isLoaded || !f.loggedGlobals || !f.loggedGlobals.OptionBasedItems) {
@@ -1290,6 +1717,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v19 = bridge;
+  window.__fbBridge_v21 = bridge;
 })();
 `;

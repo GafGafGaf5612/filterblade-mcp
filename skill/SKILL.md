@@ -1,6 +1,6 @@
 ---
 name: poe2-lootfilter
-description: Edit Path of Exile 2 loot filters through a live FilterBlade session with the filterblade MCP server. Use for reading the full entry catalog, rule colors, font sizes, Show/Hide, sounds, effects, minimap icons, DisableDropSound, style combos, diffs, snapshots, revert, exporting all strictnesses, and explicit My Filters cloud saves.
+description: Edit Path of Exile 2 loot filters through a live FilterBlade session with the filterblade MCP server. Use for reading the full entry catalog, tier lists, base-tier mapping, rule colors, font sizes, Show/Hide, sounds, effects, minimap icons, DisableDropSound, style combos, diffs, snapshots, revert, exporting all strictnesses, and explicit My Filters cloud saves.
 ---
 
 # PoE2 loot filter through FilterBlade
@@ -11,8 +11,9 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 
 - In OpenCode Code Mode, tools are grouped under the server name: `tools.filterblade.fb_status(...)`, `tools.filterblade.fb_edit_rules(...)`, and so on.
 - In clients without Code Mode, call the same tools directly by name: `fb_status`, `fb_edit_rules`, and so on.
-- The server registers 25 tools: `fb_status`, `fb_open`, `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`, `fb_list_appearance_options`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_recover_operation`, `fb_list_operations`, `fb_get_operation`, `fb_wait_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
+- The server registers 29 tools: `fb_status`, `fb_open`, `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`, `fb_list_appearance_options`, `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_recover_operation`, `fb_list_operations`, `fb_get_operation`, `fb_wait_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
 - Catalog reads: `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`. They cover catalog, custom, tier, section, filler, and comment entries by stable `entryId`, including conditions, style combos, sound, effect, minimap, and `DisableDropSound`.
+- Tier and BTM reads: `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`. They are read-only in this slice; tier-list membership and BTM writes are not implemented yet.
 - Editable now: text color, border color, background color, font size, Show/Hide, sound, effect, minimap icon, `DisableDropSound`, and style-combo set/detach, on catalog rules by `id` or stable `entryId`. Tier lists, BTM, and custom-rule edits are later stages. Do not claim they work or fake them with direct file edits.
 
 ## Mandatory workflow
@@ -57,6 +58,16 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 - `fb_get_entry` takes the stable `entryId`, not a display name; it accepts the string form and the numeric form returned by `fb_list_rules`. It returns conditions, raw text, style, section, and appearance.
 - Call `fb_resolve_entry` before referring to a rule by name. Each candidate carries `match: "exact" | "caseInsensitive" | "substring"`; `ambiguous` is false only when exactly one strong (exact or case-insensitive) match exists. If `ambiguous` is true, show the candidates and ask; never choose the first match.
 - Writes accept catalog rule ids or stable catalog `entryId`s. Custom, tier, section, filler, and comment entries are read-only with `RULE_NOT_EDITABLE` until Stage D. If both `id` and `entryId` are sent, they must resolve to the same catalog rule (`RULE_MISMATCH`).
+
+## Tier lists and BTM
+
+These tools are read-only in the current slice. Use them for inspection and to answer questions about tier membership; do not attempt to write tier-list or BTM changes yet.
+
+- `fb_list_tier_lists` returns every tier list with a stable `tierListId`, a human-friendly `label`, entry/tier counts, tier keys, groups, builder ids, and lock count. The result includes the auto-save `revision`. On the current `scibob baza` filter there are 82 lists; `1000016` is the Uniques list.
+- `fb_get_tier_list` accepts a string or numeric `tierListId`. It returns each entry's `entryId`, name, tier key, group, visibility, style combo, base types, and locked base types, plus `lockedItems` for the whole list. Entries with an empty tier key are preserved with `tier: ""`.
+- `fb_list_btm` returns the BTM definitions parsed from the option file plus current layers: `btmName`, version, tier count, catchall flag, change count, lock count, and layer id/version. The result includes the auto-save `revision`. The live filter uses `MasterBtmGear` and `MasterBtmJewellery`.
+- `fb_get_btm` returns the layer's changes as `{baseType, tier, mode, locked}`, every tier from `0` through the catchall tier, locked base types, and `unknownBaseTypes` for changes that do not match the item data. `mode: 2` means locked.
+- `TIER_LIST_NOT_FOUND`, `BTM_NOT_FOUND`, and `BTM_DEFINITIONS_UNAVAILABLE` mean the page data is missing or the id/name is wrong; re-read the list and do not invent ids.
 
 ## Errors and stop conditions
 
@@ -121,6 +132,8 @@ My Filters is a separate cloud store and is never synced automatically.
 - "Detach the style combo on Tier 1 uniques and set gold text": one edit with `{styleCombo: null, textColor: "rgb(255, 215, 0)"}`.
 - "Hide Tier 3 uniques": same flow with `visibility: "Hide"`.
 - "Increase the font size to 40": dry run, inspect, apply, diff, save.
+- "Which tier is Pyrophyte Staff in?": `fb_list_btm` → `fb_get_btm({btmName: "MasterBtmGear"})`, then read the tier containing that base type.
+- "What is in the Uniques tier list?": `fb_list_tier_lists` → `fb_get_tier_list({tierListId: 1000016})`; report entries and locks, and do not edit them yet.
 - "Show what changed": `fb_diff`.
 - "Undo that": `fb_list_snapshots` → `fb_revert({snapshotId, expectedRevision})`.
 - "Export every strictness": `fb_export_all`; report `outDir`, `baseName`, and the seven file names.

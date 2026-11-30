@@ -33,8 +33,11 @@ import type {Bridge, Fingerprint} from "./bridge.js";
 import type {FingerprintGate} from "./fingerprint.js";
 import {OperationJournal, isTerminalPhase, type OperationRecord} from "../state/operationJournal.js";
 import {EntryCatalog} from "./entryCatalog.js";
+import {TierCatalog} from "./tierCatalog.js";
 import type {
   AppearanceOptions,
+  BtmDetails,
+  BtmListResult,
   ChangeDiff,
   EditResult,
   EditRulesInput,
@@ -47,6 +50,8 @@ import type {
   RuleDetails,
   RuleSummary,
   Status,
+  TierListDetails,
+  TierListListResult,
 } from "./types.js";
 
 const ruleStyleSchema = z.object({
@@ -266,6 +271,7 @@ export type SessionOptions = {
 export class FilterBladeSession {
   private lastMutationBaseRevision: string | null = null;
   private readonly entries: EntryCatalog;
+  private readonly tiers: TierCatalog;
   private readonly operations: OperationJournal;
 
   constructor(
@@ -274,6 +280,7 @@ export class FilterBladeSession {
     private readonly options: SessionOptions = {},
   ) {
     this.entries = new EntryCatalog(bridge);
+    this.tiers = new TierCatalog(bridge);
     this.operations = new OperationJournal(store.root);
   }
 
@@ -489,6 +496,22 @@ export class FilterBladeSession {
 
   async appearanceOptions(): Promise<AppearanceOptions> {
     return this.entries.options();
+  }
+
+  async listTierLists(): Promise<TierListListResult> {
+    return this.tiers.listTierLists();
+  }
+
+  async getTierList(tierListId: string | number): Promise<TierListDetails> {
+    return this.tiers.getTierList(tierListId);
+  }
+
+  async listBtm(): Promise<BtmListResult> {
+    return this.tiers.listBtm();
+  }
+
+  async getBtm(btmName: string): Promise<BtmDetails> {
+    return this.tiers.getBtm(btmName);
   }
 
   async getState(): Promise<unknown> {

@@ -12,11 +12,15 @@ const expectedTools = [
   "fb_get_entry",
   "fb_get_operation",
   "fb_get_rule",
+  "fb_get_btm",
+  "fb_get_tier_list",
   "fb_list_appearance_options",
+  "fb_list_btm",
   "fb_list_entries",
   "fb_list_operations",
   "fb_list_rules",
   "fb_list_snapshots",
+  "fb_list_tier_lists",
   "fb_load_state",
   "fb_my_filters_delete",
   "fb_my_filters_list",
@@ -203,6 +207,35 @@ test("fb_get_entry accepts a numeric entryId", async () => {
     const result = await client.callTool({name: "fb_get_entry", arguments: {entryId: 355}});
     assert.equal((result as {isError?: boolean}).isError, undefined);
     assert.deepEqual(calls.find((call) => call.method === "getEntry")?.args, [355]);
+  });
+});
+
+test("fb_list_tier_lists and fb_get_tier_list forward reads", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const listed = await client.callTool({name: "fb_list_tier_lists", arguments: {}});
+    assert.equal((listed as {isError?: boolean}).isError, undefined);
+    const detail = await client.callTool({name: "fb_get_tier_list", arguments: {tierListId: 1000016}});
+    assert.equal((detail as {isError?: boolean}).isError, undefined);
+    const stringDetail = await client.callTool({name: "fb_get_tier_list", arguments: {tierListId: "1000016"}});
+    assert.equal((stringDetail as {isError?: boolean}).isError, undefined);
+    assert.ok(calls.some((call) => call.method === "listTierLists"));
+    assert.deepEqual(
+      calls.filter((call) => call.method === "getTierList").map((call) => call.args[0]),
+      [1000016, "1000016"],
+    );
+  });
+});
+
+test("fb_list_btm and fb_get_btm forward reads", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const listed = await client.callTool({name: "fb_list_btm", arguments: {}});
+    assert.equal((listed as {isError?: boolean}).isError, undefined);
+    const detail = await client.callTool({name: "fb_get_btm", arguments: {btmName: "MasterBtmGear"}});
+    assert.equal((detail as {isError?: boolean}).isError, undefined);
+    assert.ok(calls.some((call) => call.method === "listBtm"));
+    assert.deepEqual(calls.find((call) => call.method === "getBtm")?.args, ["MasterBtmGear"]);
   });
 });
 

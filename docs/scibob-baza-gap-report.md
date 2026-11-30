@@ -1,7 +1,7 @@
 # `scibob baza` gap report
 
 Date: 2026-11-30
-Scope: Stage A + B2 MCP against a real 1.6 MB user filter. The B1 read model, S0 journal/async work, and B2 catalog appearance writes are implemented; Stage C-D are not.
+Scope: Stage A + B2 + C1 MCP against a real 1.6 MB user filter. The B1 read model, S0 journal/async work, B2 catalog appearance writes, and C1 tier-list/BTM reads are implemented; Stage C2 and D are not.
 
 ## 1. Filter shape
 
@@ -127,8 +127,8 @@ Stage A exposes none of these rules, their priority (`2998`, `6000`, ...), their
   - `MasterBtmJewellery`: 14 base types;
   - `MasterBtmGear`: 301 base types.
 
-The `MasterBtmGear` change assigns custom tiers 0/1/2/4 to 301 base types. Stage A cannot
-see or change any of this.
+The `MasterBtmGear` change assigns custom tiers 0/1/2/4 to 301 base types. C1 exposes the
+tier lists and both BTM layers read-only; Stage C2 owns writes.
 
 ### 3.7 Cloud load is not a byte-identical fixpoint
 
@@ -301,16 +301,25 @@ Page value formats to preserve:
 Add `RULE_NOT_EDITABLE` for section/filler/comment entries and `AMBIGUOUS_RULE` for duplicate
 names.
 
-## 5. Proposed Stage C: tier lists and BTM
+## 5. Stage C: tier lists and BTM
 
-### `fb_list_tier_lists`
+### C1 implemented: read-only tier lists and BTM
 
-Return `tierListId`, label/group, entry count, tier count, and whether it is locked. The real
-filter has 82 lists and 1,244 entries.
+- `fb_list_tier_lists` returns 82 lists on `scibob baza`, each with a stable `tierListId`,
+  label, entry count, tier keys, groups, builder ids, and lock count.
+- `fb_get_tier_list` accepts a string or numeric `tierListId` and returns each entry's tier,
+  base types, visibility, style combo, and locked base types. `1000016` is the Uniques list;
+  `Uniques Tier 1` is `entryId` 355 with display name `S - 1+ divine` and tier `t1`.
+- Tier-list entries with empty tier keys are preserved as `tier: ""`; duplicate entries keep
+  their index.
+- `fb_list_btm` parses the option-file `BaseTypeMatrix` definitions and merges the current
+  `btmMergedChange2026Q1` dynamic layers. It returns `MasterBtmGear` (4 tiers + catchall,
+  301 changes) and `MasterBtmJewellery` (4 tiers, 14 changes).
+- `fb_get_btm` returns `{baseType, tier, mode, locked}` changes, every tier including empty
+  ones, locked base types, and `unknownBaseTypes` for names absent from the item data.
+- All four reads are revision-bound and do not mutate filter content.
 
-### `fb_get_tier_list`
-
-Return tiers, entries, lock state, and the associated custom-rule group.
+### C2 proposed: tier-list and BTM writes
 
 ### `fb_tier_edit`
 
@@ -407,8 +416,8 @@ Return the 64 section entries and their waypoints; move a rule by `Target` and r
 6. **Privacy.** The live filter contains user-authored names and base types. Keep sessions,
    exports, and generated fixtures out of git and out of reports.
 7. **Fake-app tests.** B2 extended the fake app with sound, effect, minimap,
-   `DisableDropSound`, a style combo, and appearance constants. Tier lists and BTM fixtures
-   remain for Stage C.
+   `DisableDropSound`, a style combo, and appearance constants. C1 added tier lists, BTM
+   definitions/layers, locks, empty tiers, and unknown base types.
 
 ## 8. Suggested order
 
@@ -418,6 +427,8 @@ Return the 64 section entries and their waypoints; move a rule by `Target` and r
    - S0b1-b3 recovery gate, journaled mutations, async operations: implemented.
    - B2 catalog appearance writes: implemented and verified live.
 2. Stage C tier lists and BTM.
+   - C1 read-only tier lists and BTM: implemented and verified live.
+   - C2 tier-list and BTM writes: proposed.
 3. Stage D custom rules, conditions, sections, and ordering.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud
    iteration 0 state after the test.

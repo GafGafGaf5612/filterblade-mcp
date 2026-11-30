@@ -284,6 +284,54 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_list_tier_lists",
+    {
+      title: "List tier lists",
+      description:
+        "Read-only list of every FilterBlade tier list with its stable tierListId, label, entry count, tiers, groups, builders, and lock count. The result is bound to the current revision.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listTierLists()),
+  );
+
+  server.registerTool(
+    "fb_get_tier_list",
+    {
+      title: "Get tier list",
+      description:
+        "Read-only view of one tier list by stable tierListId, including each entry's tier, base types, visibility, style combo, and locked base types. The result is bound to the current revision.",
+      inputSchema: {tierListId: entryIdInputSchema},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.getTierList(args.tierListId)),
+  );
+
+  server.registerTool(
+    "fb_list_btm",
+    {
+      title: "List base tier mappings",
+      description:
+        "Read-only list of base-tier-mapping (BTM) definitions and current layers with tier counts, catchall flags, change counts, locks, and layer ids. The result is bound to the current revision.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listBtm()),
+  );
+
+  server.registerTool(
+    "fb_get_btm",
+    {
+      title: "Get base tier mapping",
+      description:
+        "Read-only view of one BTM layer by btmName, including every tier, base-type assignments, lock modes, and changed base types that are unknown to the item data. The result is bound to the current revision.",
+      inputSchema: {btmName: z.string().min(1)},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.getBtm(args.btmName)),
+  );
+
+  server.registerTool(
     "fb_edit_rules",
     {
       title: "Edit rules",

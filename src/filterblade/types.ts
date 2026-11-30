@@ -183,6 +183,74 @@ export type AppearanceOptions = {
   }>;
 };
 
+export type TierListSummary = {
+  tierListId: string;
+  label: string;
+  entryCount: number;
+  tierCount: number;
+  tiers: string[];
+  groups: string[];
+  types: string[];
+  builders: string[];
+  lockedCount: number;
+};
+
+export type TierListEntry = {
+  index: number;
+  entryId: string;
+  name: string;
+  tier: string;
+  type: string;
+  group: string | null;
+  active: boolean;
+  showHide: string | null;
+  styleCombo: string | null;
+  baseTypes: string[];
+  lockedBaseTypes: string[];
+};
+
+export type TierListDetails = TierListSummary & {
+  revision: string;
+  lockedItems: string[];
+  entries: TierListEntry[];
+};
+
+export type TierListListResult = {
+  revision: string;
+  tierLists: TierListSummary[];
+};
+
+export type BtmSummary = {
+  btmName: string;
+  version: string;
+  tierCount: number | null;
+  catchall: boolean | null;
+  changeCount: number;
+  lockedCount: number;
+  layerId: string | null;
+  layerVersion: number | null;
+};
+
+export type BtmChange = {
+  baseType: string;
+  tier: number;
+  mode: number;
+  locked: boolean;
+};
+
+export type BtmDetails = BtmSummary & {
+  revision: string;
+  changes: BtmChange[];
+  tiers: Array<{tier: number; baseTypes: string[]}>;
+  lockedBaseTypes: string[];
+  unknownBaseTypes: string[];
+};
+
+export type BtmListResult = {
+  revision: string;
+  btms: BtmSummary[];
+};
+
 export type EntryMatch = Pick<EntrySummary, "entryId" | "name" | "kind" | "section" | "conditional"> & {
   match: "exact" | "caseInsensitive" | "substring";
 };

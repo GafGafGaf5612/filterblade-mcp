@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false};
+  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", badPostcondition: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
 
   function makeEntry(config) {
     const values = {
@@ -16,7 +16,8 @@
       MinimapIcon: config.minimap ?? null,
       PlayEffect: config.effect ?? null,
       DisableDropSound: config.disableDropSound ?? null,
-      UsedEntryStyleCombi: config.styleCombo ?? null
+      UsedEntryStyleCombi: config.styleCombo ?? null,
+      BaseType: config.baseTypes ?? null
     };
     const initial = JSON.parse(JSON.stringify(values));
     return {
@@ -26,6 +27,7 @@
       conditional: config.conditional ?? false,
       priorityIndex: config.priority ?? 0,
       metaData: config.metaData ?? {},
+      strictnessGroup: config.strictnessGroup ?? null,
       __styleCombo: config.styleCombo ?? null,
       getDisplayName: () => String((config.metaData && config.metaData.CustomUserEntryDisplayName) ?? config.name ?? ""),
       getEntryId: () => config.entryId,
@@ -61,9 +63,9 @@
   }
 
   const entries = [
-    makeEntry({entryId: 355, name: "Uniques Tier 1", type: "uniques", tier: "t1", active: true, showHide: "Show", textColor: ["255", "0", "0", "255"], borderColor: ["255", "0", "0", "255"], backgroundColor: ["255", "255", "255", "255"], fontSize: 45, conditions: [{ident: "Rarity", operator: "==", value: ["Unique"]}], raw: "Show # $type->uniques $tier->t1\n\tRarity Unique\n\tSetTextColor 255 0 0 255"}),
-    makeEntry({entryId: 357, name: "Uniques Tier 3", type: "uniques", tier: "t3", active: false, showHide: "Show", textColor: ["0", "240", "190", "255"], borderColor: ["0", "240", "190", "255"], backgroundColor: ["20", "20", "0", "255"], fontSize: 40, conditions: [{ident: "Rarity", operator: "==", value: ["Unique"]}], inactiveReason: "Disabled starting with Uber Plus Strict", raw: "Show # $type->uniques $tier->t3\n\tRarity Unique\n\tSetTextColor 0 240 190 255"}),
-    makeEntry({entryId: 900, name: "Gold Pile: Medium", type: "gold", tier: "stack1", active: true, showHide: "Hide", textColor: null, borderColor: null, backgroundColor: null, fontSize: null, conditions: [], raw: "Hide # $type->gold $tier->stack1"})
+    makeEntry({entryId: 355, name: "Uniques Tier 1", type: "uniques", tier: "t1", active: true, showHide: "Show", strictnessGroup: "Uniques", baseTypes: ["Ring", "Diamond"], textColor: ["255", "0", "0", "255"], borderColor: ["255", "0", "0", "255"], backgroundColor: ["255", "255", "255", "255"], fontSize: 45, conditions: [{ident: "Rarity", operator: "==", value: ["Unique"]}], raw: "Show # $type->uniques $tier->t1\n\tRarity Unique\n\tSetTextColor 255 0 0 255"}),
+    makeEntry({entryId: 357, name: "Uniques Tier 3", type: "uniques", tier: "t3", active: false, showHide: "Show", strictnessGroup: "Uniques", baseTypes: ["Spinel Ring"], textColor: ["0", "240", "190", "255"], borderColor: ["0", "240", "190", "255"], backgroundColor: ["20", "20", "0", "255"], fontSize: 40, conditions: [{ident: "Rarity", operator: "==", value: ["Unique"]}], inactiveReason: "Disabled starting with Uber Plus Strict", raw: "Show # $type->uniques $tier->t3\n\tRarity Unique\n\tSetTextColor 0 240 190 255"}),
+    makeEntry({entryId: 900, name: "Gold Pile: Medium", type: "gold", tier: "stack1", active: true, showHide: "Hide", strictnessGroup: "Gold", baseTypes: ["Gold Pile"], textColor: null, borderColor: null, backgroundColor: null, fontSize: null, conditions: [], raw: "Hide # $type->gold $tier->stack1"})
   ];
 
   const customEntries = [
@@ -155,6 +157,59 @@
       }
     };
   }
+
+  function makeTierList(id, filterEntries, lockData) {
+    return {
+      tierListId: id,
+      filterEntries,
+      lockData: lockData ?? {},
+      lockData_Presets: {},
+      lockData_Initial: {},
+      lockData_PresetInitial: {},
+      getList: function () { return this.lockData; },
+      getLockedItems: function () {
+        return Object.keys(this.lockData).filter((key) => this.lockData[key] === true);
+      },
+      isItemLocked: function (item) { return this.lockData[item] === true; },
+      lockItem: function (item, locked) { this.lockData[item] = locked; }
+    };
+  }
+
+  const uniquesTierOne = entries.find((entry) => entry.entryId === 355);
+  const uniquesTierThree = entries.find((entry) => entry.entryId === 357);
+  const goldPile = entries.find((entry) => entry.entryId === 900);
+  const customTier = customEntries.find((entry) => entry.entryId === "?TierRuleANewTier");
+  const tierLists = {
+    1000016: makeTierList(1000016, [uniquesTierOne, uniquesTierThree], {Ring: true, Diamond: true}),
+    1000001: makeTierList(1000001, [goldPile], {}),
+    1000094: makeTierList(1000094, [customTier, customTier], {})
+  };
+
+  const btmOptionText = [
+    'BaseTypeMatrix("MasterBtmGear", "1.0", "Default", true, [],',
+    "    [[R1Top, R1Other],",
+    "     [R2Top, R2Other],",
+    "     [R3Top, R3Other],",
+    "     [R4Top, R4Other]]",
+    ");",
+    'BaseTypeMatrix("MasterBtmJewellery", "1.0", "Default", false, [],',
+    "    [[J1],",
+    "     [J2],",
+    "     [J3],",
+    "     [J4]]",
+    ");",
+    'BaseTypeMatrix("MasterBtmEmpty", "2.0", "Default", true, [],',
+    "    [[E1],",
+    "     [E2]]",
+    ");"
+  ].join(String.fromCharCode(10));
+
+  const btmBaseTypes = {
+    Mageblood: {},
+    "Gold Pile": {},
+    Ring: {},
+    "Pyrophyte Staff": {}
+  };
 
   const levels = ["Soft", "Regular", "Semi-Strict", "Strict", "Very Strict", "Uber Strict", "Uber Plus Strict"];
   let saveState = {
@@ -306,6 +361,73 @@
     saveState.meta_json_string.changeCount = group.groupChanges.length;
   };
 
+  window.__seedBtm = function () {
+    if (window.__testState.btmSeeded) return;
+    const content = JSON.parse(saveState.saveStateContent);
+    content.changeGroups = content.changeGroups || [];
+    let group = content.changeGroups[0];
+    if (!group) {
+      group = {presetDataObj: {display_name: "UserChanges", is_preset: false, date_modified: 0, meta_json_string: {}, tags: []}, groupChanges: [], changeGroupVersion: 4};
+      content.changeGroups.push(group);
+    }
+    group.groupChanges.push(
+      {
+        changeType: "dynamic",
+        changeValue: {
+          btmName: "MasterBtmGear",
+          btmVersion: "1.0",
+          logicName: "btmMergedChange2026Q1",
+          layer: {
+            id: "local",
+            version: 1,
+            changes: {
+              Mageblood: {tier: 0, mode: 0},
+              "Gold Pile": {tier: 4, mode: 0},
+              "Pyrophyte Staff": {tier: 4, mode: 0},
+              "Unknown Base": {tier: 2, mode: 0}
+            }
+          }
+        }
+      },
+      {
+        changeType: "dynamic",
+        changeValue: {
+          btmName: "MasterBtmJewellery",
+          btmVersion: "1.0",
+          logicName: "btmMergedChange2026Q1",
+          layer: {
+            id: "local",
+            version: 1,
+            changes: {
+              Ring: {tier: 1, mode: 2}
+            }
+          }
+        }
+      },
+      {
+        changeType: "dynamic",
+        changeValue: {
+          btmName: "MasterBtmGear",
+          btmVersion: "0.0",
+          logicName: "legacyBtmLayer",
+          layer: {
+            id: "legacy",
+            version: 0,
+            changes: {
+              "Legacy Only": {tier: 1, mode: 0}
+            }
+          }
+        }
+      }
+    );
+    saveState.saveStateContent = JSON.stringify(content);
+    saveState.meta_json_string.changeCount = (content.changeGroups || []).reduce(
+      (sum, candidate) => sum + (candidate.groupChanges ? candidate.groupChanges.length : 0),
+      0
+    );
+    window.__testState.btmSeeded = true;
+  };
+
   window.__addSyntheticEntries = function (count) {
     for (let index = 0; index < count; index++) {
       const id = "synthetic-" + index;
@@ -372,6 +494,7 @@
     aversion: "test-1",
     filterData: {
       filterEntries: [...entries, ...customEntries],
+      tierListData: {tierLists},
       filterEntryStyles: {
         styleToDetails: {
           style_1: {id: "style_1", entryCategory: "test", entryName: "Test Style", styleDescription: "test combo", isValid: true},
@@ -390,6 +513,16 @@
       }
     },
     loggedGlobals: {OptionFileVersion: "test-options", OptionBasedItems: options},
+    commandManager: {
+      entryBuilderDictionary: {
+        "?UniquesNewTier": {tierListGroup: 1000016},
+        "?UniquesNewTiersHidden": {tierListGroup: 1000016},
+        "?GoldNewTier": {tierListGroup: 1000001},
+        "?CUniversalCustomRuleD": {tierListGroup: 1000094}
+      }
+    },
+    optionData: {inputFile: {raw: btmOptionText}},
+    itemsData: {itemsBasetypeDictionary: btmBaseTypes},
     fileSelectionHandler: {
       getCurrentFilterObject: function () {
         return {
