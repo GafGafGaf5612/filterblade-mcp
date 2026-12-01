@@ -77,6 +77,7 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
       assert.equal(rule.conditionCount, 3);
       assert.equal(result.rules.some((candidate: any) => candidate.entryId === "?NameCollision"), false);
       assert.equal(result.rules.some((candidate: any) => candidate.entryId === "?TierRuleANewTier"), false);
+      assert.equal(result.rules.some((candidate: any) => candidate.entryId === "?UniquesNewTiersHidden"), false);
       const filtered = await bridge.call<any>("listCustomRules", ["?CustomRuleB"]);
       assert.deepEqual(filtered.rules.map((candidate: any) => candidate.entryId), ["?CustomRuleB"]);
     });
@@ -91,6 +92,9 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
       assert.deepEqual(mods.map((condition: any) => condition.value), [["of War"], ["of Fury"]]);
       assert.ok(detail.conditions.every((condition: any) => condition.kind === "condition"));
       assert.ok(!detail.conditions.some((condition: any) => condition.ident === "SetTextColor"));
+      assert.deepEqual(detail.actions.map((action: any) => action.ident), ["Continue"]);
+      assert.ok(!detail.conditions.some((condition: any) => condition.ident === "Continue"));
+      assert.equal(detail.conditionCount, 3);
       assert.equal(detail.targetWaypoint, "c4.gear");
       assert.equal(detail.targetSection, "Gear");
       assert.equal(detail.priority, 6000);
@@ -133,8 +137,15 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
         const withOrphan = await bridge.call<any>("listSections");
         assert.equal(withOrphan.sections.length, 2);
         assert.equal(withOrphan.orphans.length, 1);
-        assert.equal(withOrphan.orphans[0].entryId, "c9.orphan");
-        assert.deepEqual(withOrphan.orphans[0].tags, ["Orphan", "c9", "or"]);
+        assert.deepEqual(withOrphan.orphans[0], {
+          id: "comment:orphan",
+          name: "Orphan",
+          shortName: "",
+          internalOrder: null,
+          entryId: "comment:orphan",
+          tags: ["Orphan", "c9", "or"]
+        });
+        assert.ok(!withOrphan.sections.some((section: any) => section.id === "comment:orphan"));
       } finally {
         await cdp!.evaluate("window.__removeOrphanSection()");
       }

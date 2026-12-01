@@ -32,7 +32,7 @@ import {
 import type {Bridge, Fingerprint} from "./bridge.js";
 import type {FingerprintGate} from "./fingerprint.js";
 import {OperationJournal, isTerminalPhase, type OperationRecord} from "../state/operationJournal.js";
-import {EntryCatalog} from "./entryCatalog.js";
+import {EntryCatalog, entrySummarySchema} from "./entryCatalog.js";
 import {TierCatalog} from "./tierCatalog.js";
 import type {
   AppearanceOptions,
@@ -109,6 +109,55 @@ const bridgeStatusSchema = z.object({
   appVersion: z.string().nullable(),
   filterVersion: z.string().nullable(),
   optionFileVersion: z.string().nullable(),
+});
+
+const revisionSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+
+const customRuleConditionKindSchema = z.enum(["condition", "action", "style", "metadata", "unknown"]);
+
+const customRuleConditionSchema = z.object({
+  ident: z.string(),
+  lineIndex: z.number().int().nonnegative(),
+  identIndex: z.number().int().positive(),
+  kind: customRuleConditionKindSchema,
+  operator: z.unknown(),
+  value: z.unknown(),
+});
+
+const customRuleSummarySchema = entrySummarySchema.extend({
+  frozen: z.boolean(),
+  builderName: z.string().nullable(),
+  tierListGroup: z.union([z.number(), z.string()]).nullable(),
+  targetWaypoint: z.string().nullable(),
+  targetSection: z.string().nullable(),
+  conditionCount: z.number().int().nonnegative(),
+});
+
+const customRulesResultSchema = z.object({
+  revision: revisionSchema,
+  rules: z.array(customRuleSummarySchema),
+});
+
+const customRuleDetailsSchema = customRuleSummarySchema.extend({
+  revision: revisionSchema,
+  conditions: z.array(customRuleConditionSchema),
+  actions: z.array(customRuleConditionSchema),
+  raw: z.string(),
+});
+
+const sectionSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  shortName: z.string(),
+  internalOrder: z.number().nullable(),
+  entryId: z.string().nullable(),
+  tags: z.array(z.string()).nullable(),
+});
+
+const sectionsResultSchema = z.object({
+  revision: revisionSchema,
+  sections: z.array(sectionSummarySchema),
+  orphans: z.array(sectionSummarySchema),
 });
 
 const myFilterSummarySchema = z.object({
@@ -520,15 +569,18 @@ export class FilterBladeSession {
   }
 
   async listCustomRules(query?: string): Promise<CustomRulesResult> {
-    return this.bridge.call<CustomRulesResult>("listCustomRules", [query ?? null]);
+    const result = await this.bridge.call<CustomRulesResult>("listCustomRules", [query ?? null]);
+    return customRulesResultSchema.parse(unwrap(result));
   }
 
   async getCustomRule(entryId: string | number): Promise<CustomRuleDetails> {
-    return this.bridge.call<CustomRuleDetails>("getCustomRule", [String(entryId)]);
+    const result = await this.bridge.call<CustomRuleDetails>("getCustomRule", [String(entryId)]);
+    return customRuleDetailsSchema.parse(unwrap(result)) as CustomRuleDetails;
   }
 
   async listSections(): Promise<SectionsResult> {
-    return this.bridge.call<SectionsResult>("listSections");
+    const result = await this.bridge.call<SectionsResult>("listSections");
+    return sectionsResultSchema.parse(unwrap(result));
   }
 
   async resolveEntry(name: string, kind?: EntryKind): Promise<ResolveEntryResult> {

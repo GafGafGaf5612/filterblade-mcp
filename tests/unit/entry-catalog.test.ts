@@ -52,7 +52,7 @@ function fakeBridge() {
       if (method === "getEntry") {
         const found = entries.find((entry) => entry.entryId === args[0]);
         return found
-          ? ({...found, revision, conditions: [{ident: "Class", operator: "==", value: ["Rare"]}], raw: "Show"} as T)
+          ? ({...found, revision, conditions: [{ident: "Class", operator: "==", value: ["Rare"], lineIndex: 2, identIndex: 1, kind: "condition"}], raw: "Show"} as T)
           : ({error: {code: "ENTRY_NOT_FOUND"}} as T);
       }
       throw new Error(`unexpected bridge method: ${method}`);
@@ -150,5 +150,8 @@ test("EntryCatalog returns details and surfaces bridge errors", async () => {
   const details = await catalog.get("entry-1");
   assert.equal(details.entryId, "entry-1");
   assert.equal(details.conditions[0]?.ident, "Class");
+  assert.equal(details.conditions[0]?.lineIndex, 2);
+  assert.equal(details.conditions[0]?.identIndex, 1);
+  assert.equal(details.conditions[0]?.kind, "condition");
   await assert.rejects(() => catalog.get("missing"), /ENTRY_NOT_FOUND/);
 });

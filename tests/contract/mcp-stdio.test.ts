@@ -104,8 +104,18 @@ test("stdio server keeps stdout pure JSON-RPC", {skip: !enabled}, async () => {
 
     const status = await request(3, "tools/call", {name: "fb_status", arguments: {}});
     const statusResult = status.result as {content?: Array<{type: string; text: string}>};
-    const parsed = JSON.parse(statusResult.content?.[0]?.text ?? "{}") as {filterName?: string};
+    const parsed = JSON.parse(statusResult.content?.[0]?.text ?? "{}") as {
+      filterName?: string;
+      saveLoaded?: boolean;
+      customizerLoaded?: boolean;
+      customRuleCount?: number;
+      sectionCount?: number;
+    };
     assert.equal(parsed.filterName, "Fake Filter");
+    assert.equal(parsed.saveLoaded, false);
+    assert.equal(parsed.customizerLoaded, false);
+    assert.equal(parsed.customRuleCount, 0);
+    assert.equal(parsed.sectionCount, 0);
 
     assert.deepEqual(badLines, []);
     assert.equal(stdoutLines.some((line) => line.includes("[filterblade-mcp")), false);

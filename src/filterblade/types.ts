@@ -133,7 +133,14 @@ export type EntrySummary = {
   order: number;
 };
 
-export type EntryCondition = {ident: string; operator: unknown; value: unknown};
+export type EntryCondition = {
+  ident: string;
+  operator: unknown;
+  value: unknown;
+  lineIndex?: number;
+  identIndex?: number;
+  kind?: CustomRuleConditionKind;
+};
 
 export type EntryDetails = EntrySummary & {
   revision: string;

@@ -134,9 +134,9 @@ The server registers 34 tools.
 | `fb_status` | Browser, login, filter, strictness, revision, checkpoint, unsaved state, at-risk rules |
 | `fb_open` | Focus the page and re-inject the bridge; optionally open a rule |
 | `fb_list_entries` | Read all entry kinds with stable ids, appearance, section, style combo, and revision-bound cursors |
-| `fb_get_entry` | Read one entry by stable `entryId`, including conditions, appearance, and raw text |
+| `fb_get_entry` | Read one entry by stable `entryId`, including conditions with `lineIndex`/`identIndex`/`kind`, appearance, and raw text |
 | `fb_list_custom_rules` | Read loaded custom rules with name, active/frozen, priority, target waypoint/section, builder, tier-list group, style, and condition count |
-| `fb_get_custom_rule` | Read one loaded custom rule's conditions with duplicate-ident indexes, actions, target, priority, style, and raw text |
+| `fb_get_custom_rule` | Read one loaded custom rule's structural conditions with duplicate-ident indexes, `Continue` actions, target, priority, style, and raw text |
 | `fb_list_sections` | Read loaded section waypoints (id, name, short name, order, entry, tags) and orphan section comments |
 | `fb_resolve_entry` | Resolve a display name to all matching `entryId` candidates without choosing one |
 | `fb_list_appearance_options` | Valid sound types/ids, community sounds, effect colors, minimap sizes/colors/shapes, and style combo ids |

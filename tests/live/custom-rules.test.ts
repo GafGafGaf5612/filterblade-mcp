@@ -17,7 +17,7 @@ test("live custom rule and section reads", {skip: !live}, async () => {
     await bridge.inject();
     const session = new FilterBladeSession(bridge, new StateStore(process.cwd()));
     const status = await session.status();
-    if (!status.customizerLoaded) {
+    if (!status.saveLoaded) {
       const list = await bridge.call<any>("listCustomRules", [null]);
       assert.equal(list.error.code, "CUSTOMIZER_NOT_LOADED");
       return;

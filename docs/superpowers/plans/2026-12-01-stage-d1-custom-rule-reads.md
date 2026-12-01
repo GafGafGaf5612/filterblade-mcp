@@ -1,6 +1,6 @@
 # Stage D1 — Custom Rule and Section Reads Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add revision-bound, read-only views of the loaded filter's custom rules and sections, with an explicit loaded-Customize precondition and loaded-state status fields.
 
@@ -18,7 +18,7 @@
 - Custom-rule list excludes `frozen === true` templates, `entryKind === "tier"`, `entryKind === "section"`, filler, and comment entries. Only `entryKind === "custom"` with `frozen !== true`.
 - Conditions preserve duplicate idents. Each condition exposes `ident`, `lineIndex` (read/debug index in the ident list), `identIndex` (the app's `identifier.index` occurrence), `kind`, `operator`, and `value`.
 - Sections are canonical `FilterWaypoint` records. Section `Comment` entries without a waypoint are returned separately as `orphans`.
-- Bridge version starts at `31` for this slice and increments for each bridge-source commit: Task 1 `v31`, Task 2 `v32`, Task 3 `v33`. The final D1 bridge is `v33`.
+- Bridge version starts at `31` for this slice and increments for each bridge-source commit: Task 1 `v31`, Task 2 `v32`, Task 3 `v33`, post-review shape fix `v34`. The final D1 bridge is `v34`.
 - Tool count rises from 31 to 34: `fb_list_custom_rules`, `fb_get_custom_rule`, `fb_list_sections`.
 - Update README, skill, gap report, stdio tests, and unit tool lists in the same task that adds each tool.
 - Use the existing bridge/session/MCP patterns and `entryIdInputSchema`.
@@ -48,7 +48,7 @@
 - Produces bridge helpers `loadedState(f)`, `requireLoaded(f)`, `isCustomRule(entry)`.
 - Produces bridge version `31`, global `__fbBridge_v31`.
 
-- [ ] **Step 1: Write the failing loaded-state contract test**
+- [x] **Step 1: Write the failing loaded-state contract test**
 
 Create `tests/contract/custom-rules.test.ts` using the harness from `tests/contract/tier-write.test.ts` (launch fake app, CDP, inject `Bridge`, `FilterBladeSession`). Add:
 
@@ -72,12 +72,12 @@ await t.test("reports loaded state and loaded counts", async () => {
 });
 ```
 
-- [ ] **Step 2: Run the test and verify it fails**
+- [x] **Step 2: Run the test and verify it fails**
 
 Run: `$env:FILTERBLADE_CONTRACT="1"; node --import tsx --test tests/contract/custom-rules.test.ts`
 Expected: FAIL because `saveLoaded`/`customizerLoaded`/counts are undefined.
 
-- [ ] **Step 3: Add the status fields and loaded-state helpers**
+- [x] **Step 3: Add the status fields and loaded-state helpers**
 
 In `src/filterblade/types.ts`, add to `Status`:
 
@@ -135,7 +135,7 @@ return {
 
 Bump `BRIDGE_VERSION` to `31`, `BRIDGE_GLOBAL` to `__fbBridge_v31`, and the window assignment to `window.__fbBridge_v31 = bridge;`.
 
-- [ ] **Step 4: Add the fake-app foundation**
+- [x] **Step 4: Add the fake-app foundation**
 
 In `tests/contract/fake-app/index.html`:
 
@@ -184,7 +184,7 @@ setCurrentlyActiveSaveState: function (value) {
 9. Add `isLoaded: true` to `customizeTree`.
 10. Add the four new fields to the fake `Status` literal in `tests/unit/mcp-tools.test.ts` with `true`, `true`, `0`, `0`.
 
-- [ ] **Step 5: Run the test and verify it passes**
+- [x] **Step 5: Run the test and verify it passes**
 
 Run: `$env:FILTERBLADE_CONTRACT="1"; node --import tsx --test tests/contract/custom-rules.test.ts`
 Expected: PASS (1 test).
@@ -192,7 +192,7 @@ Expected: PASS (1 test).
 Then run: `npm.cmd run build` and `npm.cmd run test:unit`
 Expected: both pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/filterblade/types.ts src/filterblade/bridgeSource.ts tests/contract/fake-app/index.html tests/contract/custom-rules.test.ts tests/unit/mcp-tools.test.ts
@@ -219,7 +219,7 @@ git commit -m "feat: add loaded filter status"
 - Produces session `listCustomRules(query?)`, `getCustomRule(entryId)`.
 - Produces tools `fb_list_custom_rules` and `fb_get_custom_rule` (33 tools).
 
-- [ ] **Step 1: Write failing list/get tests**
+- [x] **Step 1: Write failing list/get tests**
 
 Add to `tests/contract/custom-rules.test.ts`:
 
@@ -280,12 +280,12 @@ await t.test("rejects missing, frozen, and unloaded custom rules", async () => {
 });
 ```
 
-- [ ] **Step 2: Run the tests and verify they fail**
+- [x] **Step 2: Run the tests and verify they fail**
 
 Run: `$env:FILTERBLADE_CONTRACT="1"; node --import tsx --test tests/contract/custom-rules.test.ts`
 Expected: FAIL with missing `listCustomRules`/`getCustomRule`.
 
-- [ ] **Step 3: Add the read types**
+- [x] **Step 3: Add the read types**
 
 In `src/filterblade/types.ts`:
 
@@ -323,7 +323,7 @@ export type CustomRulesResult = {
 };
 ```
 
-- [ ] **Step 4: Implement the bridge reads**
+- [x] **Step 4: Implement the bridge reads**
 
 In `bridgeSource.ts`:
 
@@ -344,8 +344,8 @@ In `bridgeSource.ts`:
        : null`.
    - `builderName = builder && builder.name ? String(builder.name) : null`.
    - `tierListGroup = builder && builder.tierListGroup != null ? builder.tierListGroup : null`.
-   - `conditionCount = entryConditions(entry).filter((condition) => condition.kind !== "style" && condition.kind !== "metadata").length`.
-   - return `{...summary, frozen: entry.frozen === true, builderName, tierListGroup, targetWaypoint, targetSection, conditionCount}`.
+   - `conditionCount = entryConditions(entry).filter((condition) => condition.kind === "condition").length`.
+   - return `{...summary, frozen: isFrozen(entry), builderName, tierListGroup, targetWaypoint, targetSection, conditionCount}`.
 4. Add `listCustomRules(query)`:
    - `const f = app(); const gate = requireLoaded(f); if (gate) return gate;`
    - `const save = f.changeStorage.getAutoSave(); const revision = await sha256(canonicalJson(save));`
@@ -356,12 +356,12 @@ In `bridgeSource.ts`:
 5. Add `getCustomRule(entryId)`:
    - gate; find by String; if absent return `{error:{code:"CUSTOM_RULE_NOT_FOUND", details:{entryId}}}`.
    - if not `isCustomRule(entry)` return `{error:{code:"CUSTOM_RULE_NOT_EDITABLE", details:{entryId, kind: entryKind(entry), frozen: entry.frozen === true}}}`.
-   - `summary = customRuleSummary(...)`, `conditions = entryConditions(entry)`, `actions = conditions.filter(c => c.kind === "action")`, `raw = safe compileFullText`.
+   - `summary = customRuleSummary(...)`, `all = entryConditions(entry)`, `conditions = all.filter(c => c.kind === "condition")`, `actions = all.filter(c => c.kind === "action")`, `raw = safe compileFullText`.
    - return `{revision, ...summary, conditions, actions, raw}`.
 6. Use `targetMap`/`sectionMap`/`deltaKeys` already defined.
 7. Bump `BRIDGE_VERSION` to `32`, `BRIDGE_GLOBAL` to `__fbBridge_v32`, and the window assignment to `window.__fbBridge_v32 = bridge;` so a page already carrying v31 re-injects the new source.
 
-- [ ] **Step 5: Add session and MCP tools**
+- [x] **Step 5: Add session and MCP tools**
 
 In `session.ts`:
 
@@ -377,14 +377,14 @@ async getCustomRule(entryId: string): Promise<CustomRuleDetails> {
 
 In `mcp/tools.ts`, register `fb_list_custom_rules` and `fb_get_custom_rule` as read-only tools. Use `entryIdInputSchema` for `entryId`; use `z.string().min(1).max(200).optional()` for `query`. Descriptions must mention the loaded-Customize precondition and duplicate-condition indexes.
 
-- [ ] **Step 6: Update tests, tool count, and docs**
+- [x] **Step 6: Update tests, tool count, and docs**
 
 - `tests/unit/mcp-tools.test.ts`: add both tools to `expectedTools`; add forwarding tests that assert `bridge.call("listCustomRules", [query])` and `bridge.call("getCustomRule", ["?CustomRuleA"])`. The fake `Status` already has the new fields from Task 1.
 - `tests/contract/mcp-stdio.test.ts`: count 33; assert both tool names.
 - `README.md`: add two rows to the tool table; update "registers 31 tools" to 33; mention D1 read-only custom rules/sections.
 - `skill/SKILL.md` and `.opencode/skills/poe2-lootfilter/SKILL.md`: add the two tools to the 33-tool list and a short custom-rule read workflow with `CUSTOMIZER_NOT_LOADED`.
 
-- [ ] **Step 7: Run the tests and verify they pass**
+- [x] **Step 7: Run the tests and verify they pass**
 
 Run: `$env:FILTERBLADE_CONTRACT="1"; node --import tsx --test tests/contract/custom-rules.test.ts tests/contract/mcp-stdio.test.ts`
 Expected: PASS.
@@ -393,7 +393,7 @@ Expected: PASS.
 Run: `npm.cmd run build`
 Expected: PASS.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add src/filterblade/types.ts src/filterblade/bridgeSource.ts src/filterblade/session.ts src/mcp/tools.ts tests/contract/custom-rules.test.ts tests/contract/mcp-stdio.test.ts tests/unit/mcp-tools.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md
@@ -419,7 +419,7 @@ git commit -m "feat: add custom rule reads"
 - Produces bridge/session `listSections()`.
 - Produces tool `fb_list_sections` (34 tools).
 
-- [ ] **Step 1: Write failing section tests**
+- [x] **Step 1: Write failing section tests**
 
 Add to `tests/contract/custom-rules.test.ts`:
 
@@ -459,12 +459,12 @@ await t.test("lists waypoint sections and separates orphan comments", async () =
 });
 ```
 
-- [ ] **Step 2: Run the test and verify it fails**
+- [x] **Step 2: Run the test and verify it fails**
 
 Run: `$env:FILTERBLADE_CONTRACT="1"; node --import tsx --test tests/contract/custom-rules.test.ts`
 Expected: FAIL with missing `listSections`.
 
-- [ ] **Step 3: Add the section types and bridge read**
+- [x] **Step 3: Add the section types and bridge read**
 
 In `src/filterblade/types.ts`:
 
@@ -532,7 +532,7 @@ async listSections() {
 
 7. Bump `BRIDGE_VERSION` to `33`, `BRIDGE_GLOBAL` to `__fbBridge_v33`, and the window assignment to `window.__fbBridge_v33 = bridge;`.
 
-- [ ] **Step 4: Add session, MCP tool, fake orphan helper, tests, docs**
+- [x] **Step 4: Add session, MCP tool, fake orphan helper, tests, docs**
 
 - `session.listSections()` calls `this.bridge.call<SectionsResult>("listSections")`.
 - Register `fb_list_sections` as a read-only tool with `{}` input and a description mentioning loaded Customize and orphan comments.
@@ -559,14 +559,14 @@ window.__removeOrphanSection = function () {
 - `tests/contract/mcp-stdio.test.ts`: count 34; assert the tool name.
 - README/skill: add the tool and update the count to 34.
 
-- [ ] **Step 5: Run the tests and verify they pass**
+- [x] **Step 5: Run the tests and verify they pass**
 
 Run: `$env:FILTERBLADE_CONTRACT="1"; node --import tsx --test tests/contract/custom-rules.test.ts tests/contract/mcp-stdio.test.ts`
 Expected: PASS.
 Run: `npm.cmd run test:unit`, `npm.cmd run build`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/filterblade/types.ts src/filterblade/bridgeSource.ts src/filterblade/session.ts src/mcp/tools.ts tests/contract/custom-rules.test.ts tests/contract/fake-app/index.html tests/contract/mcp-stdio.test.ts tests/unit/mcp-tools.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md
@@ -587,7 +587,7 @@ git commit -m "feat: add section reads"
 - Consumes all three read methods and `Status` fields.
 - Produces live acceptance evidence and final D1 documentation.
 
-- [ ] **Step 1: Add the live read test**
+- [x] **Step 1: Add the live read test**
 
 Create `tests/live/custom-rules.test.ts`:
 
@@ -634,7 +634,7 @@ test("live custom rule and section reads", {skip: !live}, async () => {
 
 The unloaded branch is always testable. The loaded branch requires the user to open Customize / load the filter; run it manually after that and record the result.
 
-- [ ] **Step 2: Update final docs**
+- [x] **Step 2: Update final docs**
 
 - README: "Implemented: D1 read-only custom rules and sections. Not implemented: D2-D5 custom-rule writes, custom-rule lifecycle, section edits, tier structure."
 - Skill: read-only workflow, `CUSTOMIZER_NOT_LOADED`, 34 tools, condition indexing.
@@ -642,7 +642,7 @@ The unloaded branch is always testable. The loaded branch requires the user to o
 - Sync `.opencode/skills/poe2-lootfilter/SKILL.md` with `skill/SKILL.md`.
 - Check off the plan steps.
 
-- [ ] **Step 3: Run the full verification set**
+- [x] **Step 3: Run the full verification set**
 
 Run:
 ```powershell
@@ -653,11 +653,11 @@ $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<current port>"; node --im
 ```
 Expected: build clean; unit/contract pass; live read test passes the unloaded branch or the loaded branch when Customize is loaded.
 
-- [ ] **Step 4: Fresh reviewer on the D1 diff**
+- [x] **Step 4: Fresh reviewer on the D1 diff**
 
 Dispatch a fresh general-purpose subagent to review the D1 diff read-only. Focus: loaded-state false positives, duplicate condition indexes, template/tier leakage, section/orphan correctness, tool count/docs, and no mutation/journal side effects. Apply any Critical/Important findings, rerun affected checks, then commit.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tests/live/custom-rules.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md docs/superpowers/plans/2026-12-01-stage-d1-custom-rule-reads.md
@@ -668,10 +668,31 @@ git commit -m "docs: record stage d1 custom rule reads"
 
 ## Self-Review Checklist
 
-- [ ] Spec D1 covered: loaded gate, status fields, custom-rule list/get, section list, tool count, docs, live test.
-- [ ] Every test step has a named test and exact assertions; every implementation step has a signature or algorithm.
-- [ ] Types match between `src/filterblade/types.ts`, bridge, session, and MCP tools.
-- [ ] `Status` literals in tests are updated.
-- [ ] Tool count is 34 after Task 3; stdio/unit assertions match.
-- [ ] No mutation, snapshot, journal, or `state/current` path is introduced.
-- [ ] Bridge version increments per task: v31, v32, v33; the final D1 bridge is v33 and all live/self-check globals use the new constant.
+- [x] Spec D1 covered: loaded gate, status fields, custom-rule list/get, section list, tool count, docs, live test.
+- [x] Every test step has a named test and exact assertions; every implementation step has a signature or algorithm.
+- [x] Types match between `src/filterblade/types.ts`, bridge, session, and MCP tools.
+- [x] `Status` literals in tests are updated.
+- [x] Tool count is 34 after Task 3; stdio/unit assertions match.
+- [x] No mutation, snapshot, journal, or `state/current` path is introduced.
+- [x] Bridge version increments per task: v31, v32, v33; the final D1 bridge after the review fix is v34 and all live/self-check globals use the new constant.
+
+## Post-review corrections (2026-12-01)
+
+The fresh D1 review found that the first `listSections` implementation treated
+`FilterWaypoint.entry` as an ID string. Live FilterBlade exposes a `FilterEntry` object there, and
+orphan sections are `comment:` entries whose `isSectionEntry()` tags are set. The fix:
+
+- resolves waypoint entries from either an object (`entry.entryId`) or a string ID, and uses the
+  live entry object for section tags;
+- detects orphans through `isSectionEntry()` tags, including `comment:` section entries, while
+  excluding every waypoint-backed entry;
+- returns `Continue` under `actions`, not `conditions`, and counts only structural conditions;
+- unwraps bridge errors and validates all three reads with Zod at the session boundary;
+- preserves `lineIndex`/`identIndex`/`kind` on `fb_get_entry` conditions;
+- adds the loaded-status fields to the fake stdio session, models real waypoint objects and a
+  `comment:` orphan in the fake app, and branches the live test on `saveLoaded`;
+- uses the `getFrozen()` fallback and bumps the bridge to `v34` so pages carrying v33 re-inject.
+
+Verification after the fix: build clean, unit 107/107, contract 102/102, live unloaded gate 1/1.
+The loaded live branch still requires the user to load the filter in Customize; the contract
+fixtures now cover the real waypoint object and comment-orphan shape.

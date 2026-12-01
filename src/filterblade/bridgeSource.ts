@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 33;
-export const BRIDGE_GLOBAL = "__fbBridge_v33";
+export const BRIDGE_VERSION = 34;
+export const BRIDGE_GLOBAL = "__fbBridge_v34";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -100,6 +100,38 @@ export const BRIDGE_SOURCE = String.raw`
     return "";
   }
 
+  function isFrozen(entry) {
+    if (!entry) return false;
+    try {
+      if (typeof entry.getFrozen === "function") return entry.getFrozen() === true;
+    } catch (error) {
+      // Fall back to the property below.
+    }
+    return entry.frozen === true;
+  }
+
+  function sectionTagsOf(entry) {
+    try {
+      const tags = entry && typeof entry.isSectionEntry === "function" ? entry.isSectionEntry() : null;
+      return Array.isArray(tags) ? tags.map(String) : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function waypointEntry(waypoint) {
+    const entry = waypoint && waypoint.entry;
+    if (entry == null) return null;
+    if (typeof entry === "object") return entry;
+    const entryId = String(entry);
+    return {entryId};
+  }
+
+  function waypointEntryId(waypoint) {
+    const entry = waypointEntry(waypoint);
+    return entry && entry.entryId != null ? String(entry.entryId) : null;
+  }
+
   function entryKind(entry) {
     const id = String(entry && entry.entryId != null ? entry.entryId : "");
     if (id === "") return "unknown";
@@ -128,7 +160,7 @@ export const BRIDGE_SOURCE = String.raw`
   }
 
   function isCustomRule(entry) {
-    return !!entry && entryKind(entry) === "custom" && entry.frozen !== true;
+    return !!entry && entryKind(entry) === "custom" && !isFrozen(entry);
   }
 
   function normalizeSound(value) {
@@ -1067,12 +1099,12 @@ export const BRIDGE_SOURCE = String.raw`
     const conditions = entryConditions(entry);
     return {
       ...summary,
-      frozen: entry.frozen === true,
+      frozen: isFrozen(entry),
       builderName: builder && builder.name ? String(builder.name) : null,
       tierListGroup: builder && builder.tierListGroup != null ? builder.tierListGroup : null,
       targetWaypoint: targetWaypoint == null ? null : String(targetWaypoint),
       targetSection: waypoint && waypoint.name != null ? String(waypoint.name) : null,
-      conditionCount: conditions.filter((condition) => condition.kind !== "style" && condition.kind !== "metadata").length
+      conditionCount: conditions.filter((condition) => condition.kind === "condition").length
     };
   }
 
@@ -1958,7 +1990,7 @@ export const BRIDGE_SOURCE = String.raw`
         return {
           error: {
             code: "CUSTOM_RULE_NOT_EDITABLE",
-            details: {entryId, kind: entryKind(entry), frozen: entry.frozen === true}
+            details: {entryId, kind: entryKind(entry), frozen: isFrozen(entry)}
           }
         };
       }
@@ -1967,7 +1999,7 @@ export const BRIDGE_SOURCE = String.raw`
       const targets = targetMap(save);
       const sections = sectionMap(entries, targets);
       const summary = customRuleSummary(entry, order, deltaKeys(save), sections, targets);
-      const conditions = entryConditions(entry);
+      const all = entryConditions(entry);
       let raw = "";
       try {
         raw = typeof entry.compileFullText === "function" ? entry.compileFullText(false, "filter") : "";
@@ -1977,8 +2009,8 @@ export const BRIDGE_SOURCE = String.raw`
       return {
         revision,
         ...summary,
-        conditions,
-        actions: conditions.filter((condition) => condition.kind === "action"),
+        conditions: all.filter((condition) => condition.kind === "condition"),
+        actions: all.filter((condition) => condition.kind === "action"),
         raw
       };
     },
@@ -1998,32 +2030,36 @@ export const BRIDGE_SOURCE = String.raw`
         : [];
       const waypointByEntry = new Map();
       const sections = list.map((waypoint) => {
-        const entryId = waypoint.entry != null ? String(waypoint.entry) : null;
+        const entryId = waypointEntryId(waypoint);
         if (entryId) waypointByEntry.set(entryId, waypoint);
-        const entry = entryId
-          ? f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === entryId)
-          : null;
-        const tags = entry && typeof entry.isSectionEntry === "function" ? entry.isSectionEntry() : null;
+        const entry = waypoint && waypoint.entry && typeof waypoint.entry === "object"
+          ? waypoint.entry
+          : (entryId
+              ? f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === entryId)
+              : null);
         return {
           id: String(waypoint.id),
           name: String(waypoint.name ?? ""),
           shortName: String(waypoint.shortName ?? ""),
           internalOrder: waypoint.internalOrder == null ? null : Number(waypoint.internalOrder),
           entryId,
-          tags: Array.isArray(tags) ? tags.map(String) : null
+          tags: sectionTagsOf(entry)
         };
       });
       const orphans = f.filterData.filterEntries
-        .filter((entry) => entryKind(entry) === "section" && !waypointByEntry.has(String(entry.entryId)))
+        .filter((entry) => {
+          const tags = sectionTagsOf(entry);
+          return tags != null && !waypointByEntry.has(String(entry.entryId));
+        })
         .map((entry) => {
-          const tags = typeof entry.isSectionEntry === "function" ? entry.isSectionEntry() : null;
+          const tags = sectionTagsOf(entry);
           return {
             id: String(entry.entryId),
-            name: displayNameOf(entry),
+            name: displayNameOf(entry) || (tags && tags[0] ? tags[0] : ""),
             shortName: "",
             internalOrder: null,
             entryId: String(entry.entryId),
-            tags: Array.isArray(tags) ? tags.map(String) : null
+            tags
           };
         });
       return {revision, sections, orphans};
@@ -2842,6 +2878,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v33 = bridge;
+  window.__fbBridge_v34 = bridge;
 })();
 `;

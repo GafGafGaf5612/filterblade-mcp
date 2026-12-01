@@ -27,6 +27,7 @@
       conditional: config.conditional ?? false,
       priorityIndex: config.priority ?? 0,
       frozen: config.frozen ?? false,
+      getFrozen: () => config.frozen ?? false,
       parentEntryBuilder: config.parentEntryBuilder ?? null,
       metaData: config.metaData ?? {},
       strictnessGroup: config.strictnessGroup ?? null,
@@ -71,16 +72,18 @@
     makeEntry({entryId: 900, name: "Gold Pile: Medium", type: "gold", tier: "stack1", active: true, showHide: "Hide", strictnessGroup: "Gold", baseTypes: ["Gold Pile"], textColor: null, borderColor: null, backgroundColor: null, fontSize: null, conditions: [], raw: "Hide # $type->gold $tier->stack1"})
   ];
 
+  const startSectionEntry = makeEntry({
+    entryId: "c0.start",
+    name: "",
+    conditional: false,
+    active: true,
+    section: true,
+    sectionTags: ["Start", "c0", "st"],
+    rawIdents: [null, {identifier: "Show"}, {identifier: "SetTextColor"}]
+  });
+  const gearSectionEntry = makeEntry({entryId: "c4.gear", name: "", conditional: false, active: true, section: true, sectionTags: ["Gear", "c4", "ge"]});
   const customEntries = [
-    makeEntry({
-      entryId: "c0.start",
-      name: "",
-      conditional: false,
-      active: true,
-      section: true,
-      sectionTags: ["Start", "c0", "st"],
-      rawIdents: [null, {identifier: "Show"}, {identifier: "SetTextColor"}]
-    }),
+    startSectionEntry,
     makeEntry({
       entryId: "?CustomRuleA",
       name: "Shared Name",
@@ -100,7 +103,7 @@
       effect: ["Red"],
       minimap: ["0", "Red", "Star"],
       styleCombo: "style_1",
-      conditions: ["Class", "HasExplicitMod", "HasExplicitMod"],
+      conditions: ["Class", "HasExplicitMod", "HasExplicitMod", "Continue"],
       conditionValues: {
         Class: [["Rare"]],
         HasExplicitMod: [["of War"], ["of Fury"]]
@@ -110,7 +113,7 @@
         HasExplicitMod: [[">=", 2], [">=", 1]]
       },
       metaData: {CustomUserEntryDisplayName: "Shared Name"},
-      raw: "# FilterBlade: Conditional Entry\nShow\nClass == \"Rare\"\nHasExplicitMod >= 2 \"of War\"\nHasExplicitMod >= 1 \"of Fury\""
+      raw: "# FilterBlade: Conditional Entry\nShow\nClass == \"Rare\"\nHasExplicitMod >= 2 \"of War\"\nHasExplicitMod >= 1 \"of Fury\"\nContinue"
     }),
     makeEntry({
       entryId: "?CustomRuleB",
@@ -145,7 +148,7 @@
       metaData: {CustomUserEntryDisplayName: "Hidden"},
       raw: "# FilterBlade: Conditional Entry\nHide\nRarity Unique"
     }),
-    makeEntry({entryId: "c4.gear", name: "", conditional: false, active: true, section: true, sectionTags: ["Gear", "c4", "ge"]}),
+    gearSectionEntry,
     makeEntry({
       entryId: "?NameCollision",
       name: "Uniques Tier 1",
@@ -162,6 +165,7 @@
     makeEntry({entryId: "comment:0", name: "", conditional: false, active: true}),
     makeEntry({entryId: "", name: "Unknown Entry", conditional: false, active: true})
   ];
+  // The fake waypoints point at real entry objects, as FilterWaypoint.entry does live.
 
   const btmEntries = [
     makeEntry({entryId: "btm:R1Top", name: "Btm R1Top", type: "btm", tier: "r1top", baseTypes: ["Mageblood", "Gold Pile", "Ring", "Pyrophyte Staff"]}),
@@ -616,7 +620,7 @@
 
   window.__addOrphanSection = function () {
     const entry = makeEntry({
-      entryId: "c9.orphan",
+      entryId: "comment:orphan",
       name: "",
       conditional: false,
       section: true,
@@ -628,7 +632,7 @@
 
   window.__removeOrphanSection = function () {
     const entries = gFilterBlade.filterData.filterEntries;
-    const index = entries.findIndex((entry) => entry.entryId === "c9.orphan");
+    const index = entries.findIndex((entry) => entry.entryId === "comment:orphan");
     if (index >= 0) entries.splice(index, 1);
   };
 
@@ -903,12 +907,12 @@
       tierListData: {tierLists},
       waypoints: {
         list: [
-          {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: "c0.start"},
-          {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: "c4.gear"}
+          {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: startSectionEntry},
+          {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: gearSectionEntry}
         ],
         lookUp: {
-          "c0.start": {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: "c0.start"},
-          "c4.gear": {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: "c4.gear"}
+          "c0.start": {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: startSectionEntry},
+          "c4.gear": {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: gearSectionEntry}
         },
         getByID: function (id) { return this.lookUp[id] ?? null; }
       },

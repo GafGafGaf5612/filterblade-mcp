@@ -384,16 +384,20 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   fillers, and comments.
 - `fb_get_custom_rule` returns the effective conditions with `lineIndex` and `identIndex`, so
   duplicate idents (for example two `ItemLevel` or `HasExplicitMod` lines) keep their own
-  operators and values. It also returns actions, target, priority, style, and raw text.
+  operators and values. `Continue` is returned under `actions`, not `conditions`, and
+  `conditionCount` counts structural conditions only. It also returns target, priority, style,
+  and raw text.
 - `fb_list_sections` lists waypoint sections and separates section comments without a waypoint as
-  `orphans`.
+  `orphans`. `FilterWaypoint.entry` may be a live `FilterEntry` object, not just an ID; the bridge
+  resolves both shapes. Orphans are found through `isSectionEntry()` tags, which includes
+  `comment:` section entries.
 - All three reads require `changeStorage.getCurrentlyLoadedSaveState()`; otherwise they return
   `CUSTOMIZER_NOT_LOADED`. `fb_status` exposes `saveLoaded`, `customizerLoaded`,
   `customRuleCount`, and `sectionCount`.
-- The bridge is `v33` and the server registers 34 tools. The fake-app contract covers loaded and
-  unloaded states, frozen/tier exclusion, duplicate conditions, and orphan sections. The live
-  test covers the unloaded gate; the loaded branch is run after the user loads the filter in
-  Customize.
+- The bridge is `v34` and the server registers 34 tools. The fake-app contract covers loaded and
+  unloaded states, real waypoint entry objects, comment orphans, frozen/tier exclusion, duplicate
+  conditions, and `Continue` actions. The live test covers the unloaded gate; the loaded branch is
+  run after the user loads the filter in Customize.
 - Custom-rule writes, lifecycle, section edits, ordering, and tier structure remain D2-D5.
 
 ### `fb_rule_edit`

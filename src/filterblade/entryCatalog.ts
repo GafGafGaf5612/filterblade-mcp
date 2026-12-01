@@ -38,7 +38,7 @@ const minimapSchema = z.object({
 
 const entryKindSchema = z.enum(["catalog", "custom", "tier", "section", "filler", "comment", "unknown"]);
 
-const entrySummarySchema = z.object({
+export const entrySummarySchema = z.object({
   entryId: z.string(),
   name: z.string(),
   kind: entryKindSchema,
@@ -73,6 +73,9 @@ const entryDetailsSchema = entrySummarySchema.extend({
     ident: z.string(),
     operator: z.unknown(),
     value: z.unknown(),
+    lineIndex: z.number().int().nonnegative().optional(),
+    identIndex: z.number().int().positive().optional(),
+    kind: z.enum(["condition", "action", "style", "metadata", "unknown"]).optional(),
   })),
   raw: z.string(),
 });
