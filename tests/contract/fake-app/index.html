@@ -43,6 +43,45 @@
       getPriorityIndex: () => config.priority ?? 0,
       setPriorityIndex: function (builder, value) { this.priorityIndex = value; config.priority = value; },
       setMeta: function (ident, value) { config.metaData[ident] = value; },
+      applyConditionChange: function (changeValue) {
+        const identifier = changeValue.identifier || {};
+        const ident = identifier.identifier;
+        const index = Math.max(1, Number(identifier.index || 1));
+        const newValue = changeValue.newValue;
+        const identOf = (condition) => typeof condition === "string" ? condition : (condition && condition.ident);
+        const list = config.conditions = config.conditions || [];
+        const positions = [];
+        for (let i = 0; i < list.length; i++) if (identOf(list[i]) === ident) positions.push(i);
+        const position = positions[index - 1];
+        const remove = newValue === false || (newValue && newValue.isWildcard);
+        if (remove) {
+          if (position == null) return;
+          list.splice(position, 1);
+          if (config.conditionValues && config.conditionValues[ident]) config.conditionValues[ident].splice(index - 1, 1);
+          if (config.conditionOperators && config.conditionOperators[ident]) config.conditionOperators[ident].splice(index - 1, 1);
+          return;
+        }
+        const value = newValue && newValue.isWildcard === false && "numericValue" in newValue
+          ? newValue.numericValue
+          : newValue;
+        const operator = newValue && newValue.operator != null ? newValue.operator : "==";
+        if (position == null) {
+          list.push(ident);
+          config.conditionValues = config.conditionValues || {};
+          config.conditionValues[ident] = config.conditionValues[ident] || [];
+          config.conditionValues[ident][index - 1] = value;
+          config.conditionOperators = config.conditionOperators || {};
+          config.conditionOperators[ident] = config.conditionOperators[ident] || [];
+          config.conditionOperators[ident][index - 1] = operator;
+          return;
+        }
+        config.conditionValues = config.conditionValues || {};
+        config.conditionValues[ident] = config.conditionValues[ident] || [];
+        config.conditionValues[ident][index - 1] = value;
+        config.conditionOperators = config.conditionOperators || {};
+        config.conditionOperators[ident] = config.conditionOperators[ident] || [];
+        config.conditionOperators[ident][index - 1] = operator;
+      },
       getDynamicValue: (ident, initial, index) => {
         if (index != null && config.conditionValues && config.conditionValues[ident]) {
           return config.conditionValues[ident][index - 1] ?? null;
@@ -145,10 +184,17 @@
       priority: 5900,
       showHide: "Hide",
       disableDropSound: true,
-      conditions: [{ident: "Class", operator: "==", value: ["Magic"]}],
-      operators: {Class: "=="},
+      conditions: ["Class", "ItemLevel", "ItemLevel"],
+      conditionValues: {
+        Class: [["Magic"]],
+        ItemLevel: [80, 100]
+      },
+      conditionOperators: {
+        Class: ["=="],
+        ItemLevel: [">=", ">="]
+      },
       metaData: {CustomUserEntryDisplayName: "Shared Name"},
-      raw: "# FilterBlade: Conditional Entry\nHide\nClass == \"Magic\""
+      raw: "# FilterBlade: Conditional Entry\nHide\nClass == \"Magic\"\nItemLevel >= 80\nItemLevel >= 100"
     }),
     makeEntry({
       entryId: "?TierRuleANewTier",
@@ -630,6 +676,8 @@
           entry.setPriorityIndex(entry.parentEntryBuilder, value.newValue.newPrioIndex);
         } else if (ident === "CustomUserEntryDisplayName" && value.newValue) {
           entry.setMeta(ident, value.newValue.newName);
+        } else if (change.changeType === "conditional" && entry.applyConditionChange) {
+          entry.applyConditionChange(value);
         } else if (ident === "BaseType" && value.newValue && value.newValue.logic === "change") {
           const added = Array.isArray(value.newValue.added) ? value.newValue.added : [];
           const removed = new Set(Array.isArray(value.newValue.removed) ? value.newValue.removed : []);
@@ -1056,6 +1104,8 @@
           entry.setPriorityIndex(entry.parentEntryBuilder, changeValue.newValue.newPrioIndex);
         } else if (ident === "CustomUserEntryDisplayName") {
           entry.setMeta(ident, changeValue.newValue.newName);
+        } else if (entry.applyConditionChange) {
+          entry.applyConditionChange(changeValue);
         }
         upsertConditionalChange(changeValue);
         if (window.__testState.failCustomPostcondition && String(changeValue.entryId) !== "?CustomRuleB") {
@@ -1086,6 +1136,16 @@
     getEntryByTagId: function (tag) { return byTag[tag] ?? null; }
   };
   window.VisualEditor = VisualEditor;
+  window.getFilterIdentStrategy = function (ident) {
+    if (["ItemLevel", "AreaLevel", "StackSize", "Quality", "GemLevel", "WaystoneTier", "Sockets"].includes(ident)) return "numeric";
+    if (["BaseType", "Class", "Rarity", "HasExplicitMod"].includes(ident)) return "set";
+    if (ident === "Corrupted") return "bool";
+    if (ident === "Continue") return "continue";
+    if (ident === "ShowHide" || ident === "MinimapIcon" || ident === "DisableDropSound" ||
+        ident === "CustomAlertSound" || ident === "CommunitySound" || ident === "UsedEntryStyleCombi" ||
+        ident.startsWith("Set") || ident.startsWith("Play")) return "set";
+    return "direct";
+  };
   window.ConditionalChange = {
     createChangeValue: function (entryId, identifier, newValue) {
       return {version: 3, entryId, identifier, newValue};

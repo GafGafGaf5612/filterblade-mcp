@@ -174,6 +174,106 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
       const rule = await session.getCustomRule("?CustomRuleA");
       assert.equal(rule.name, "Renamed A");
     });
+    await t.test("updates the second duplicate ItemLevel line by identIndex", async () => {
+      const before = await session.status();
+      const result = await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "ItemLevel", identIndex: 2, operator: "<=", value: 90}],
+      });
+      const rule = await session.getCustomRule("?CustomRuleB");
+      const lines = rule.conditions.filter((condition) => condition.ident === "ItemLevel");
+      assert.deepEqual(lines.map((line) => line.identIndex), [1, 2]);
+      assert.deepEqual(lines.map((line) => line.operator), [">=", "<="]);
+      assert.deepEqual(lines.map((line) => line.value), [80, 90]);
+      assert.equal(result.changes[0]?.identIndex, 2);
+    });
+
+    await t.test("adds and removes an AreaLevel condition", async () => {
+      const before = await session.status();
+      await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "AreaLevel", operator: ">=", value: 75}],
+      });
+      let rule = await session.getCustomRule("?CustomRuleB");
+      assert.equal(rule.conditions.filter((condition) => condition.ident === "AreaLevel").length, 1);
+      const current = await session.status();
+      await session.editCustomRule({
+        expectedRevision: current.revision,
+        ops: [{entryId: "?CustomRuleB", op: "removeCondition", ident: "AreaLevel", identIndex: 1}],
+      });
+      rule = await session.getCustomRule("?CustomRuleB");
+      assert.equal(rule.conditions.some((condition) => condition.ident === "AreaLevel"), false);
+    });
+
+    await t.test("sets and removes a boolean condition", async () => {
+      const before = await session.status();
+      await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "Corrupted", value: true}],
+      });
+      let rule = await session.getCustomRule("?CustomRuleB");
+      assert.equal(rule.conditions.find((condition) => condition.ident === "Corrupted")?.value, "True");
+      const current = await session.status();
+      await session.editCustomRule({
+        expectedRevision: current.revision,
+        ops: [{entryId: "?CustomRuleB", op: "removeCondition", ident: "Corrupted", identIndex: 1}],
+      });
+      rule = await session.getCustomRule("?CustomRuleB");
+      assert.equal(rule.conditions.some((condition) => condition.ident === "Corrupted"), false);
+    });
+
+    await t.test("rejects ambiguous, non-editable, and invalid conditions", async () => {
+      const current = await session.status();
+      const cases: Array<{ops: unknown[]; error: RegExp}> = [
+        {
+          ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "ItemLevel", value: 85}],
+          error: /CONDITION_INDEX_REQUIRED/,
+        },
+        {
+          ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "ItemLevel", identIndex: 2, lineIndex: 99, value: 85}],
+          error: /CONDITION_INDEX_INVALID/,
+        },
+        {
+          ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "Continue", value: true}],
+          error: /CONDITION_NOT_EDITABLE/,
+        },
+        {
+          ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "SetTextColor", value: "red"}],
+          error: /CONDITION_NOT_EDITABLE/,
+        },
+        {
+          ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "ItemLevel", identIndex: 2, value: "abc"}],
+          error: /CONDITION_VALUE_INVALID/,
+        },
+        {
+          ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "ItemLevel", identIndex: 2, operator: "??", value: 85}],
+          error: /CONDITION_OPERATOR_INVALID/,
+        },
+      ];
+      for (const item of cases) {
+        await assert.rejects(
+          () =>
+            session.editCustomRule({
+              expectedRevision: current.revision,
+              ops: item.ops as never,
+            }),
+          item.error,
+        );
+      }
+    });
+
+    await t.test("dry runs a scalar condition without changing the rule", async () => {
+      const before = await session.status();
+      const beforeRule = await session.getCustomRule("?CustomRuleB");
+      const result = await session.editCustomRule({
+        expectedRevision: before.revision,
+        dryRun: true,
+        ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "ItemLevel", identIndex: 2, operator: "<=", value: 95}],
+      });
+      assert.equal(result.dryRun, true);
+      assert.equal((await session.status()).revision, before.revision);
+      assert.deepEqual(await session.getCustomRule("?CustomRuleB"), beforeRule);
+    });
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);
