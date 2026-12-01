@@ -394,7 +394,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
 - All three reads require `changeStorage.getCurrentlyLoadedSaveState()`; otherwise they return
   `CUSTOMIZER_NOT_LOADED`. `fb_status` exposes `saveLoaded`, `customizerLoaded`,
   `customRuleCount`, and `sectionCount`.
-- The bridge is `v35` and the server registers 34 tools. The fake-app contract covers loaded and
+- At D1 the bridge was `v35` and the server registered 34 tools; D2 raises both to `v39`/35. The fake-app contract covers loaded and
   unloaded states, real waypoint entry objects, comment orphans, frozen/tier exclusion, duplicate
   conditions, and `Continue` actions. The live test covers the unloaded gate; the loaded branch is
   run after the user loads the filter in Customize. A read-only live shape probe found 64 waypoint
@@ -402,43 +402,28 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   resolved to `[object Object]`.
 - Custom-rule writes, lifecycle, section edits, ordering, and tier structure remain D2-D5.
 
-### `fb_rule_edit`
+### D2 implemented: existing custom-rule edits
 
-```ts
-{
-  expectedRevision: string;
-  dryRun?: boolean;
-  ops: Array<
-    | {op: "add"; name: string; conditions: Condition[]; style?: RuleStyleInput}
-    | {op: "clone"; entryId: string; name: string}
-    | {op: "remove"; entryId: string}
-    | {op: "rename"; entryId: string; name: string}
-    | {op: "setCondition"; entryId: string; ident: string; operator?: string;
-       values: string[] | number[] | string}
-    | {op: "removeCondition"; entryId: string; ident: string}
-    | {op: "setPriority"; entryId: string; priority: number}
-    | {op: "setTarget"; entryId: string; waypointId: string}
-  >;
-}
-```
-
-`Condition` shape:
-
-```ts
-{
-  ident: "Class" | "Rarity" | "BaseType" | "HasExplicitMod" |
-         "ItemLevel" | "AreaLevel" | "Corrupted" | "Identified" |
-         "Mirrored" | "Continue" | string;
-  operator?: "==" | ">=" | "<=" | "=" | ">" | "<";
-  values: string[] | number[] | string;
-  count?: number;   // HasExplicitMod >= N
-}
-```
-
-### `fb_list_sections` / `fb_move_rule`
-
-Return the 64 section entries and their waypoints; move a rule by `Target` and reorder by
-`ConditionalEntryPriorityIndex`.
+- `fb_edit_custom_rule` supports `rename`, `setTarget`, `setPriority`, `setCondition`, and
+  `removeCondition` by stable `entryId`. Every call requires `expectedRevision`, supports `dryRun`,
+  writes a pre-snapshot, journals the operation, verifies a postcondition, and restores on failure.
+- Scalar conditions (`ItemLevel`, `AreaLevel`, `StackSize`, `Quality`, `GemLevel`, `WaystoneTier`,
+  `Sockets`, `Corrupted`) and list conditions (`BaseType`, `Class`, `Rarity`, `HasExplicitMod`) are
+  supported. Duplicate idents are addressed by `identIndex`; an optional `lineIndex` must match the
+  read model. `Continue`, style idents, and metadata idents are rejected with
+  `CONDITION_NOT_EDITABLE`. Malformed values/operators return `CONDITION_VALUE_INVALID` /
+  `CONDITION_OPERATOR_INVALID`.
+- `fb_edit_rules` now accepts editable custom conditional entries by `entryId` for appearance and
+  visibility. Frozen templates, tier entries, sections, fillers, and comments remain
+  `RULE_NOT_EDITABLE`.
+- The bridge writes through `ConditionalChange` and `changeStorage.addAndApplyChange`; condition
+  changes use the app's `normal`/`change` identifier modes and `operator`/`list-change` value
+  shapes. Appearance uses the existing `VisualEditor` path.
+- The bridge is `v39` and the server registers 35 tools. Contract coverage includes dry-run,
+  apply/restore, duplicate indexes, list add/remove, invalid values/operators, postcondition
+  rollback, and custom appearance. The live unloaded gate passes; the loaded priority/revert
+  branch is run after the user loads the filter in Customize.
+- Custom-rule lifecycle, section edits/ordering, and tier structure remain D3-D5.
 
 ## 7. Cross-cutting requirements
 
@@ -474,7 +459,9 @@ Return the 64 section entries and their waypoints; move a rule by `Target` and r
 3. Stage D custom rules, conditions, sections, and ordering.
    - D1 loaded custom-rule and section reads: implemented and contract-verified; live loaded
      branch pending a loaded Customize.
-   - D2-D5 custom-rule writes/lifecycle, sections/ordering, tier structure: proposed.
+   - D2 existing custom-rule edits: implemented and contract-verified; live unloaded gate passed,
+     loaded priority/revert branch pending a loaded Customize.
+   - D3-D5 custom-rule lifecycle, sections/ordering, tier structure: proposed.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud
    iteration 0 state after the test.
 

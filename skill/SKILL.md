@@ -127,6 +127,9 @@ Tier-list writes and BTM writes are implemented. Use the read tools to choose th
 - `CUSTOM_RULE_NOT_EDITABLE`: the target is a frozen template, tier entry, section, filler, or comment, not an editable custom rule. Re-read the custom-rule list.
 - `CUSTOMIZER_NOT_LOADED`: the saved filter is not loaded in the Customize screen. Open Customize or load the filter, confirm `fb_status.saveLoaded`/`customizerLoaded`, then retry the read or edit. Do not auto-load.
 - `WAYPOINT_NOT_FOUND`: `fb_edit_custom_rule.setTarget` used a waypoint id absent from the loaded filter. Re-read `fb_list_sections`.
+- `CONDITION_INDEX_REQUIRED` / `CONDITION_NOT_FOUND` / `CONDITION_INDEX_INVALID`: duplicate idents need `identIndex`; the requested occurrence or `lineIndex` is stale or missing. Re-read `fb_get_custom_rule`.
+- `CONDITION_NOT_EDITABLE`: `Continue`, style idents, and metadata idents are not structural conditions.
+- `CONDITION_VALUE_INVALID` / `CONDITION_OPERATOR_INVALID`: use the value shape for the ident strategy and a valid operator (or `[operator, count]` for `HasExplicitMod`).
 - `PRIORITY_INVALID` / `NAME_INVALID`: custom-rule priority must be an integer 0..1,000,000; names must be non-empty, at most 200 characters, and free of control characters.
 - `RULE_MISMATCH`: `id` and `entryId` refer to different rules. Re-read the entry and choose one target.
 - `ENTRY_NOT_FOUND`: the `entryId` does not exist in the live filter. Re-read `fb_list_entries` or `fb_resolve_entry`.
