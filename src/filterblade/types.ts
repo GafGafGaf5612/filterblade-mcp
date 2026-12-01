@@ -173,6 +173,21 @@ export type CustomRulesResult = {
   rules: CustomRuleSummary[];
 };
 
+export type SectionSummary = {
+  id: string;
+  name: string;
+  shortName: string;
+  internalOrder: number | null;
+  entryId: string | null;
+  tags: string[] | null;
+};
+
+export type SectionsResult = {
+  revision: string;
+  sections: SectionSummary[];
+  orphans: SectionSummary[];
+};
+
 export type ListEntriesFilter = {
   kind?: EntryKind | "all";
   query?: string;

@@ -614,6 +614,24 @@
     saveState.meta_json_string.changeCount = group.groupChanges.length;
   };
 
+  window.__addOrphanSection = function () {
+    const entry = makeEntry({
+      entryId: "c9.orphan",
+      name: "",
+      conditional: false,
+      section: true,
+      sectionTags: ["Orphan", "c9", "or"],
+      active: true
+    });
+    gFilterBlade.filterData.filterEntries.push(entry);
+  };
+
+  window.__removeOrphanSection = function () {
+    const entries = gFilterBlade.filterData.filterEntries;
+    const index = entries.findIndex((entry) => entry.entryId === "c9.orphan");
+    if (index >= 0) entries.splice(index, 1);
+  };
+
   window.__seedBtm = function () {
     if (window.__testState.btmSeeded) return;
     const content = JSON.parse(saveState.saveStateContent);

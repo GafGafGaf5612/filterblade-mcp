@@ -281,6 +281,18 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_list_sections",
+    {
+      title: "List sections",
+      description:
+        "Read-only list of loaded filter sections/waypoints with stable id, name, short name, internal order, owning entryId, and section tags, plus orphan section comments that have no waypoint. Requires the filter to be loaded in Customize; otherwise returns CUSTOMIZER_NOT_LOADED.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listSections()),
+  );
+
+  server.registerTool(
     "fb_resolve_entry",
     {
       title: "Resolve an entry name",

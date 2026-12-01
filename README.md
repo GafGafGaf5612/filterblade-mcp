@@ -12,7 +12,7 @@ The agent edits the same working state you can open and tune by hand in FilterBl
 
 ## Implemented scope
 
-Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, and D1 read-only custom rules. That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes with `dryRun` and rollback, loaded custom-rule and section reads, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 33 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, and D1 read-only custom rules. That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes with `dryRun` and rollback, loaded custom-rule and section reads, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 34 tools.
 
 Not implemented: D2–D5 custom-rule writes/lifecycle, section edits/ordering, and tier structure; create/delete tier is also deferred. Full catalog writes remain limited to catalog rules; custom, tier, section, filler, and comment entries are read-only until their slice. Do not claim those stages work.
 
@@ -127,7 +127,7 @@ The server does not install files into the game folder automatically.
 
 ## MCP tools
 
-The server registers 33 tools.
+The server registers 34 tools.
 
 | Tool | Purpose |
 |---|---|
@@ -137,6 +137,7 @@ The server registers 33 tools.
 | `fb_get_entry` | Read one entry by stable `entryId`, including conditions, appearance, and raw text |
 | `fb_list_custom_rules` | Read loaded custom rules with name, active/frozen, priority, target waypoint/section, builder, tier-list group, style, and condition count |
 | `fb_get_custom_rule` | Read one loaded custom rule's conditions with duplicate-ident indexes, actions, target, priority, style, and raw text |
+| `fb_list_sections` | Read loaded section waypoints (id, name, short name, order, entry, tags) and orphan section comments |
 | `fb_resolve_entry` | Resolve a display name to all matching `entryId` candidates without choosing one |
 | `fb_list_appearance_options` | Valid sound types/ids, community sounds, effect colors, minimap sizes/colors/shapes, and style combo ids |
 | `fb_list_tier_lists` | Read every tier list with stable `tierListId`, label, tier/entry counts, groups, builders, and lock count |

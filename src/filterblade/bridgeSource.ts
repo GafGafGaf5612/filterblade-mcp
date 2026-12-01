@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 32;
-export const BRIDGE_GLOBAL = "__fbBridge_v32";
+export const BRIDGE_VERSION = 33;
+export const BRIDGE_GLOBAL = "__fbBridge_v33";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1983,6 +1983,52 @@ export const BRIDGE_SOURCE = String.raw`
       };
     },
 
+    async listSections() {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      if (!f.filterData || !Array.isArray(f.filterData.filterEntries)) {
+        return {error: {code: "CUSTOMIZER_NOT_LOADED", details: loadedState(f)}};
+      }
+      const save = f.changeStorage.getAutoSave();
+      const revision = await sha256(canonicalJson(save));
+      const waypoints = f.filterData.waypoints;
+      const list = waypoints
+        ? (Array.isArray(waypoints.list) ? waypoints.list : Object.values(waypoints.lookUp || {}))
+        : [];
+      const waypointByEntry = new Map();
+      const sections = list.map((waypoint) => {
+        const entryId = waypoint.entry != null ? String(waypoint.entry) : null;
+        if (entryId) waypointByEntry.set(entryId, waypoint);
+        const entry = entryId
+          ? f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === entryId)
+          : null;
+        const tags = entry && typeof entry.isSectionEntry === "function" ? entry.isSectionEntry() : null;
+        return {
+          id: String(waypoint.id),
+          name: String(waypoint.name ?? ""),
+          shortName: String(waypoint.shortName ?? ""),
+          internalOrder: waypoint.internalOrder == null ? null : Number(waypoint.internalOrder),
+          entryId,
+          tags: Array.isArray(tags) ? tags.map(String) : null
+        };
+      });
+      const orphans = f.filterData.filterEntries
+        .filter((entry) => entryKind(entry) === "section" && !waypointByEntry.has(String(entry.entryId)))
+        .map((entry) => {
+          const tags = typeof entry.isSectionEntry === "function" ? entry.isSectionEntry() : null;
+          return {
+            id: String(entry.entryId),
+            name: displayNameOf(entry),
+            shortName: "",
+            internalOrder: null,
+            entryId: String(entry.entryId),
+            tags: Array.isArray(tags) ? tags.map(String) : null
+          };
+        });
+      return {revision, sections, orphans};
+    },
+
     async appearanceOptions() {
       const f = app();
       if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
@@ -2796,6 +2842,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v32 = bridge;
+  window.__fbBridge_v33 = bridge;
 })();
 `;

@@ -23,6 +23,7 @@ const expectedTools = [
   "fb_list_entries",
   "fb_list_operations",
   "fb_list_rules",
+  "fb_list_sections",
   "fb_list_snapshots",
   "fb_list_tier_lists",
   "fb_load_state",
@@ -171,6 +172,15 @@ test("fb_list_custom_rules and fb_get_custom_rule forward reads", async () => {
     });
     assert.equal((detail as {isError?: boolean}).isError, undefined);
     assert.deepEqual(calls.find((call) => call.method === "getCustomRule")?.args, ["?CustomRuleA"]);
+  });
+});
+
+test("fb_list_sections forwards the section read", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({name: "fb_list_sections", arguments: {}});
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    assert.ok(calls.some((call) => call.method === "listSections"));
   });
 });
 

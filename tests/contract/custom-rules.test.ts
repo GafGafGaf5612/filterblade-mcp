@@ -113,6 +113,39 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
         await cdp!.evaluate("window.__testState.saveLoaded = true");
       }
     });
+    await t.test("lists waypoint sections and separates orphan comments", async () => {
+      const result = await bridge.call<any>("listSections");
+      assert.match(result.revision, /^sha256:/);
+      assert.equal(result.sections.length, 2);
+      const gear = result.sections.find((section: any) => section.id === "c4.gear");
+      assert.deepEqual(gear, {
+        id: "c4.gear",
+        name: "Gear",
+        shortName: "Gear",
+        internalOrder: 2,
+        entryId: "c4.gear",
+        tags: ["Gear", "c4", "ge"]
+      });
+      assert.deepEqual(result.orphans, []);
+
+      await cdp!.evaluate("window.__addOrphanSection()");
+      try {
+        const withOrphan = await bridge.call<any>("listSections");
+        assert.equal(withOrphan.sections.length, 2);
+        assert.equal(withOrphan.orphans.length, 1);
+        assert.equal(withOrphan.orphans[0].entryId, "c9.orphan");
+        assert.deepEqual(withOrphan.orphans[0].tags, ["Orphan", "c9", "or"]);
+      } finally {
+        await cdp!.evaluate("window.__removeOrphanSection()");
+      }
+
+      const unloaded = await (async () => {
+        await cdp!.evaluate("window.__testState.saveLoaded = false");
+        try { return await bridge.call<any>("listSections"); }
+        finally { await cdp!.evaluate("window.__testState.saveLoaded = true"); }
+      })();
+      assert.equal(unloaded.error.code, "CUSTOMIZER_NOT_LOADED");
+    });
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);

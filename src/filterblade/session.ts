@@ -53,6 +53,8 @@ import type {
   ResolveEntryResult,
   RuleDetails,
   RuleSummary,
+  SectionSummary,
+  SectionsResult,
   Status,
   TierListDetails,
   TierListEditInput,
@@ -523,6 +525,10 @@ export class FilterBladeSession {
 
   async getCustomRule(entryId: string | number): Promise<CustomRuleDetails> {
     return this.bridge.call<CustomRuleDetails>("getCustomRule", [String(entryId)]);
+  }
+
+  async listSections(): Promise<SectionsResult> {
+    return this.bridge.call<SectionsResult>("listSections");
   }
 
   async resolveEntry(name: string, kind?: EntryKind): Promise<ResolveEntryResult> {
