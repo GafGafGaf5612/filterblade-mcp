@@ -47,7 +47,7 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
       assert.equal(status.saveLoaded, true);
       assert.equal(status.customizerLoaded, true);
       assert.equal(status.customRuleCount, 2);
-      assert.equal(status.sectionCount, 2);
+      assert.equal(status.sectionCount, 3);
 
       await cdp!.evaluate("window.__testState.saveLoaded = false");
       try {
@@ -120,7 +120,16 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
     await t.test("lists waypoint sections and separates orphan comments", async () => {
       const result = await bridge.call<any>("listSections");
       assert.match(result.revision, /^sha256:/);
-      assert.equal(result.sections.length, 2);
+      assert.equal(result.sections.length, 3);
+      const start = result.sections.find((section: any) => section.id === "c0.start");
+      assert.deepEqual(start, {
+        id: "c0.start",
+        name: "Start",
+        shortName: "Start",
+        internalOrder: 1,
+        entryId: "c0.start",
+        tags: ["Start", "c0", "st"]
+      });
       const gear = result.sections.find((section: any) => section.id === "c4.gear");
       assert.deepEqual(gear, {
         id: "c4.gear",
@@ -130,12 +139,21 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
         entryId: "c4.gear",
         tags: ["Gear", "c4", "ge"]
       });
+      const comment = result.sections.find((section: any) => section.id === "c6.comment");
+      assert.deepEqual(comment, {
+        id: "c6.comment",
+        name: "Comment Section",
+        shortName: "Comment",
+        internalOrder: 3,
+        entryId: "comment:0",
+        tags: ["Comment Section", "c6", "co"]
+      });
       assert.deepEqual(result.orphans, []);
 
       await cdp!.evaluate("window.__addOrphanSection()");
       try {
         const withOrphan = await bridge.call<any>("listSections");
-        assert.equal(withOrphan.sections.length, 2);
+        assert.equal(withOrphan.sections.length, 3);
         assert.equal(withOrphan.orphans.length, 1);
         assert.deepEqual(withOrphan.orphans[0], {
           id: "comment:orphan",

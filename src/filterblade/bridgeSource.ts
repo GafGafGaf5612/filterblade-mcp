@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 34;
-export const BRIDGE_GLOBAL = "__fbBridge_v34";
+export const BRIDGE_VERSION = 35;
+export const BRIDGE_GLOBAL = "__fbBridge_v35";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1050,6 +1050,7 @@ export const BRIDGE_SOURCE = String.raw`
     }
     if (name === "Continue") return "action";
     if (name === "ShowHide" || name === "MinimapIcon" || name === "DisableDropSound" ||
+        name === "CustomAlertSound" || name === "CommunitySound" || name === "UsedEntryStyleCombi" ||
         name.startsWith("Set") || name.startsWith("Play")) {
       return "style";
     }
@@ -2878,6 +2879,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v34 = bridge;
+  window.__fbBridge_v35 = bridge;
 })();
 `;

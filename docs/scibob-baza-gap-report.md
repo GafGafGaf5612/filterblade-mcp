@@ -394,7 +394,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
 - All three reads require `changeStorage.getCurrentlyLoadedSaveState()`; otherwise they return
   `CUSTOMIZER_NOT_LOADED`. `fb_status` exposes `saveLoaded`, `customizerLoaded`,
   `customRuleCount`, and `sectionCount`.
-- The bridge is `v34` and the server registers 34 tools. The fake-app contract covers loaded and
+- The bridge is `v35` and the server registers 34 tools. The fake-app contract covers loaded and
   unloaded states, real waypoint entry objects, comment orphans, frozen/tier exclusion, duplicate
   conditions, and `Continue` actions. The live test covers the unloaded gate; the loaded branch is
   run after the user loads the filter in Customize. A read-only live shape probe found 64 waypoint

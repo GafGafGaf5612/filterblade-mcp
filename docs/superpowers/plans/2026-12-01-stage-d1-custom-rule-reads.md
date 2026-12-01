@@ -18,7 +18,7 @@
 - Custom-rule list excludes `frozen === true` templates, `entryKind === "tier"`, `entryKind === "section"`, filler, and comment entries. Only `entryKind === "custom"` with `frozen !== true`.
 - Conditions preserve duplicate idents. Each condition exposes `ident`, `lineIndex` (read/debug index in the ident list), `identIndex` (the app's `identifier.index` occurrence), `kind`, `operator`, and `value`.
 - Sections are canonical `FilterWaypoint` records. Section `Comment` entries without a waypoint are returned separately as `orphans`.
-- Bridge version starts at `31` for this slice and increments for each bridge-source commit: Task 1 `v31`, Task 2 `v32`, Task 3 `v33`, post-review shape fix `v34`. The final D1 bridge is `v34`.
+- Bridge version starts at `31` for this slice and increments for each bridge-source commit: Task 1 `v31`, Task 2 `v32`, Task 3 `v33`, post-review shape fix `v34`, coverage/style hardening `v35`. The final D1 bridge is `v35`.
 - Tool count rises from 31 to 34: `fb_list_custom_rules`, `fb_get_custom_rule`, `fb_list_sections`.
 - Update README, skill, gap report, stdio tests, and unit tool lists in the same task that adds each tool.
 - Use the existing bridge/session/MCP patterns and `entryIdInputSchema`.
@@ -158,16 +158,18 @@ parentEntryBuilder: {
 ```js
 waypoints: {
   list: [
-    {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: "c0.start"},
-    {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: "c4.gear"}
+    {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: startSectionEntry},
+    {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: gearSectionEntry}
   ],
   lookUp: {
-    "c0.start": {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: "c0.start"},
-    "c4.gear": {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: "c4.gear"}
+    "c0.start": {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: startSectionEntry},
+    "c4.gear": {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: gearSectionEntry}
   },
   getByID(id) { return this.lookUp[id] ?? null; }
 },
 ```
+`entry` is a live `FilterEntry` object. Keep at least one string-entry waypoint and one
+`comment:`-backed waypoint in the fixtures so both shapes stay covered.
 
 7. Replace `getCurrentlyLoadedSaveState` with:
 
@@ -485,7 +487,8 @@ export type SectionsResult = {
 };
 ```
 
-In `bridgeSource.ts`, add `listSections()`:
+In `bridgeSource.ts`, add `listSections()`. It uses the `waypointEntryId` and `sectionTagsOf`
+helpers, which accept either a live `FilterEntry` object or a string ID and read tags safely:
 
 ```ts
 async listSections() {
@@ -500,30 +503,36 @@ async listSections() {
     : [];
   const waypointByEntry = new Map();
   const sections = list.map((waypoint) => {
-    const entryId = waypoint.entry != null ? String(waypoint.entry) : null;
+    const entryId = waypointEntryId(waypoint);
     if (entryId) waypointByEntry.set(entryId, waypoint);
-    const entry = entryId ? f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === entryId) : null;
-    const tags = entry && typeof entry.isSectionEntry === "function" ? entry.isSectionEntry() : null;
+    const entry = waypoint && waypoint.entry && typeof waypoint.entry === "object"
+      ? waypoint.entry
+      : (entryId
+          ? f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === entryId)
+          : null);
     return {
       id: String(waypoint.id),
       name: String(waypoint.name ?? ""),
       shortName: String(waypoint.shortName ?? ""),
       internalOrder: waypoint.internalOrder == null ? null : Number(waypoint.internalOrder),
       entryId,
-      tags: Array.isArray(tags) ? tags.map(String) : null
+      tags: sectionTagsOf(entry)
     };
   });
   const orphans = f.filterData.filterEntries
-    .filter((entry) => entryKind(entry) === "section" && !waypointByEntry.has(String(entry.entryId)))
+    .filter((entry) => {
+      const tags = sectionTagsOf(entry);
+      return tags != null && !waypointByEntry.has(String(entry.entryId));
+    })
     .map((entry) => {
-      const tags = typeof entry.isSectionEntry === "function" ? entry.isSectionEntry() : null;
+      const tags = sectionTagsOf(entry);
       return {
         id: String(entry.entryId),
-        name: displayNameOf(entry),
+        name: displayNameOf(entry) || (tags && tags[0] ? tags[0] : ""),
         shortName: "",
         internalOrder: null,
         entryId: String(entry.entryId),
-        tags: Array.isArray(tags) ? tags.map(String) : null
+        tags
       };
     });
   return {revision, sections, orphans};
@@ -611,7 +620,7 @@ test("live custom rule and section reads", {skip: !live}, async () => {
     await bridge.inject();
     const session = new FilterBladeSession(bridge, new StateStore(process.cwd()));
     const status = await session.status();
-    if (!status.customizerLoaded) {
+    if (!status.saveLoaded) {
       const list = await bridge.call<any>("listCustomRules", [null]);
       assert.equal(list.error.code, "CUSTOMIZER_NOT_LOADED");
       return;
@@ -674,7 +683,7 @@ git commit -m "docs: record stage d1 custom rule reads"
 - [x] `Status` literals in tests are updated.
 - [x] Tool count is 34 after Task 3; stdio/unit assertions match.
 - [x] No mutation, snapshot, journal, or `state/current` path is introduced.
-- [x] Bridge version increments per task: v31, v32, v33; the final D1 bridge after the review fix is v34 and all live/self-check globals use the new constant.
+- [x] Bridge version increments per task: v31, v32, v33; the final D1 bridge after the review fix is v35 and all live/self-check globals use the new constant. The v35 bump covers the `conditionKind` style-ident hardening.
 
 ## Post-review corrections (2026-12-01)
 
@@ -688,12 +697,15 @@ orphan sections are `comment:` entries whose `isSectionEntry()` tags are set. Th
   excluding every waypoint-backed entry;
 - returns `Continue` under `actions`, not `conditions`, and counts only structural conditions;
 - unwraps bridge errors and validates all three reads with Zod at the session boundary;
-- preserves `lineIndex`/`identIndex`/`kind` on `fb_get_entry` conditions;
-- adds the loaded-status fields to the fake stdio session, models real waypoint objects and a
-  `comment:` orphan in the fake app, and branches the live test on `saveLoaded`;
-- uses the `getFrozen()` fallback and bumps the bridge to `v34` so pages carrying v33 re-inject.
+- preserves `lineIndex`/`identIndex`/`kind` on `fb_get_entry` conditions and pins them in the
+  entry contract;
+- adds the loaded-status fields to the fake stdio session, models object, string, and
+  `comment:`-backed waypoints plus a `comment:` orphan, and branches the live test on `saveLoaded`;
+- asserts MCP `isError` for a new read and refreshes the plan snippets so the pre-fix string
+  handling is not copied again;
+- uses the `getFrozen()` fallback and bumps the bridge to `v35` so pages carrying v34 re-inject; style idents such as `CustomAlertSound`, `CommunitySound`, and `UsedEntryStyleCombi` are classified as style even if `getAppearanceIdents()` misses them.
 
-Verification after the fix: build clean, unit 107/107, contract 102/102, live unloaded gate 1/1.
+Verification after the fix: build clean, unit 108/108, contract 102/102, live unloaded gate 1/1.
 A read-only live shape probe against the real page found 64 `waypoint.entry` objects (zero string
 entries), 49 tagged waypoint sections, and 17 `comment:` orphans with names taken from their
 section tags; no section resolved to `[object Object]`. The loaded live branch still requires the

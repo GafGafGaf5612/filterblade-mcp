@@ -96,6 +96,9 @@ test("entry read model contract", {skip: !enabled}, async (t) => {
       assert.equal(mods.length, 2);
       assert.deepEqual(mods.map((condition: any) => condition.operator), [[">=", 2], [">=", 1]]);
       assert.deepEqual(mods.map((condition: any) => condition.value), [["of War"], ["of Fury"]]);
+      assert.deepEqual(mods.map((condition: any) => condition.lineIndex), [2, 3]);
+      assert.deepEqual(mods.map((condition: any) => condition.identIndex), [1, 2]);
+      assert.deepEqual(mods.map((condition: any) => condition.kind), ["condition", "condition"]);
       assert.ok(!details.conditions.some((condition: any) => condition.ident === "SetTextColor"));
       assert.ok(!details.conditions.some((condition: any) => ["Show", "Hide"].includes(condition.ident)));
       assert.match(details.raw, /# FilterBlade: Conditional Entry/);

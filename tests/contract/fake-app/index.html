@@ -82,6 +82,7 @@
     rawIdents: [null, {identifier: "Show"}, {identifier: "SetTextColor"}]
   });
   const gearSectionEntry = makeEntry({entryId: "c4.gear", name: "", conditional: false, active: true, section: true, sectionTags: ["Gear", "c4", "ge"]});
+  const commentSectionEntry = makeEntry({entryId: "comment:0", name: "", conditional: false, active: true, section: true, sectionTags: ["Comment Section", "c6", "co"]});
   const customEntries = [
     startSectionEntry,
     makeEntry({
@@ -162,7 +163,7 @@
       raw: "# FilterBlade: Conditional Entry\nShow\nRarity Unique"
     }),
     makeEntry({entryId: "filler:0", name: "", conditional: false, active: true}),
-    makeEntry({entryId: "comment:0", name: "", conditional: false, active: true}),
+    commentSectionEntry,
     makeEntry({entryId: "", name: "Unknown Entry", conditional: false, active: true})
   ];
   // The fake waypoints point at real entry objects, as FilterWaypoint.entry does live.
@@ -907,12 +908,14 @@
       tierListData: {tierLists},
       waypoints: {
         list: [
-          {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: startSectionEntry},
-          {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: gearSectionEntry}
+          {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: "c0.start"},
+          {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: gearSectionEntry},
+          {id: "c6.comment", name: "Comment Section", shortName: "Comment", internalOrder: 3, entry: commentSectionEntry}
         ],
         lookUp: {
-          "c0.start": {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: startSectionEntry},
-          "c4.gear": {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: gearSectionEntry}
+          "c0.start": {id: "c0.start", name: "Start", shortName: "Start", internalOrder: 1, entry: "c0.start"},
+          "c4.gear": {id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entry: gearSectionEntry},
+          "c6.comment": {id: "c6.comment", name: "Comment Section", shortName: "Comment", internalOrder: 3, entry: commentSectionEntry}
         },
         getByID: function (id) { return this.lookUp[id] ?? null; }
       },

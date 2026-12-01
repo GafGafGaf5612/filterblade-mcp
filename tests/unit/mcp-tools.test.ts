@@ -184,6 +184,19 @@ test("fb_list_sections forwards the section read", async () => {
   });
 });
 
+test("fb_list_sections returns MCP isError for bridge errors", async () => {
+  const session = {
+    async listSections() {
+      throw new Error("CUSTOMIZER_NOT_LOADED");
+    },
+  } as unknown as FilterBladeSession;
+  await withClient(session, async (client) => {
+    const result = await client.callTool({name: "fb_list_sections", arguments: {}});
+    assert.equal((result as {isError?: boolean}).isError, true);
+    assert.match(firstText(result), /CUSTOMIZER_NOT_LOADED/);
+  });
+});
+
 test("fb_list_operations reads without the browser", async () => {
   const {session, calls} = fakeSession();
   await withClient(session, async (client) => {
