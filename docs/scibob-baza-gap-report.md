@@ -397,7 +397,9 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
 - The bridge is `v34` and the server registers 34 tools. The fake-app contract covers loaded and
   unloaded states, real waypoint entry objects, comment orphans, frozen/tier exclusion, duplicate
   conditions, and `Continue` actions. The live test covers the unloaded gate; the loaded branch is
-  run after the user loads the filter in Customize.
+  run after the user loads the filter in Customize. A read-only live shape probe found 64 waypoint
+  entry objects (zero strings), 49 tagged waypoint sections, and 17 `comment:` orphans; no entry ID
+  resolved to `[object Object]`.
 - Custom-rule writes, lifecycle, section edits, ordering, and tier structure remain D2-D5.
 
 ### `fb_rule_edit`

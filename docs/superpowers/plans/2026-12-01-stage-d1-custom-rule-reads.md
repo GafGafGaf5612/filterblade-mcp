@@ -694,5 +694,8 @@ orphan sections are `comment:` entries whose `isSectionEntry()` tags are set. Th
 - uses the `getFrozen()` fallback and bumps the bridge to `v34` so pages carrying v33 re-inject.
 
 Verification after the fix: build clean, unit 107/107, contract 102/102, live unloaded gate 1/1.
-The loaded live branch still requires the user to load the filter in Customize; the contract
-fixtures now cover the real waypoint object and comment-orphan shape.
+A read-only live shape probe against the real page found 64 `waypoint.entry` objects (zero string
+entries), 49 tagged waypoint sections, and 17 `comment:` orphans with names taken from their
+section tags; no section resolved to `[object Object]`. The loaded live branch still requires the
+user to load the filter in Customize; the contract fixtures now cover the real waypoint object and
+comment-orphan shape.
