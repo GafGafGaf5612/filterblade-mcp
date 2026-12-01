@@ -465,7 +465,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Edit rules",
       description:
-        "Apply color, font-size, Show/Hide/Disable, sound, effect, minimap, DisableDropSound, or style-combo edits in one batch. Target a catalog rule by id or stable entryId. Null clears a value. Requires expectedRevision from fb_status. Use dryRun first.",
+        "Apply color, font-size, Show/Hide/Disable, sound, effect, minimap, DisableDropSound, or style-combo edits in one batch. Target a catalog rule by id or stable entryId, or an editable custom conditional rule by entryId. Null clears a value. Requires expectedRevision from fb_status. Use dryRun first.",
       inputSchema: {
         expectedRevision: z.string().min(1),
         idempotencyKey: z.string().min(1).max(200).optional(),
@@ -513,11 +513,12 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Edit custom rule",
       description:
-        "Edit loaded custom rules only: rename, set target section, set priority, or set/remove a condition. Requires expectedRevision from fb_status and the filter loaded in Customize. Supports dryRun. Rejects frozen templates, tier entries, sections, fillers, and comments. Condition ops are reserved until the next D2 slice.",
+        "Edit loaded custom rules only: rename, set target section, set priority, or set/remove a condition. Requires expectedRevision from fb_status and the filter loaded in Customize. Supports dryRun. Rejects frozen templates, tier entries, sections, fillers, and comments. Duplicate idents use identIndex.",
       inputSchema: {
         expectedRevision: z.string().min(1),
         idempotencyKey: z.string().min(1).max(200).optional(),
         dryRun: z.boolean().optional(),
+        allowInactive: z.boolean().optional(),
         ops: z
           .array(
             z.discriminatedUnion("op", [
@@ -544,14 +545,14 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
                   .union([z.string().min(1), z.tuple([z.string().min(1), z.number().int().nonnegative()])])
                   .optional(),
                 value: z.unknown(),
-                identIndex: z.number().int().nonnegative().optional(),
+                identIndex: z.number().int().positive().optional(),
                 lineIndex: z.number().int().nonnegative().optional(),
               }),
               z.object({
                 op: z.literal("removeCondition"),
                 entryId: entryIdInputSchema,
                 ident: z.string().min(1),
-                identIndex: z.number().int().nonnegative().optional(),
+                identIndex: z.number().int().positive().optional(),
                 lineIndex: z.number().int().nonnegative().optional(),
               }),
             ]),
@@ -566,6 +567,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           ops: args.ops as CustomRuleOp[],
           ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
           ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.allowInactive == null ? {} : {allowInactive: args.allowInactive}),
         }),
       ),
   );

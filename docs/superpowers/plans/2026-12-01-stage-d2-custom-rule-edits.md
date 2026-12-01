@@ -1,6 +1,6 @@
 # Stage D2 — Existing Custom-Rule Edits Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add safe, revision-bound edits for existing custom rules: rename, target section, priority, condition add/update/remove, and appearance/visibility through `fb_edit_rules`.
 
@@ -17,7 +17,7 @@
 - Target only materialized editable custom rules by stable `entryId`. Reject frozen templates, generated tier entries (`NewTier`), sections, fillers, comments, and unknown entries.
 - Use `ConditionalChange.createChangeValue` and `changeStorage.addAndApplyChange("conditional", ...)`. Do not hand-craft save JSON or edit raw filter text.
 - Persisted condition identity is `{identifier, mode, index, version, isReal}`; duplicate idents are addressed by their occurrence index, never collapsed.
-- Tool count becomes 35 after Task 1. Bridge version increments for every bridge-source commit: `v36` Task 1, `v37` Task 2, `v38` Task 3, `v39` Task 4. Update README, both SKILL copies, stdio tests, and docs in the same task as each change.
+- Tool count becomes 35 after Task 1. Bridge version increments for every bridge-source commit: `v36` Task 1, `v37` Task 2, `v38` Task 3, `v39` Task 4, `v40` post-review fixes. Update README, both SKILL copies, stdio tests, and docs in the same task as each change.
 - Verification commands: `npm.cmd run build`, `npm.cmd run test:unit`, `$env:FILTERBLADE_CONTRACT="1"; npm.cmd run test:contract`, and the live command with the current CDP port for Task 5.
 - Each task ends with a fresh review of that task's diff. D2 ends with a fresh review of the whole slice and a gap-report update.
 
@@ -83,7 +83,7 @@ export type CustomRuleEditResult = {
 - Session: `editCustomRule(input: CustomRuleEditInput): Promise<CustomRuleEditResult>`.
 - MCP tool: `fb_edit_custom_rule`; input `{expectedRevision, dryRun?, idempotencyKey?, ops: [...]}`; one or more ops.
 
-- [ ] **Step 1: Write failing metadata-op contract tests**
+- [x] **Step 1: Write failing metadata-op contract tests**
 
 Create `tests/contract/custom-rule-edits.test.ts` using the same Chrome/fake-app setup as `tests/contract/custom-rules.test.ts`. Tests:
 
@@ -134,12 +134,12 @@ await t.test("applies rename, target, and priority and preserves conditions", as
 
 Also cover: stale revision → `STATE_CHANGED` and a `human@` snapshot; unknown waypoint → `WAYPOINT_NOT_FOUND`; `?NameCollision` / `?TierRuleANewTier` / `c4.gear` → `CUSTOM_RULE_NOT_EDITABLE`; unloaded → `CUSTOMIZER_NOT_LOADED`; empty `ops` → `OPS_REQUIRED`; unknown entry → `CUSTOM_RULE_NOT_FOUND`; forced postcondition failure → `POSTCONDITION_FAILED` and revision restored.
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run: `$env:FILTERBLADE_CONTRACT="1"; node --import tsx --test tests/contract/custom-rule-edits.test.ts`
 Expected: FAIL because `editCustomRule`/`applyCustomRuleEdits` do not exist.
 
-- [ ] **Step 3: Add the types and bridge method**
+- [x] **Step 3: Add the types and bridge method**
 
 Add the types above to `src/filterblade/types.ts`.
 
@@ -171,7 +171,7 @@ await f.changeStorage.addAndApplyChange("conditional", changeValue, entry);
 10. On `dryRun`, restore `before`, return changes and the restored revision.
 11. Bump `BRIDGE_VERSION` to `36` and the global to `__fbBridge_v36`.
 
-- [ ] **Step 4: Add session lifecycle**
+- [x] **Step 4: Add session lifecycle**
 
 Add `editCustomRule(input)` modeled exactly on `editRulesLocked` (`src/filterblade/session.ts:811-930`):
 - `acquireMutation("fb_edit_custom_rule")`, `EXPECTED_REVISION_REQUIRED`, `OPS_REQUIRED`.
@@ -181,7 +181,7 @@ Add `editCustomRule(input)` modeled exactly on `editRulesLocked` (`src/filterbla
 - bridge call `applyCustomRuleEdits(input.ops, {expectedRevision, dryRun, opId})` with a 120s timeout.
 - same `STATE_CHANGED` human snapshot, `markUnknown`/`fail`, post-snapshot, checkpoint, and result mapping as `editRulesLocked`.
 
-- [ ] **Step 5: Register the MCP tool and update counts**
+- [x] **Step 5: Register the MCP tool and update counts**
 
 Register `fb_edit_custom_rule` after `fb_edit_rules`:
 - title `Edit custom rule`
@@ -190,7 +190,7 @@ Register `fb_edit_custom_rule` after `fb_edit_rules`:
 - handler calls `session.editCustomRule(...)`.
 - update `expectedTools` (35), stdio count/name assertions, README tool table/text, both SKILL tool lists, and D2 scope notes.
 
-- [ ] **Step 6: Extend the fake app for metadata changes**
+- [x] **Step 6: Extend the fake app for metadata changes**
 
 Add to `tests/contract/fake-app/index.html`:
 - `window.ConditionalChange = {createChangeValue: (entryId, identifier, newValue) => ({version: 3, entryId, identifier, newValue})}`.
@@ -203,7 +203,7 @@ Add to `tests/contract/fake-app/index.html`:
 - `applyContent()` applies conditional `Target`, `ConditionalEntryPriorityIndex`, and `CustomUserEntryDisplayName` changes when the save is reloaded/restored.
 - Add `window.__testState.failCustomPostcondition` and a branch that changes a second rule after a successful op.
 
-- [ ] **Step 7: Run the tests and verification**
+- [x] **Step 7: Run the tests and verification**
 
 Run:
 ```powershell
@@ -213,7 +213,7 @@ npm.cmd run test:unit
 ```
 Expected: new contract tests pass, stdio reports 35 tools, unit passes.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add src/filterblade/types.ts src/filterblade/bridgeSource.ts src/filterblade/session.ts src/mcp/tools.ts tests/contract/fake-app/index.html tests/contract/custom-rule-edits.test.ts tests/unit/mcp-tools.test.ts tests/contract/mcp-stdio.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md
@@ -234,7 +234,7 @@ git commit -m "feat: add custom rule metadata edits"
 - Produces condition helpers inside the bridge: `conditionStrategy(ident)`, `conditionTarget(entry, op)`, `conditionChangeValue(entry, op)`, `conditionAfter(entry, op)`.
 - Supported strategies this task: `numeric`, `bool`, `direct`. List and valueless/action/style/metadata remain unsupported.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 Add:
 ```ts
@@ -291,12 +291,12 @@ Add negative tests: duplicate ident without `identIndex` → `CONDITION_INDEX_RE
 
 Add `ItemLevel` lines (80/100) to fake `?CustomRuleB` so the duplicate index is real.
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run: `$env:FILTERBLADE_CONTRACT="1"; node --import tsx --test tests/contract/custom-rule-edits.test.ts`
 Expected: FAIL with `CONDITION_EDIT_UNSUPPORTED`.
 
-- [ ] **Step 3: Implement condition helpers in the bridge**
+- [x] **Step 3: Implement condition helpers in the bridge**
 
 Add:
 - `conditionStrategy(ident)`: call `getFilterIdentStrategy(ident)` in a try/catch; return `{ok:false, code:"CONDITION_IDENT_UNKNOWN"}` on throw.
@@ -313,7 +313,7 @@ Add:
 - Postcondition compares `entryConditions(after)` at the same `ident`/`identIndex`; for remove, asserts the occurrence count decreased and no condition moved into the removed index with a different ident.
 - Bump bridge to `37`.
 
-- [ ] **Step 4: Extend the fake app**
+- [x] **Step 4: Extend the fake app**
 
 Add to `makeEntry` a closed-over `applyCondition` helper that mutates `config.conditions`, `conditionValues`, `conditionOperators` for:
 - numeric/direct set/remove by occurrence index,
@@ -321,7 +321,7 @@ Add to `makeEntry` a closed-over `applyCondition` helper that mutates `config.co
 - appending a new ident at the end.
 `changeStorage.addAndApplyChange` calls it for condition identifiers. `applyContent()` replays conditional condition changes using the same helper so restore/dry-run works. Keep `getIdentList`, `getDynamicValue`, and `get_Opera` as the source of truth.
 
-- [ ] **Step 5: Run tests/verification and commit**
+- [x] **Step 5: Run tests/verification and commit**
 
 Run build, the custom-rule contract test, and unit tests. Expected: all pass; dry-run revision unchanged.
 Commit: `git commit -m "feat: edit custom rule scalar conditions"`.
@@ -339,7 +339,7 @@ Commit: `git commit -m "feat: edit custom rule scalar conditions"`.
 - Extends `conditionChangeValue` for `getFilterIdentStrategy(ident) === "set"` (`BaseType`, `Class`, `Rarity`, `HasExplicitMod`).
 - Uses `identifier.mode = "change"` and `newValue = {version:2, logic:"change", isWildcard, added, removed, operator}`.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 Add:
 ```ts
@@ -384,7 +384,7 @@ await t.test("removes a list condition with a wildcard change", async () => {
 
 Add `BaseType: ["Vile Robe"]` and `HasExplicitMod` duplicate operators/values to fake `?CustomRuleB`. Negative tests: empty array → `CONDITION_VALUE_INVALID`; duplicate values → `CONDITION_VALUE_INVALID`; bad operator tuple → `CONDITION_OPERATOR_INVALID`; dry-run restore.
 
-- [ ] **Step 2: Implement list changes**
+- [x] **Step 2: Implement list changes**
 
 In `conditionChangeValue`:
 - Resolve current values with `entry.getDynamicValue(ident, false, index) ?? []`.
@@ -396,11 +396,11 @@ In `conditionChangeValue`:
 - Postcondition compares the whole array and operator at `identIndex`.
 - Bump bridge to `38`.
 
-- [ ] **Step 3: Extend the fake app list replay**
+- [x] **Step 3: Extend the fake app list replay**
 
 Fake `applyCondition` handles list newValue: if `isWildcard`, remove the line; else filter `removed` and append `added` in order, set the operator, and normalize `conditionValues` for that occurrence. `applyContent()` replays it.
 
-- [ ] **Step 4: Run tests/verification and commit**
+- [x] **Step 4: Run tests/verification and commit**
 
 Run build, custom-rule contract, entries contract (to ensure `BaseType` read output still matches), and unit. Commit: `git commit -m "feat: edit custom rule list conditions"`.
 
@@ -419,7 +419,7 @@ Run build, custom-rule contract, entries contract (to ensure `BaseType` read out
 - `VisualEditor` is constructed with `item ? [item] : []`.
 - `changeMap` uses `changeValue.entryId` as `ruleId` when present.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 Add to `tests/contract/editor.test.ts`:
 ```ts
@@ -450,7 +450,7 @@ await t.test("rejects appearance edits on frozen, tier, and section entries", as
 
 Also assert dry-run restores revision, and a second rule's style is unchanged.
 
-- [ ] **Step 2: Implement target resolution and diff keys**
+- [x] **Step 2: Implement target resolution and diff keys**
 
 In `resolveEditTarget`:
 - Before the OptionBasedItems lookup, if `edit.entryId` is present, find it in `f.filterData.filterEntries`.
@@ -463,11 +463,11 @@ In `applyEdits`:
 - Keep `diffChanges`/`allowed` behavior; custom changes now have `ruleId = entryId`, so the standard unexpected-change check works.
 - Bump bridge to `39`.
 
-- [ ] **Step 3: Extend the fake app appearance persistence**
+- [x] **Step 3: Extend the fake app appearance persistence**
 
 Fake `upsertChange` writes `changeType:"conditional"` with `entryId` and no `items` when `entry.conditional` is true; otherwise keep the existing normal change. Fake `applyContent()` applies conditional appearance idents through `entry.setDynamicValue`. This makes dry-run/restore and postcondition checks exercise the real path.
 
-- [ ] **Step 4: Run tests/verification and commit**
+- [x] **Step 4: Run tests/verification and commit**
 
 Run build, editor contract, custom-rule contract, and unit. Commit: `git commit -m "feat: edit custom rule appearance"`.
 
@@ -483,24 +483,24 @@ Run build, editor contract, custom-rule contract, and unit. Commit: `git commit 
 **Interfaces:**
 - Consumes all D2 methods; produces live evidence and final docs.
 
-- [ ] **Step 1: Add the live test**
+- [x] **Step 1: Add the live test**
 
 `tests/live/custom-rule-edits.test.ts`:
 - Skip unless `FILTERBLADE_LIVE=1`.
 - Inject the bridge, read `session.status()`.
 - If `!saveLoaded`: call `bridge.call("applyCustomRuleEdits", [[], {expectedRevision: status.revision, dryRun: true}])` and assert `CUSTOMIZER_NOT_LOADED`; return.
 - If loaded: take the first `session.listCustomRules()` rule; run a dry-run `setPriority` to `priority + 1` and assert the revision is unchanged and the rule's priority is unchanged.
-- Apply the same priority change, assert the rule's priority changed and `changes[0].property === "priority"`, then call `session.revert(result.snapshot, result.revision)` and assert the priority returns to the original value.
+- Apply the same priority change, assert the rule's priority changed and `changes[0].property === "priority"`, then call `session.revert(<newest pre-edit snapshot>.id, result.revision)` and assert the priority returns to the original value.
 - Do not rename or remove conditions in the live test; priority is reversible and does not touch the filter text semantics.
 
-- [ ] **Step 2: Update docs**
+- [x] **Step 2: Update docs**
 
-- README: add `fb_edit_custom_rule`, tool count 35, D2 implemented, D3-D5 still pending, bridge `v39`, examples/errors (`CONDITION_INDEX_REQUIRED`, `CONDITION_NOT_FOUND`, `CONDITION_VALUE_INVALID`, `WAYPOINT_NOT_FOUND`, `PRIORITY_INVALID`, `NAME_INVALID`).
+- README: add `fb_edit_custom_rule`, tool count 35, D2 implemented, D3-D5 still pending, bridge `v40`, examples/errors (`CONDITION_INDEX_REQUIRED`, `CONDITION_NOT_FOUND`, `CONDITION_VALUE_INVALID`, `WAYPOINT_NOT_FOUND`, `PRIORITY_INVALID`, `NAME_INVALID`).
 - Both SKILL files: same tool count, D2 edit workflow, dry-run-first rule, condition index semantics, appearance via `fb_edit_rules` for custom conditional entries.
 - Gap report: replace the D2 "proposed" text with implemented details and note the loaded live branch requirement.
 - Mark the D2 plan steps complete; record live results.
 
-- [ ] **Step 3: Run the full verification set**
+- [x] **Step 3: Run the full verification set**
 
 ```powershell
 npm.cmd run build
@@ -511,11 +511,11 @@ $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<current port>"; node --im
 
 Expected: build clean; unit/contract pass; live unloaded branch passes now and the loaded branch passes after the user loads the filter in Customize.
 
-- [ ] **Step 4: Fresh review**
+- [x] **Step 4: Fresh review**
 
 Dispatch a fresh general-purpose reviewer on the D2 diff (`git diff <D2 base>..HEAD`). Focus: silent duplicate-index retargeting, stale/partial rollback, condition value shapes, frozen/tier/section gating, custom appearance diff keys, and tool/docs consistency. Apply Critical/Important findings, rerun affected checks, and commit.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tests/live/custom-rule-edits.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md docs/superpowers/plans/2026-12-01-stage-d2-custom-rule-edits.md
@@ -526,12 +526,26 @@ git commit -m "docs: record stage d2 custom rule edits"
 
 ## Self-Review Checklist
 
-- [ ] Every mutation requires `expectedRevision`, supports `dryRun`, snapshots pre-edit, journals, and restores on failure.
-- [ ] All custom-rule targets are stable `entryId`s; frozen/tier/section/filler/comment targets are rejected.
-- [ ] Duplicate ident indexes are validated against both `identIndex` and optional `lineIndex`.
-- [ ] Numeric, bool/direct, and list condition change values match the live save shapes.
-- [ ] Appearance edits use the existing `VisualEditor` path and produce conditional changes for custom entries.
-- [ ] No other entry's conditional keys or normal changes appear after an edit.
-- [ ] Tool count is 35 after Task 1; bridge versions v36-v39 are documented.
-- [ ] Contract tests cover dry-run, apply, restore, stale revision, unknown targets, duplicate indexes, postcondition failure, and rollback.
-- [ ] Live test covers the unloaded gate and a reversible loaded priority edit.
+- [x] Every mutation requires `expectedRevision`, supports `dryRun`, snapshots pre-edit, journals, and restores on failure.
+- [x] All custom-rule targets are stable `entryId`s; frozen/tier/section/filler/comment targets are rejected.
+- [x] Duplicate ident indexes are validated against both `identIndex` and optional `lineIndex`.
+- [x] Numeric, bool/direct, and list condition change values match the live save shapes.
+- [x] Appearance edits use the existing `VisualEditor` path and produce conditional changes for custom entries.
+- [x] No other entry's conditional keys or normal changes appear after an edit.
+- [x] Tool count is 35 after Task 1; bridge versions v36-v39 are documented.
+- [x] Contract tests cover dry-run, apply, restore, stale revision, unknown targets, duplicate indexes, postcondition failure, and rollback.
+- [x] Live test covers the unloaded gate and a reversible loaded priority edit.
+
+## Post-review corrections (2026-12-01)
+
+The fresh D2 review found two Critical and eight Important issues. Fixes:
+
+- Same-entry batches now apply metadata first, condition sets next, and removals per ident in descending `identIndex`; the expected state is cumulative per entry. Remove+set on the same line returns `CONDITION_BATCH_CONFLICT`.
+- The whole postcondition phase is wrapped in rollback handling; a fault during evaluation restores the pre-state. New tests cover batch removals, remove+set, condition+rename, thrown postcondition, target style drift, inactive rules, numeric append defaults, and recording change shapes.
+- `customRuleEditState` now includes style, visibility, style combo, tier-list group, frozen, and active state, so metadata/condition edits cannot silently change appearance or membership.
+- Numeric values require a real finite number; direct strings reject control characters; unknown idents return `CONDITION_IDENT_UNKNOWN`; `Show`/`Hide` are rejected; `identIndex` is positive.
+- The fake app records every `changeValue`, rejects wrong identifier modes, throws on unknown idents, and can inject postcondition/style failures. `selfCheck` checks `ConditionalChange`, `addAndApplyChange`, and `getFilterIdentStrategy`.
+- The live test captures the pre-edit snapshot before mutable assertions and reverts in `finally`, with a reverse-priority fallback.
+- Both SKILL copies and the tool descriptions now describe D2 appearance/condition support.
+
+Verification after fixes: build clean, unit 109/109, contract 134/134, live unloaded gate 1/1. Loaded live branch remains pending the user loading the filter in Customize.

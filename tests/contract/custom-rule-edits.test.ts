@@ -352,6 +352,177 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
       assert.equal((await session.status()).revision, before.revision);
       assert.deepEqual(await session.getCustomRule("?CustomRuleB"), beforeRule);
     });
+    await t.test("batch removes duplicate occurrences in descending order", async () => {
+      const before = await session.status();
+      const beforeRule = await session.getCustomRule("?CustomRuleB");
+      const result = await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [
+          {entryId: "?CustomRuleB", op: "removeCondition", ident: "ItemLevel", identIndex: 1},
+          {entryId: "?CustomRuleB", op: "removeCondition", ident: "ItemLevel", identIndex: 2},
+        ],
+      });
+      const rule = await session.getCustomRule("?CustomRuleB");
+      assert.equal(rule.conditions.some((condition) => condition.ident === "ItemLevel"), false);
+      assert.equal(rule.conditionCount, beforeRule.conditionCount - 2);
+      assert.equal(result.changes.length, 2);
+    });
+
+    await t.test("sets one duplicate and removes another in one batch", async () => {
+      const before = await session.status();
+      await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [
+          {entryId: "?CustomRuleB", op: "removeCondition", ident: "HasExplicitMod", identIndex: 1},
+          {entryId: "?CustomRuleB", op: "setCondition", ident: "HasExplicitMod", identIndex: 2, operator: [">=", 1], value: ["of Fury"]},
+        ],
+      });
+      const rule = await session.getCustomRule("?CustomRuleB");
+      const mods = rule.conditions.filter((condition) => condition.ident === "HasExplicitMod");
+      assert.deepEqual(mods.map((mod) => mod.value), [["of Fury"]]);
+      assert.deepEqual(mods.map((mod) => mod.operator), [[">=", 1]]);
+    });
+
+    await t.test("combines a condition change and rename in one batch", async () => {
+      const before = await session.status();
+      await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [
+          {entryId: "?CustomRuleB", op: "setCondition", ident: "BaseType", value: ["Ring"]},
+          {entryId: "?CustomRuleB", op: "rename", name: "Batch B"},
+        ],
+      });
+      const rule = await session.getCustomRule("?CustomRuleB");
+      assert.equal(rule.name, "Batch B");
+      assert.deepEqual(rule.conditions.find((condition) => condition.ident === "BaseType")?.value, ["Ring"]);
+    });
+
+    await t.test("rejects remove and set on the same line", async () => {
+      const current = await session.status();
+      await assert.rejects(
+        () =>
+          session.editCustomRule({
+            expectedRevision: current.revision,
+            ops: [
+              {entryId: "?CustomRuleB", op: "removeCondition", ident: "BaseType", identIndex: 1},
+              {entryId: "?CustomRuleB", op: "setCondition", ident: "BaseType", identIndex: 1, value: ["Ring"]},
+            ],
+          }),
+        /CONDITION_BATCH_CONFLICT/,
+      );
+    });
+
+    await t.test("restores when postcondition evaluation throws", async () => {
+      const before = await session.status();
+      await cdp!.evaluate("window.__testState.throwCustomPostcondition = true");
+      try {
+        await assert.rejects(
+          () =>
+            session.editCustomRule({
+              expectedRevision: before.revision,
+              ops: [{entryId: "?CustomRuleB", op: "rename", name: "Throw B"}],
+            }),
+          /POSTCONDITION_FAILED/,
+        );
+      } finally {
+        await cdp!.evaluate("window.__testState.throwCustomPostcondition = false");
+      }
+      assert.equal((await session.status()).revision, before.revision);
+      assert.equal((await session.getCustomRule("?CustomRuleB")).name, "Batch B");
+    });
+
+    await t.test("restores when the postcondition sees a target style change", async () => {
+      const before = await session.status();
+      await cdp!.evaluate("window.__testState.failCustomStylePostcondition = true");
+      try {
+        await assert.rejects(
+          () =>
+            session.editCustomRule({
+              expectedRevision: before.revision,
+              ops: [{entryId: "?CustomRuleB", op: "rename", name: "Styled B"}],
+            }),
+          /POSTCONDITION_FAILED/,
+        );
+      } finally {
+        await cdp!.evaluate("window.__testState.failCustomStylePostcondition = false");
+      }
+      assert.equal((await session.status()).revision, before.revision);
+      assert.equal((await session.getCustomRule("?CustomRuleB")).name, "Batch B");
+      assert.notEqual((await session.getCustomRule("?CustomRuleB")).style.textColor, "rgb(9, 9, 9)");
+    });
+
+    await t.test("rejects an inactive custom rule", async () => {
+      const current = await session.status();
+      await cdp!.evaluate("window.__testState.inactiveCustomRule = true");
+      try {
+        await assert.rejects(
+          () =>
+            session.editCustomRule({
+              expectedRevision: current.revision,
+              ops: [{entryId: "?CustomRuleB", op: "setPriority", priority: 5800}],
+            }),
+          /CUSTOM_RULE_INACTIVE/,
+        );
+      } finally {
+        await cdp!.evaluate("window.__testState.inactiveCustomRule = false");
+      }
+    });
+
+    await t.test("appends a numeric condition with the default operator", async () => {
+      const before = await session.status();
+      await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "AreaLevel", value: 75}],
+      });
+      const rule = await session.getCustomRule("?CustomRuleB");
+      const area = rule.conditions.find((condition) => condition.ident === "AreaLevel");
+      assert.equal(area?.operator, ">=");
+      assert.equal(area?.value, 75);
+      const values = await cdp!.evaluate<any[]>("window.__testState.changeValues");
+      const change = values.filter((value) => value.entryId === "?CustomRuleB" && value.identifier.identifier === "AreaLevel").at(-1);
+      assert.deepEqual(change.identifier, {identifier: "AreaLevel", mode: "normal", index: 1, version: 3, isReal: true});
+      assert.deepEqual(change.newValue, {isWildcard: false, numericValue: 75, operator: ">=", version: 2});
+    });
+
+    await t.test("records list change shapes for persistence", async () => {
+      const values = await cdp!.evaluate<any[]>("window.__testState.changeValues");
+      const listSet = values.filter((value) => value.entryId === "?CustomRuleB" && value.identifier.identifier === "BaseType" && value.identifier.mode === "change").at(-1);
+      assert.ok(listSet);
+      assert.equal(listSet.identifier.index, 1);
+      assert.equal(listSet.newValue.logic, "change");
+      assert.equal(listSet.newValue.isWildcard, false);
+      assert.ok(Array.isArray(listSet.newValue.added));
+      assert.ok(Array.isArray(listSet.newValue.removed));
+      assert.equal(listSet.newValue.operator, "==");
+      const listRemove = values.filter((value) => value.entryId === "?CustomRuleB" && value.identifier.identifier === "HasExplicitMod" && value.newValue && value.newValue.isWildcard === true).at(-1);
+      assert.ok(listRemove);
+      assert.equal(listRemove.identifier.mode, "change");
+      assert.equal(listRemove.newValue.version, 2);
+    });
+
+    await t.test("rejects an unknown condition ident", async () => {
+      const current = await session.status();
+      await assert.rejects(
+        () =>
+          session.editCustomRule({
+            expectedRevision: current.revision,
+            ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "NotARealIdent", value: "x"}],
+          }),
+        /CONDITION_IDENT_UNKNOWN/,
+      );
+    });
+
+    await t.test("rejects a numeric condition given a string value", async () => {
+      const current = await session.status();
+      await assert.rejects(
+        () =>
+          session.editCustomRule({
+            expectedRevision: current.revision,
+            ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "AreaLevel", value: "75"}],
+          }),
+        /CONDITION_VALUE_INVALID/,
+      );
+    });
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);

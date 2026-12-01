@@ -210,6 +210,7 @@ export type CustomRuleChange = {
 export type CustomRuleEditInput = {
   expectedRevision: string;
   dryRun?: boolean;
+  allowInactive?: boolean;
   idempotencyKey?: string;
   ops: CustomRuleOp[];
 };

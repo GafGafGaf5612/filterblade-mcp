@@ -4,6 +4,7 @@ import {CdpConnection, selectFilterBladeTarget, waitForAppPage} from "../../src/
 import {Bridge} from "../../src/filterblade/bridge.js";
 import {FilterBladeSession} from "../../src/filterblade/session.js";
 import {StateStore} from "../../src/state/store.js";
+import type {SnapshotMeta} from "../../src/state/store.js";
 
 const live = process.env.FILTERBLADE_LIVE === "1";
 const endpoint = `http://127.0.0.1:${process.env.FILTERBLADE_CDP_PORT ?? "9222"}`;
@@ -43,14 +44,26 @@ test("live custom rule edits", {skip: !live}, async () => {
       expectedRevision: status.revision,
       ops: [{entryId: rule.entryId, op: "setPriority", priority: nextPriority}],
     });
-    assert.equal(applied.changes[0]?.property, "priority");
-    assert.equal((await session.getCustomRule(rule.entryId)).priority, nextPriority);
-
     const snapshots = await store.listSnapshots();
-    const pre = snapshots.find((snapshot) => snapshot.tool === "fb_edit_custom_rule" && snapshot.label === "pre-edit");
-    assert.ok(pre, "pre-edit snapshot should exist");
-    await session.revert(pre.id, applied.revision);
-    assert.equal((await session.getCustomRule(rule.entryId)).priority, beforePriority);
+    const pre: SnapshotMeta | undefined = snapshots.find(
+      (snapshot) => snapshot.tool === "fb_edit_custom_rule" && snapshot.label === "pre-edit",
+    );
+    try {
+      assert.equal(applied.changes[0]?.property, "priority");
+      assert.equal((await session.getCustomRule(rule.entryId)).priority, nextPriority);
+      assert.ok(pre, "pre-edit snapshot should exist");
+    } finally {
+      if (pre) {
+        await session.revert(pre.id, applied.revision);
+      } else {
+        await session.editCustomRule({
+          expectedRevision: applied.revision,
+          ops: [{entryId: rule.entryId, op: "setPriority", priority: beforePriority}],
+        });
+      }
+      assert.equal((await session.getCustomRule(rule.entryId)).priority, beforePriority);
+      assert.equal((await session.status()).pendingOperation, null);
+    }
   } finally {
     cdp.close();
   }

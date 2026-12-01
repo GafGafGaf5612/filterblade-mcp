@@ -122,9 +122,11 @@ Tier-list writes and BTM writes are implemented. Use the read tools to choose th
 - `BASE_TYPE_NOT_IN_TIER_LIST`: a `move`, `remove`, or `lock` item is not currently in that tier list. Re-read the list before editing.
 - `BASE_TYPE_ALREADY_IN_TIER_LIST`: `add` was given an item that is already in the list. Use `move` instead.
 - `BASE_TYPE_ALREADY_HIDDEN`: `remove` was given an item already in the hidden tier. Do not repeat it; choose an explicit different operation.
-- `RULE_NOT_EDITABLE`: the `entryId` is not a catalog rule for `fb_edit_rules`. Custom-rule appearance is not enabled yet; use `fb_list_custom_rules`/`fb_get_custom_rule` for D1 reads. Tier, section, filler, and comment entries remain read-only until their slice.
+- `RULE_NOT_EDITABLE`: the `entryId` is not editable by `fb_edit_rules`; tier, section, filler, and comment entries are read-only. Custom-rule appearance is enabled for editable custom conditional entries by `entryId`. Use `fb_edit_custom_rule` for custom-rule structural edits and `fb_list_custom_rules`/`fb_get_custom_rule` for reads.
 - `CUSTOM_RULE_NOT_FOUND`: the `entryId` is not present in the loaded custom-rule set. Re-read `fb_list_custom_rules`.
 - `CUSTOM_RULE_NOT_EDITABLE`: the target is a frozen template, tier entry, section, filler, or comment, not an editable custom rule. Re-read the custom-rule list.
+- `CUSTOM_RULE_INACTIVE`: the rule is inactive at the current strictness; pass `allowInactive: true` only when the user accepts the reload risk.
+- `CONDITION_BATCH_CONFLICT`: the batch removes and sets the same condition line; split it into separate calls.
 - `CUSTOMIZER_NOT_LOADED`: the saved filter is not loaded in the Customize screen. Open Customize or load the filter, confirm `fb_status.saveLoaded`/`customizerLoaded`, then retry the read or edit. Do not auto-load.
 - `WAYPOINT_NOT_FOUND`: `fb_edit_custom_rule.setTarget` used a waypoint id absent from the loaded filter. Re-read `fb_list_sections`.
 - `CONDITION_INDEX_REQUIRED` / `CONDITION_NOT_FOUND` / `CONDITION_INDEX_INVALID`: duplicate idents need `identIndex`; the requested occurrence or `lineIndex` is stale or missing. Re-read `fb_get_custom_rule`.

@@ -263,6 +263,7 @@ function isKnownNotApplied(error: BridgeError["error"]): boolean {
     "CUSTOMIZER_NOT_LOADED",
     "CUSTOM_RULE_NOT_FOUND",
     "CUSTOM_RULE_NOT_EDITABLE",
+    "CUSTOM_RULE_INACTIVE",
     "CONDITION_EDIT_UNSUPPORTED",
     "CONDITION_IDENT_UNKNOWN",
     "CONDITION_NOT_EDITABLE",
@@ -271,6 +272,7 @@ function isKnownNotApplied(error: BridgeError["error"]): boolean {
     "CONDITION_NOT_FOUND",
     "CONDITION_VALUE_INVALID",
     "CONDITION_OPERATOR_INVALID",
+    "CONDITION_BATCH_CONFLICT",
     "WAYPOINT_NOT_FOUND",
     "PRIORITY_INVALID",
     "NAME_INVALID",
@@ -995,6 +997,7 @@ export class FilterBladeSession {
           {
             expectedRevision: input.expectedRevision,
             dryRun: input.dryRun ?? false,
+            allowInactive: input.allowInactive ?? false,
             opId,
           },
         ], 120_000);

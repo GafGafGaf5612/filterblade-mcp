@@ -419,7 +419,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
 - The bridge writes through `ConditionalChange` and `changeStorage.addAndApplyChange`; condition
   changes use the app's `normal`/`change` identifier modes and `operator`/`list-change` value
   shapes. Appearance uses the existing `VisualEditor` path.
-- The bridge is `v39` and the server registers 35 tools. Contract coverage includes dry-run,
+- The bridge is `v40` and the server registers 35 tools. Contract coverage includes dry-run,
   apply/restore, duplicate indexes, list add/remove, invalid values/operators, postcondition
   rollback, and custom appearance. The live unloaded gate passes; the loaded priority/revert
   branch is run after the user loads the filter in Customize.

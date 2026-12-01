@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 39;
-export const BRIDGE_GLOBAL = "__fbBridge_v39";
+export const BRIDGE_VERSION = 40;
+export const BRIDGE_GLOBAL = "__fbBridge_v40";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1155,7 +1155,13 @@ export const BRIDGE_SOURCE = String.raw`
       name: summary.name,
       targetWaypoint: summary.targetWaypoint,
       priority: summary.priority,
-      conditions: entryConditions(entry)
+      conditions: entryConditions(entry),
+      style: summary.style,
+      showHide: summary.showHide,
+      styleCombo: summary.styleCombo,
+      tierListGroup: summary.tierListGroup,
+      frozen: summary.frozen,
+      active: summary.active
     };
   }
 
@@ -1284,11 +1290,14 @@ export const BRIDGE_SOURCE = String.raw`
   }
 
   function conditionTarget(entry, op) {
-    if (conditionKind(op.ident) !== "condition") {
+    if (typeof op.ident !== "string" || op.ident.length === 0) {
+      return {error: {code: "CONDITION_IDENT_UNKNOWN", details: {ident: op.ident}}};
+    }
+    if (op.ident === "Show" || op.ident === "Hide" || conditionKind(op.ident) !== "condition") {
       return {error: {code: "CONDITION_NOT_EDITABLE", details: {ident: op.ident, kind: conditionKind(op.ident)}}};
     }
     const strategy = conditionStrategy(op.ident);
-    if (!strategy.ok) return strategy.error;
+    if (!strategy.ok) return {error: strategy.error};
     if (strategy.strategy !== "set" && strategy.strategy !== "numeric" && strategy.strategy !== "bool" && strategy.strategy !== "direct") {
       return {error: {code: "CONDITION_NOT_EDITABLE", details: {ident: op.ident, strategy: strategy.strategy}}};
     }
@@ -1387,8 +1396,10 @@ export const BRIDGE_SOURCE = String.raw`
       };
     }
     if (target.strategy === "numeric") {
-      const value = Number(op.value);
-      if (!Number.isFinite(value)) return {error: {code: "CONDITION_VALUE_INVALID", details: {ident: op.ident, value: op.value}}};
+      const value = op.value;
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        return {error: {code: "CONDITION_VALUE_INVALID", details: {ident: op.ident, value: op.value}}};
+      }
       const operator = op.operator == null
         ? (target.occurrence && target.occurrence.operator ? target.occurrence.operator : ">=")
         : op.operator;
@@ -1397,40 +1408,48 @@ export const BRIDGE_SOURCE = String.raw`
       }
       return {
         identifier: {identifier: op.ident, mode: "normal", index: target.identIndex, version: 3, isReal: true},
-        newValue: {isWildcard: false, numericValue: value, operator, version: 2}
+        newValue: {isWildcard: false, numericValue: value, operator, version: 2},
+        expected: {operator, value}
       };
     }
     if (target.strategy === "bool") {
       if (typeof op.value !== "boolean") return {error: {code: "CONDITION_VALUE_INVALID", details: {ident: op.ident, value: op.value}}};
       return {
         identifier: {identifier: op.ident, mode: "normal", index: target.identIndex, version: 3, isReal: true},
-        newValue: op.value ? "True" : "False"
+        newValue: op.value ? "True" : "False",
+        expected: {operator: target.occurrence ? target.occurrence.operator : "==", value: op.value ? "True" : "False"}
       };
     }
     if (typeof op.value !== "string" && typeof op.value !== "number" && typeof op.value !== "boolean") {
       return {error: {code: "CONDITION_VALUE_INVALID", details: {ident: op.ident, value: op.value}}};
     }
+    if (typeof op.value === "string" && (op.value.length > 500 || /[\u0000-\u001f\u007f]/.test(op.value))) {
+      return {error: {code: "CONDITION_VALUE_INVALID", details: {ident: op.ident, value: op.value}}};
+    }
     return {
       identifier: {identifier: op.ident, mode: "normal", index: target.identIndex, version: 3, isReal: true},
-      newValue: String(op.value)
+      newValue: String(op.value),
+      expected: {operator: target.occurrence ? target.occurrence.operator : "==", value: String(op.value)}
     };
   }
 
-  function expectedConditions(beforeConditions, op, target) {
-    const list = beforeConditions.map(conditionSemantic);
+  function applyExpectedCondition(conditions, op, target) {
     const positions = [];
-    for (let i = 0; i < list.length; i++) if (list[i].ident === op.ident) positions.push(i);
+    for (let i = 0; i < conditions.length; i++) if (conditions[i].ident === op.ident) positions.push(i);
     const position = target.identIndex <= positions.length ? positions[target.identIndex - 1] : null;
     if (op.op === "removeCondition") {
-      if (position != null) list.splice(position, 1);
-    } else {
-      const afterCondition = entryConditionsSnapshotValue(op, target);
-      if (target.isNew || position == null) list.push(afterCondition);
-      else list[position] = afterCondition;
+      if (position != null) conditions.splice(position, 1);
+      return conditions;
     }
-    return normalizeConditionList(list);
+    const afterCondition = entryConditionsSnapshotValue(op, target);
+    if (target.isNew || position == null) conditions.push(afterCondition);
+    else conditions[position] = afterCondition;
+    return conditions;
   }
 
+  function expectedConditions(beforeConditions, op, target) {
+    return normalizeConditionList(applyExpectedCondition(beforeConditions.map(conditionSemantic), op, target));
+  }
   function entryConditionsSnapshotValue(op, target) {
     if (target.expected) {
       return {
@@ -1741,7 +1760,12 @@ export const BRIDGE_SOURCE = String.raw`
         }
         seenTargets.add(targetId);
         if (!entry.isActive_ForUser() && !options.allowInactive) {
-          return {error: {code: "RULE_INACTIVE", details: {id: target.key, reason: entry.getStrictnessInfo()}}};
+          return {
+            error: {
+              code: isCustomRule(entry) ? "CUSTOM_RULE_INACTIVE" : "RULE_INACTIVE",
+              details: {id: target.key, reason: entry.getStrictnessInfo()}
+            }
+          };
         }
         const style = edit.style || null;
         const styleKeys = style ? Object.keys(style) : [];
@@ -1919,7 +1943,7 @@ export const BRIDGE_SOURCE = String.raw`
       if (opId) window.__fbOperation = {busy: true, opId};
       try {
         const f = app();
-        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        if (!f || !f.isLoaded) return {error: {code: "CUSTOMIZER_NOT_LOADED", details: loadedState(f)}};
         const gate = requireLoaded(f);
         if (gate) return gate;
         const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
@@ -1937,6 +1961,7 @@ export const BRIDGE_SOURCE = String.raw`
         const beforeStates = customRuleEditStates(f, deltas, sections, targets);
         const planned = [];
         const seen = new Set();
+        const conditionSeen = new Map();
         for (const op of ops) {
           if (!op || typeof op !== "object" || typeof op.op !== "string") {
             return {error: {code: "OPS_INVALID"}};
@@ -1948,14 +1973,26 @@ export const BRIDGE_SOURCE = String.raw`
           const resolved = customRuleFor(f, op.entryId);
           if (resolved.error) return resolved;
           const entry = resolved.entry;
+          if (!options.allowInactive && typeof entry.isActive_ForUser === "function" && !entry.isActive_ForUser()) {
+            return {
+              error: {
+                code: "CUSTOM_RULE_INACTIVE",
+                details: {entryId: String(entry.entryId), reason: entry.getStrictnessInfo ? entry.getStrictnessInfo() : null}
+              }
+            };
+          }
           if (isCondition) {
             const target = conditionTarget(entry, op);
             if (target.error) return target;
             const key = String(entry.entryId) + "|condition|" + op.ident + "|" + target.identIndex;
-            if (seen.has(key)) {
+            if (conditionSeen.has(key)) {
+              const prior = conditionSeen.get(key);
+              if (prior !== op.op) {
+                return {error: {code: "CONDITION_BATCH_CONFLICT", details: {entryId: String(entry.entryId), ident: op.ident, identIndex: target.identIndex}}};
+              }
               return {error: {code: "DUPLICATE_TARGET", details: {entryId: String(entry.entryId), ident: op.ident, identIndex: target.identIndex}}};
             }
-            seen.add(key);
+            conditionSeen.set(key, op.op);
             const change = conditionChangeValue(entry, op, target);
             if (change.error) return change;
             planned.push({op, entry, condition: {...target, identifier: change.identifier, newValue: change.newValue, expected: change.expected}});
@@ -1975,8 +2012,32 @@ export const BRIDGE_SOURCE = String.raw`
         }
 
         const beforeNormal = nonConditionalChangeSignature(before);
+        const metadataOps = planned.filter((item) => !item.condition);
+        const conditionSets = planned.filter((item) => item.condition && item.op.op === "setCondition");
+        const conditionRemovals = planned
+          .filter((item) => item.condition && item.op.op === "removeCondition")
+          .sort((left, right) => right.condition.identIndex - left.condition.identIndex);
+        const ordered = [...metadataOps, ...conditionSets, ...conditionRemovals];
+        const expectedStates = new Map();
+        for (const [entryId, state] of beforeStates) {
+          expectedStates.set(entryId, {...state, conditions: state.conditions.slice()});
+        }
+        for (const item of ordered) {
+          const entryId = String(item.entry.entryId);
+          const state = expectedStates.get(entryId);
+          if (!state) continue;
+          if (item.condition) {
+            applyExpectedCondition(state.conditions, item.op, item.condition);
+          } else if (item.op.op === "rename") {
+            state.name = item.change.value;
+          } else if (item.op.op === "setTarget") {
+            state.targetWaypoint = item.change.value;
+          } else if (item.op.op === "setPriority") {
+            state.priority = item.change.value;
+          }
+        }
         try {
-          for (const item of planned) {
+          for (const item of ordered) {
             const identifier = item.condition
               ? item.condition.identifier
               : {identifier: item.change.ident, mode: "normal", index: 1, version: 3, isReal: false};
@@ -1999,126 +2060,95 @@ export const BRIDGE_SOURCE = String.raw`
           };
         }
 
-        const after = f.changeStorage.getAutoSave();
-        const afterRevision = await sha256(canonicalJson(after));
-        const afterTargets = targetMap(after);
-        const afterSections = sectionMap(entries, afterTargets);
-        const afterDeltas = deltaKeys(after);
-        const afterStates = customRuleEditStates(f, afterDeltas, afterSections, afterTargets);
-        const changes = [];
-        const targetIds = new Set();
-        for (const item of planned) {
-          const entryId = String(item.entry.entryId);
-          targetIds.add(entryId);
-          const beforeState = beforeStates.get(entryId);
-          const afterState = afterStates.get(entryId);
-          if (!beforeState || !afterState) {
-            const restored = await restoreState(before);
-            return {
-              error: {
-                code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
-                details: {entryId, reason: "state missing", rolledBack: restored.ok, restoreError: restored.message}
-              }
-            };
-          }
-          let from;
-          let to;
-          let property;
-          let ok = false;
-          if (item.condition) {
-            property = "condition";
-            const expected = expectedConditions(beforeState.conditions, item.op, item.condition);
-            const actual = normalizeConditionList(afterState.conditions);
-            ok = sameJson(expected, actual);
-            from = item.condition.occurrence ? item.condition.occurrence.value : null;
-            const afterOccurrence = afterState.conditions.filter((condition) => condition.ident === item.op.ident)[item.condition.identIndex - 1] || null;
-            to = afterOccurrence ? afterOccurrence.value : null;
-            if (!ok) {
-              const restored = await restoreState(before);
-              return {
-                error: {
-                  code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
-                  details: {
-                    entryId,
-                    property,
-                    ident: item.op.ident,
-                    identIndex: item.condition.identIndex,
-                    expected,
-                    actual,
-                    rolledBack: restored.ok,
-                    restoreError: restored.message
-                  }
-                }
-              };
-            }
-            changes.push({entryId, property, ident: item.op.ident, identIndex: item.condition.identIndex, from, to});
-            continue;
-          }
-          if (item.op.op === "rename") {
-            property = "name";
-            from = beforeState.name;
-            to = afterState.name;
-            ok = afterState.name === item.change.value;
-          } else if (item.op.op === "setTarget") {
-            property = "target";
-            from = beforeState.targetWaypoint;
-            to = afterState.targetWaypoint;
-            ok = afterState.targetWaypoint === item.change.value;
-          } else if (item.op.op === "setPriority") {
-            property = "priority";
-            from = beforeState.priority;
-            to = afterState.priority;
-            ok = afterState.priority === item.change.value;
-          }
-          if (!ok || !sameJson(beforeState.conditions, afterState.conditions)) {
-            const restored = await restoreState(before);
-            return {
-              error: {
-                code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
-                details: {
-                  entryId,
-                  property,
-                  expected: item.change.value,
-                  actual: to,
-                  rolledBack: restored.ok,
-                  restoreError: restored.message
-                }
-              }
-            };
-          }
-          changes.push({entryId, property, from, to});
-        }
-
-        for (const [entryId, beforeState] of beforeStates) {
-          if (targetIds.has(entryId)) continue;
-          if (!sameJson(beforeState, afterStates.get(entryId))) {
-            const restored = await restoreState(before);
-            return {
-              error: {
-                code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
-                details: {entryId, reason: "unrelated custom rule changed", rolledBack: restored.ok, restoreError: restored.message}
-              }
-            };
-          }
-        }
-        const changedEntries = changedConditionalEntries(before, after);
-        for (const entryId of changedEntries) {
-          if (!targetIds.has(entryId)) {
-            const restored = await restoreState(before);
-            return {
-              error: {
-                code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
-                details: {entryId, reason: "unrelated conditional change", rolledBack: restored.ok, restoreError: restored.message}
-              }
-            };
-          }
-        }
-        if (nonConditionalChangeSignature(after) !== beforeNormal) {
+        const failPostcondition = async (details) => {
           const restored = await restoreState(before);
           return {
             error: {
               code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
-              details: {reason: "normal change appeared", rolledBack: restored.ok, restoreError: restored.message}
+              details: {...details, rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        };
+        let after;
+        let afterRevision;
+        let changes;
+        try {
+          after = f.changeStorage.getAutoSave();
+          afterRevision = await sha256(canonicalJson(after));
+          const afterTargets = targetMap(after);
+          const afterSections = sectionMap(entries, afterTargets);
+          const afterDeltas = deltaKeys(after);
+          const afterStates = customRuleEditStates(f, afterDeltas, afterSections, afterTargets);
+          const targetIds = new Set();
+          for (const item of planned) targetIds.add(String(item.entry.entryId));
+          const normalizedExpected = new Map();
+          for (const [entryId, state] of expectedStates) {
+            normalizedExpected.set(entryId, {...state, conditions: normalizeConditionList(state.conditions)});
+          }
+          for (const entryId of targetIds) {
+            const expected = normalizedExpected.get(entryId);
+            const afterState = afterStates.get(entryId);
+            const actual = afterState ? {...afterState, conditions: normalizeConditionList(afterState.conditions)} : null;
+            if (!expected || !actual || !sameJson(expected, actual)) {
+              return await failPostcondition({entryId, expected, actual});
+            }
+          }
+          changes = [];
+          for (const item of planned) {
+            const entryId = String(item.entry.entryId);
+            const beforeState = beforeStates.get(entryId);
+            const afterState = afterStates.get(entryId);
+            if (!beforeState || !afterState) return await failPostcondition({entryId, reason: "state missing"});
+            if (item.condition) {
+              const from = item.condition.occurrence ? item.condition.occurrence.value : null;
+              const afterOccurrence = item.op.op === "removeCondition"
+                ? null
+                : (afterState.conditions.filter((condition) => condition.ident === item.op.ident)[item.condition.identIndex - 1] || null);
+              const to = afterOccurrence ? afterOccurrence.value : null;
+              changes.push({entryId, property: "condition", ident: item.op.ident, identIndex: item.condition.identIndex, from, to});
+            } else {
+              let property;
+              let from;
+              let to;
+              if (item.op.op === "rename") {
+                property = "name";
+                from = beforeState.name;
+                to = afterState.name;
+              } else if (item.op.op === "setTarget") {
+                property = "target";
+                from = beforeState.targetWaypoint;
+                to = afterState.targetWaypoint;
+              } else {
+                property = "priority";
+                from = beforeState.priority;
+                to = afterState.priority;
+              }
+              changes.push({entryId, property, from, to});
+            }
+          }
+
+          for (const [entryId, beforeState] of beforeStates) {
+            if (targetIds.has(entryId)) continue;
+            if (!sameJson(beforeState, afterStates.get(entryId))) {
+              return await failPostcondition({entryId, reason: "unrelated custom rule changed"});
+            }
+          }
+          const changedEntries = changedConditionalEntries(before, after);
+          for (const entryId of changedEntries) {
+            if (!targetIds.has(entryId)) {
+              return await failPostcondition({entryId, reason: "unrelated conditional change"});
+            }
+          }
+          if (nonConditionalChangeSignature(after) !== beforeNormal) {
+            return await failPostcondition({reason: "normal change appeared"});
+          }
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
             }
           };
         }
@@ -3419,6 +3449,14 @@ export const BRIDGE_SOURCE = String.raw`
       if (f && f.changeStorage && typeof f.changeStorage.getAutoSave !== "function") {
         missing.push("gFilterBlade.changeStorage.getAutoSave");
       }
+      if (f && f.changeStorage && typeof f.changeStorage.addAndApplyChange !== "function") {
+        missing.push("gFilterBlade.changeStorage.addAndApplyChange");
+      }
+      if (typeof ConditionalChange === "undefined") missing.push("ConditionalChange");
+      if (typeof ConditionalChange !== "undefined" && typeof ConditionalChange.createChangeValue !== "function") {
+        missing.push("ConditionalChange.createChangeValue");
+      }
+      if (typeof getFilterIdentStrategy !== "function") missing.push("getFilterIdentStrategy");
       if (!f || !f.filterData) missing.push("gFilterBlade.filterData");
       if (!f || !f.downloadScreen) missing.push("gFilterBlade.downloadScreen");
       if (typeof FilterSearch === "undefined") missing.push("FilterSearch");
@@ -3471,6 +3509,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v39 = bridge;
+  window.__fbBridge_v40 = bridge;
 })();
 `;

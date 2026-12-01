@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", saveLoaded: true, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, failCustomPostcondition: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
+  window.__testState = {jumps: [], calls: [], changes: [], changeValues: [], strictness: "Semi-Strict", saveLoaded: true, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, failCustomPostcondition: false, failCustomStylePostcondition: false, throwCustomPostcondition: false, inactiveCustomRule: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
 
   function makeEntry(config) {
     const values = {
@@ -135,7 +135,7 @@
         }
         return (config.operators && config.operators[ident]) ?? "==";
       },
-      isActive_ForUser: () => config.active !== false,
+      isActive_ForUser: () => config.active !== false && !(config.entryId === "?CustomRuleB" && window.__testState.inactiveCustomRule),
       getStrictnessInfo: () => config.inactiveReason ?? "",
       isValueChanged: (ident) => ({isChanged_SaveState: JSON.stringify(values[ident]) !== JSON.stringify(initialValuesForEntry[ident])}),
       getAppearanceIdents: () => VisualEditor.indexToFilterIdentifier,
@@ -1125,6 +1125,14 @@
       countChanges: function () { return saveState.meta_json_string.changeCount || 0; },
       addAndApplyChange: async function (changeType, changeValue, entry) {
         const ident = changeValue && changeValue.identifier ? changeValue.identifier.identifier : null;
+        const identifier = changeValue && changeValue.identifier ? changeValue.identifier : {};
+        window.__testState.changeValues.push(JSON.parse(JSON.stringify(changeValue)));
+        if (ident && !["Target", "ConditionalEntryPriorityIndex", "CustomUserEntryDisplayName"].includes(ident)) {
+          const strategy = getFilterIdentStrategy(ident);
+          const expectedMode = strategy === "set" ? "change" : "normal";
+          if (identifier.mode !== expectedMode) throw new Error("WRONG_IDENTIFIER_MODE: " + ident + " " + identifier.mode);
+          if (!Number.isInteger(identifier.index) || identifier.index < 1) throw new Error("WRONG_IDENTIFIER_INDEX: " + ident);
+        }
         if (ident === "Target" && entry.parentEntryBuilder) {
           entry.parentEntryBuilder.updateCustomRuleTarget(changeValue.entryId, changeValue.newValue.waypointId);
           entry.parentEntryBuilder.integrate(changeValue.entryId);
@@ -1139,6 +1147,20 @@
         if (window.__testState.failCustomPostcondition && String(changeValue.entryId) !== "?CustomRuleB") {
           const other = customEntries.find((candidate) => String(candidate.entryId) === "?CustomRuleB");
           if (other) other.setMeta("CustomUserEntryDisplayName", "Broken B");
+        }
+        if (window.__testState.failCustomStylePostcondition) {
+          entry.setDynamicValue("SetTextColor", "rgb(9, 9, 9)");
+        }
+        if (window.__testState.throwCustomPostcondition) {
+          const original = entry.getIdentList;
+          let thrown = false;
+          entry.getIdentList = function (...args) {
+            if (!thrown) {
+              thrown = true;
+              throw new Error("postcondition boom");
+            }
+            return original.apply(this, args);
+          };
         }
       }
     },
@@ -1172,7 +1194,7 @@
     if (ident === "ShowHide" || ident === "MinimapIcon" || ident === "DisableDropSound" ||
         ident === "CustomAlertSound" || ident === "CommunitySound" || ident === "UsedEntryStyleCombi" ||
         ident.startsWith("Set") || ident.startsWith("Play")) return "set";
-    return "direct";
+    throw new Error("unknown ident: " + ident);
   };
   window.ConditionalChange = {
     createChangeValue: function (entryId, identifier, newValue) {
