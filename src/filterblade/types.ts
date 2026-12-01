@@ -141,6 +141,38 @@ export type EntryDetails = EntrySummary & {
   raw: string;
 };
 
+export type CustomRuleConditionKind = "condition" | "action" | "style" | "metadata" | "unknown";
+
+export type CustomRuleCondition = {
+  ident: string;
+  lineIndex: number;
+  identIndex: number;
+  kind: CustomRuleConditionKind;
+  operator: unknown;
+  value: unknown;
+};
+
+export type CustomRuleSummary = EntrySummary & {
+  frozen: boolean;
+  builderName: string | null;
+  tierListGroup: string | number | null;
+  targetWaypoint: string | null;
+  targetSection: string | null;
+  conditionCount: number;
+};
+
+export type CustomRuleDetails = CustomRuleSummary & {
+  revision: string;
+  conditions: CustomRuleCondition[];
+  actions: CustomRuleCondition[];
+  raw: string;
+};
+
+export type CustomRulesResult = {
+  revision: string;
+  rules: CustomRuleSummary[];
+};
+
 export type ListEntriesFilter = {
   kind?: EntryKind | "all";
   query?: string;

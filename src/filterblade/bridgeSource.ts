@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 31;
-export const BRIDGE_GLOBAL = "__fbBridge_v31";
+export const BRIDGE_VERSION = 32;
+export const BRIDGE_GLOBAL = "__fbBridge_v32";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1012,23 +1012,68 @@ export const BRIDGE_SOURCE = String.raw`
     return null;
   }
 
+  function conditionKind(name) {
+    if (name === "Target" || name === "CustomUserEntryDisplayName" || name === "ConditionalEntryPriorityIndex") {
+      return "metadata";
+    }
+    if (name === "Continue") return "action";
+    if (name === "ShowHide" || name === "MinimapIcon" || name === "DisableDropSound" ||
+        name.startsWith("Set") || name.startsWith("Play")) {
+      return "style";
+    }
+    return "condition";
+  }
+
   function entryConditions(entry) {
     const appearances = new Set(typeof entry.getAppearanceIdents === "function" ? entry.getAppearanceIdents() : []);
     const idents = typeof entry.getIdentList === "function" ? entry.getIdentList() : [];
     const counts = new Map();
     const conditions = [];
-    for (const rawIdent of idents) {
+    for (let lineIndex = 0; lineIndex < idents.length; lineIndex++) {
+      const rawIdent = idents[lineIndex];
       const name = identName(rawIdent);
       if (!name || name === "Show" || name === "Hide" || name === "ShowHide" || appearances.has(name)) continue;
       const occurrence = (counts.get(name) || 0) + 1;
       counts.set(name, occurrence);
       conditions.push({
         ident: name,
+        lineIndex,
+        identIndex: occurrence,
+        kind: conditionKind(name),
         operator: entry.get_Opera ? entry.get_Opera(name, false, occurrence) : "==",
         value: safeDynamic(entry, name, occurrence)
       });
     }
     return conditions;
+  }
+
+  function customRuleSummary(entry, order, deltas, sections, targets) {
+    const summary = entrySummary(entry, order, deltas, sections);
+    const builder = entry.parentEntryBuilder || entry.entryBuilder || null;
+    let targetWaypoint = null;
+    if (builder && typeof builder.getCurrentWaypointIDforCustomRule === "function") {
+      try {
+        targetWaypoint = builder.getCurrentWaypointIDforCustomRule(entry.entryId);
+      } catch (error) {
+        targetWaypoint = null;
+      }
+    }
+    if (targetWaypoint == null) targetWaypoint = targets.get(String(entry.entryId)) ?? null;
+    const f = app();
+    const waypoint = targetWaypoint && f && f.filterData && f.filterData.waypoints &&
+      typeof f.filterData.waypoints.getByID === "function"
+      ? f.filterData.waypoints.getByID(targetWaypoint)
+      : null;
+    const conditions = entryConditions(entry);
+    return {
+      ...summary,
+      frozen: entry.frozen === true,
+      builderName: builder && builder.name ? String(builder.name) : null,
+      tierListGroup: builder && builder.tierListGroup != null ? builder.tierListGroup : null,
+      targetWaypoint: targetWaypoint == null ? null : String(targetWaypoint),
+      targetSection: waypoint && waypoint.name != null ? String(waypoint.name) : null,
+      conditionCount: conditions.filter((condition) => condition.kind !== "style" && condition.kind !== "metadata").length
+    };
   }
 
   function entryFor(id) {
@@ -1875,6 +1920,69 @@ export const BRIDGE_SOURCE = String.raw`
       return {...summary, revision, conditions: entryConditions(entry), raw};
     },
 
+    async listCustomRules(query) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      if (!f.filterData || !Array.isArray(f.filterData.filterEntries)) {
+        return {error: {code: "CUSTOMIZER_NOT_LOADED", details: loadedState(f)}};
+      }
+      const entries = f.filterData.filterEntries;
+      const save = f.changeStorage.getAutoSave();
+      const revision = await sha256(canonicalJson(save));
+      const targets = targetMap(save);
+      const sections = sectionMap(entries, targets);
+      const deltas = deltaKeys(save);
+      const needle = query == null ? null : String(query).toLowerCase();
+      const rules = entries
+        .map((entry, order) => isCustomRule(entry) ? customRuleSummary(entry, order, deltas, sections, targets) : null)
+        .filter((rule) => rule != null)
+        .filter((rule) => needle == null ||
+          rule.name.toLowerCase().includes(needle) ||
+          rule.entryId.toLowerCase().includes(needle));
+      return {revision, rules};
+    },
+
+    async getCustomRule(entryId) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      if (!f.filterData || !Array.isArray(f.filterData.filterEntries)) {
+        return {error: {code: "CUSTOMIZER_NOT_LOADED", details: loadedState(f)}};
+      }
+      const entries = f.filterData.filterEntries;
+      const order = entries.findIndex((entry) => String(entry && entry.entryId != null ? entry.entryId : "") === String(entryId));
+      if (order < 0) return {error: {code: "CUSTOM_RULE_NOT_FOUND", details: {entryId}}};
+      const entry = entries[order];
+      if (!isCustomRule(entry)) {
+        return {
+          error: {
+            code: "CUSTOM_RULE_NOT_EDITABLE",
+            details: {entryId, kind: entryKind(entry), frozen: entry.frozen === true}
+          }
+        };
+      }
+      const save = f.changeStorage.getAutoSave();
+      const revision = await sha256(canonicalJson(save));
+      const targets = targetMap(save);
+      const sections = sectionMap(entries, targets);
+      const summary = customRuleSummary(entry, order, deltaKeys(save), sections, targets);
+      const conditions = entryConditions(entry);
+      let raw = "";
+      try {
+        raw = typeof entry.compileFullText === "function" ? entry.compileFullText(false, "filter") : "";
+      } catch (error) {
+        raw = "";
+      }
+      return {
+        revision,
+        ...summary,
+        conditions,
+        actions: conditions.filter((condition) => condition.kind === "action"),
+        raw
+      };
+    },
+
     async appearanceOptions() {
       const f = app();
       if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
@@ -2688,6 +2796,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v31 = bridge;
+  window.__fbBridge_v32 = bridge;
 })();
 `;

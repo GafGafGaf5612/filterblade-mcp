@@ -59,6 +59,60 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
         await cdp!.evaluate("window.__testState.saveLoaded = true");
       }
     });
+    await cdp!.evaluate("window.__seedTarget('?CustomRuleA', 'c4.gear')");
+
+    await t.test("lists ready custom rules and excludes templates and tiers", async () => {
+      const result = await bridge.call<any>("listCustomRules", [null]);
+      assert.match(result.revision, /^sha256:/);
+      assert.deepEqual(result.rules.map((rule: any) => rule.entryId), ["?CustomRuleA", "?CustomRuleB"]);
+      const rule = result.rules.find((candidate: any) => candidate.entryId === "?CustomRuleA");
+      assert.equal(rule.name, "Shared Name");
+      assert.equal(rule.active, true);
+      assert.equal(rule.frozen, false);
+      assert.equal(rule.priority, 6000);
+      assert.equal(rule.targetWaypoint, "c4.gear");
+      assert.equal(rule.targetSection, "Gear");
+      assert.equal(rule.builderName, "?CCustomRule");
+      assert.equal(rule.tierListGroup, 1000095);
+      assert.equal(rule.conditionCount, 3);
+      assert.equal(result.rules.some((candidate: any) => candidate.entryId === "?NameCollision"), false);
+      assert.equal(result.rules.some((candidate: any) => candidate.entryId === "?TierRuleANewTier"), false);
+      const filtered = await bridge.call<any>("listCustomRules", ["?CustomRuleB"]);
+      assert.deepEqual(filtered.rules.map((candidate: any) => candidate.entryId), ["?CustomRuleB"]);
+    });
+
+    await t.test("returns duplicate conditions with stable indexes", async () => {
+      const detail = await bridge.call<any>("getCustomRule", ["?CustomRuleA"]);
+      const mods = detail.conditions.filter((condition: any) => condition.ident === "HasExplicitMod");
+      assert.equal(mods.length, 2);
+      assert.deepEqual(mods.map((condition: any) => condition.identIndex), [1, 2]);
+      assert.deepEqual(mods.map((condition: any) => condition.lineIndex), [2, 3]);
+      assert.deepEqual(mods.map((condition: any) => condition.operator), [[">=", 2], [">=", 1]]);
+      assert.deepEqual(mods.map((condition: any) => condition.value), [["of War"], ["of Fury"]]);
+      assert.ok(detail.conditions.every((condition: any) => condition.kind === "condition"));
+      assert.ok(!detail.conditions.some((condition: any) => condition.ident === "SetTextColor"));
+      assert.equal(detail.targetWaypoint, "c4.gear");
+      assert.equal(detail.targetSection, "Gear");
+      assert.equal(detail.priority, 6000);
+      assert.equal(detail.styleCombo, "style_1");
+      assert.match(detail.raw, /# FilterBlade: Conditional Entry/);
+    });
+
+    await t.test("rejects missing, frozen, and unloaded custom rules", async () => {
+      const missing = await bridge.call<any>("getCustomRule", ["?Nope"]);
+      assert.equal(missing.error.code, "CUSTOM_RULE_NOT_FOUND");
+      const frozen = await bridge.call<any>("getCustomRule", ["?NameCollision"]);
+      assert.equal(frozen.error.code, "CUSTOM_RULE_NOT_EDITABLE");
+      await cdp!.evaluate("window.__testState.saveLoaded = false");
+      try {
+        const list = await bridge.call<any>("listCustomRules", [null]);
+        assert.equal(list.error.code, "CUSTOMIZER_NOT_LOADED");
+        const get = await bridge.call<any>("getCustomRule", ["?CustomRuleA"]);
+        assert.equal(get.error.code, "CUSTOMIZER_NOT_LOADED");
+      } finally {
+        await cdp!.evaluate("window.__testState.saveLoaded = true");
+      }
+    });
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);

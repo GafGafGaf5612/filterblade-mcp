@@ -41,6 +41,8 @@ import type {
   BtmEditResult,
   BtmListResult,
   ChangeDiff,
+  CustomRuleDetails,
+  CustomRulesResult,
   EditResult,
   EditRulesInput,
   EntryDetails,
@@ -513,6 +515,14 @@ export class FilterBladeSession {
 
   async getEntry(entryId: string | number): Promise<EntryDetails> {
     return this.entries.get(entryId);
+  }
+
+  async listCustomRules(query?: string): Promise<CustomRulesResult> {
+    return this.bridge.call<CustomRulesResult>("listCustomRules", [query ?? null]);
+  }
+
+  async getCustomRule(entryId: string | number): Promise<CustomRuleDetails> {
+    return this.bridge.call<CustomRuleDetails>("getCustomRule", [String(entryId)]);
   }
 
   async resolveEntry(name: string, kind?: EntryKind): Promise<ResolveEntryResult> {

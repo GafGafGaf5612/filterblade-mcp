@@ -257,6 +257,30 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_list_custom_rules",
+    {
+      title: "List custom rules",
+      description:
+        "Read-only list of loaded custom rules with stable entryId, name, active/frozen state, priority, target waypoint/section, builder, tier-list group, style summary, and condition count. Requires the filter to be loaded in Customize; otherwise returns CUSTOMIZER_NOT_LOADED. The result is bound to the current revision.",
+      inputSchema: {query: z.string().min(1).max(200).optional()},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.listCustomRules(args.query)),
+  );
+
+  server.registerTool(
+    "fb_get_custom_rule",
+    {
+      title: "Get custom rule",
+      description:
+        "Read-only details for one loaded custom rule by entryId: conditions with lineIndex and identIndex for duplicate idents, actions, target waypoint/section, priority, style, and raw text. Requires the filter to be loaded in Customize; otherwise returns CUSTOMIZER_NOT_LOADED.",
+      inputSchema: {entryId: entryIdInputSchema},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.getCustomRule(args.entryId)),
+  );
+
+  server.registerTool(
     "fb_resolve_entry",
     {
       title: "Resolve an entry name",

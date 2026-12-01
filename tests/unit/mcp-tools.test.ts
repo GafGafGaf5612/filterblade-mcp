@@ -12,12 +12,14 @@ const expectedTools = [
   "fb_edit_tier_list",
   "fb_export_all",
   "fb_get_entry",
+  "fb_get_custom_rule",
   "fb_get_operation",
   "fb_get_rule",
   "fb_get_btm",
   "fb_get_tier_list",
   "fb_list_appearance_options",
   "fb_list_btm",
+  "fb_list_custom_rules",
   "fb_list_entries",
   "fb_list_operations",
   "fb_list_rules",
@@ -150,6 +152,25 @@ test("fb_list_entries forwards the read filter", async () => {
       kind: "custom",
       limit: 5,
     });
+  });
+});
+
+test("fb_list_custom_rules and fb_get_custom_rule forward reads", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const listed = await client.callTool({
+      name: "fb_list_custom_rules",
+      arguments: {query: "Ring"},
+    });
+    assert.equal((listed as {isError?: boolean}).isError, undefined);
+    assert.deepEqual(calls.find((call) => call.method === "listCustomRules")?.args, ["Ring"]);
+
+    const detail = await client.callTool({
+      name: "fb_get_custom_rule",
+      arguments: {entryId: "?CustomRuleA"},
+    });
+    assert.equal((detail as {isError?: boolean}).isError, undefined);
+    assert.deepEqual(calls.find((call) => call.method === "getCustomRule")?.args, ["?CustomRuleA"]);
   });
 });
 
