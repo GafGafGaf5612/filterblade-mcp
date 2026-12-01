@@ -374,12 +374,27 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
 }
 ```
 
-## 6. Proposed Stage D: custom rules, conditions, sections, order
+## 6. Stage D: custom rules, conditions, sections, order
 
-### `fb_list_custom_rules` / `fb_get_custom_rule`
+### D1 implemented: loaded custom-rule and section reads
 
-List from `filterEntries` where `conditional === true`, including generated tier entries and
-sections. 284 real custom rules in this filter.
+- `fb_list_custom_rules` lists loaded conditional custom rules with stable `entryId`, name,
+  active/frozen state, priority, target waypoint/section, builder, tier-list group, style summary,
+  and condition count. It excludes frozen option templates, generated tier entries, sections,
+  fillers, and comments.
+- `fb_get_custom_rule` returns the effective conditions with `lineIndex` and `identIndex`, so
+  duplicate idents (for example two `ItemLevel` or `HasExplicitMod` lines) keep their own
+  operators and values. It also returns actions, target, priority, style, and raw text.
+- `fb_list_sections` lists waypoint sections and separates section comments without a waypoint as
+  `orphans`.
+- All three reads require `changeStorage.getCurrentlyLoadedSaveState()`; otherwise they return
+  `CUSTOMIZER_NOT_LOADED`. `fb_status` exposes `saveLoaded`, `customizerLoaded`,
+  `customRuleCount`, and `sectionCount`.
+- The bridge is `v33` and the server registers 34 tools. The fake-app contract covers loaded and
+  unloaded states, frozen/tier exclusion, duplicate conditions, and orphan sections. The live
+  test covers the unloaded gate; the loaded branch is run after the user loads the filter in
+  Customize.
+- Custom-rule writes, lifecycle, section edits, ordering, and tier structure remain D2-D5.
 
 ### `fb_rule_edit`
 
@@ -451,6 +466,9 @@ Return the 64 section entries and their waypoints; move a rule by `Target` and r
    - C2a BTM writes: implemented and verified live.
    - C2b tier-list writes: implemented and verified live.
 3. Stage D custom rules, conditions, sections, and ordering.
+   - D1 loaded custom-rule and section reads: implemented and contract-verified; live loaded
+     branch pending a loaded Customize.
+   - D2-D5 custom-rule writes/lifecycle, sections/ordering, tier structure: proposed.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud
    iteration 0 state after the test.
 

@@ -12,7 +12,7 @@ The agent edits the same working state you can open and tune by hand in FilterBl
 
 ## Implemented scope
 
-Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, and D1 read-only custom rules. That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes with `dryRun` and rollback, loaded custom-rule and section reads, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 34 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, and D1 read-only custom rules and sections. That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes with `dryRun` and rollback, loaded custom-rule and section reads, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 34 tools.
 
 Not implemented: D2–D5 custom-rule writes/lifecycle, section edits/ordering, and tier structure; create/delete tier is also deferred. Full catalog writes remain limited to catalog rules; custom, tier, section, filler, and comment entries are read-only until their slice. Do not claim those stages work.
 
@@ -41,7 +41,7 @@ Known limitations:
 - My Filters is explicit cloud storage; it never syncs automatically and needs a manual login.
 - BTM writes are limited to base types currently represented by the BTM tier entries; layer-only base types return `BASE_TYPE_NOT_APPLICABLE`. A target tier with no entry clusters returns `TIER_EMPTY` before writing. Catchall-tier writes are deferred and return `TIER_OUT_OF_RANGE`.
 - Tier-list writes do not create or delete tiers. A tier with multiple sortable entries requires `targetEntryId` (`TIER_TARGET_AMBIGUOUS` otherwise). `add` requires an item not already in the list; `remove` moves it to the hidden tier when one exists, and a repeated remove of a hidden item returns `BASE_TYPE_ALREADY_HIDDEN`. Without a hidden tier, `remove` deletes and unlocks it.
-- Stage D (custom rules, conditions, sections, ordering) is a separate plan.
+- Stage D is split into D1 read-only custom rules/sections (implemented) and D2-D5 writes/lifecycle/sections/ordering/tier structure (separate plans).
 
 ## Requirements
 
@@ -200,7 +200,7 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 - `STYLE_COMBO_ACTIVE` means the rule is subscribed to a style combo. Add `styleCombo: null` to the same edit to detach it before changing individual appearance properties. A non-null `styleCombo` cannot be combined with individual appearance fields (`STYLE_COMBO_CONFLICT`), and an unknown id returns `STYLE_COMBO_NOT_FOUND`.
 - `DUPLICATE_TARGET` means the batch edits the same rule twice. Combine the fields into one edit object; batches are one edit per rule.
 - `APPEARANCE_VALUE_INVALID` means a sound id, effect color, minimap size/color/shape, or other appearance value is not in the live option tables. Call `fb_list_appearance_options` and use one of its values. Control characters are rejected. `APPEARANCE_OPTIONS_UNAVAILABLE` means the page is missing a required option table; run `fb_self_test` and do not guess values.
-- `RULE_NOT_EDITABLE` means the target `entryId` is not a catalog rule; custom, tier, section, filler, and comment entries are read-only until Stage D. `RULE_MISMATCH` means `id` and `entryId` refer to different rules.
+- `RULE_NOT_EDITABLE` means the target `entryId` is not a catalog rule for `fb_edit_rules`; custom, tier, section, filler, and comment entries are not editable through the catalog path. Use `fb_list_custom_rules`/`fb_get_custom_rule` for D1 custom-rule reads. `RULE_MISMATCH` means `id` and `entryId` refer to different rules.
 - Appearance writes use the same revision, pre-snapshot, postcondition, and rollback path as colors. `null` clears an override or detaches a combo. Use `fb_list_appearance_options` for valid sound ids, effect colors, minimap values, and combo ids instead of guessing; the server validates them before applying.
 - `APP_CHANGED_UNVERIFIED` means the page fingerprint is not in the verified list. The fingerprint covers the FilterBlade app build and appearance-ident table, not the currently loaded filter, so switching filters does not invalidate it. Read-only tools still work; run `fb_self_test` before mutating.
 - `STATE_BASE_MISMATCH` means the save file belongs to another filter version. Do not pass `allowBaseMismatch` without the user's consent.

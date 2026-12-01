@@ -121,7 +121,10 @@ Tier-list writes and BTM writes are implemented. Use the read tools to choose th
 - `BASE_TYPE_NOT_IN_TIER_LIST`: a `move`, `remove`, or `lock` item is not currently in that tier list. Re-read the list before editing.
 - `BASE_TYPE_ALREADY_IN_TIER_LIST`: `add` was given an item that is already in the list. Use `move` instead.
 - `BASE_TYPE_ALREADY_HIDDEN`: `remove` was given an item already in the hidden tier. Do not repeat it; choose an explicit different operation.
-- `RULE_NOT_EDITABLE`: the `entryId` is not a catalog rule. Custom, tier, section, filler, and comment entries are read-only until Stage D.
+- `RULE_NOT_EDITABLE`: the `entryId` is not a catalog rule for `fb_edit_rules`. Custom-rule appearance is not enabled yet; use `fb_list_custom_rules`/`fb_get_custom_rule` for D1 reads. Tier, section, filler, and comment entries remain read-only until their slice.
+- `CUSTOM_RULE_NOT_FOUND`: the `entryId` is not present in the loaded custom-rule set. Re-read `fb_list_custom_rules`.
+- `CUSTOM_RULE_NOT_EDITABLE`: the target is a frozen template, tier entry, section, filler, or comment, not an editable custom rule. Re-read the custom-rule list.
+- `CUSTOMIZER_NOT_LOADED`: the saved filter is not loaded in the Customize screen. Open Customize or load the filter, confirm `fb_status.saveLoaded`/`customizerLoaded`, then retry the read. Do not auto-load.
 - `RULE_MISMATCH`: `id` and `entryId` refer to different rules. Re-read the entry and choose one target.
 - `ENTRY_NOT_FOUND`: the `entryId` does not exist in the live filter. Re-read `fb_list_entries` or `fb_resolve_entry`.
 - `EDIT_TARGET_REQUIRED` / `EDIT_EMPTY`: each edit needs `id` or `entryId`, and at least one style field or a visibility value.
