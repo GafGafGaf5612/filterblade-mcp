@@ -2,7 +2,7 @@ import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
 import {z} from "zod";
 import type {FilterBladeSession} from "../filterblade/session.js";
 import type {MyFiltersSaveInput} from "../filterblade/myfilters.js";
-import type {EditOp, ListEntriesFilter, ListRulesFilter} from "../filterblade/types.js";
+import type {CustomRuleOp, EditOp, ListEntriesFilter, ListRulesFilter} from "../filterblade/types.js";
 
 export type ToolHooks = {
   onToolStart?: () => void;
@@ -504,6 +504,68 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
           ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
           ...(args.allowInactive == null ? {} : {allowInactive: args.allowInactive}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_edit_custom_rule",
+    {
+      title: "Edit custom rule",
+      description:
+        "Edit loaded custom rules only: rename, set target section, set priority, or set/remove a condition. Requires expectedRevision from fb_status and the filter loaded in Customize. Supports dryRun. Rejects frozen templates, tier entries, sections, fillers, and comments. Condition ops are reserved until the next D2 slice.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+        dryRun: z.boolean().optional(),
+        ops: z
+          .array(
+            z.discriminatedUnion("op", [
+              z.object({
+                op: z.literal("rename"),
+                entryId: entryIdInputSchema,
+                name: z.string().min(1).max(200),
+              }),
+              z.object({
+                op: z.literal("setTarget"),
+                entryId: entryIdInputSchema,
+                waypointId: z.string().min(1),
+              }),
+              z.object({
+                op: z.literal("setPriority"),
+                entryId: entryIdInputSchema,
+                priority: z.number().int().min(0).max(1_000_000),
+              }),
+              z.object({
+                op: z.literal("setCondition"),
+                entryId: entryIdInputSchema,
+                ident: z.string().min(1),
+                operator: z
+                  .union([z.string().min(1), z.tuple([z.string().min(1), z.number().int().nonnegative()])])
+                  .optional(),
+                value: z.unknown(),
+                identIndex: z.number().int().nonnegative().optional(),
+                lineIndex: z.number().int().nonnegative().optional(),
+              }),
+              z.object({
+                op: z.literal("removeCondition"),
+                entryId: entryIdInputSchema,
+                ident: z.string().min(1),
+                identIndex: z.number().int().nonnegative().optional(),
+                lineIndex: z.number().int().nonnegative().optional(),
+              }),
+            ]),
+          )
+          .min(1),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.editCustomRule({
+          expectedRevision: args.expectedRevision,
+          ops: args.ops as CustomRuleOp[],
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
         }),
       ),
   );

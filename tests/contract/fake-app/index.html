@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", saveLoaded: true, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
+  window.__testState = {jumps: [], calls: [], changes: [], strictness: "Semi-Strict", saveLoaded: true, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, failCustomPostcondition: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
 
   function makeEntry(config) {
     const values = {
@@ -20,6 +20,12 @@
       BaseType: config.baseTypes ?? null
     };
     const initialValuesForEntry = JSON.parse(JSON.stringify(values));
+    config.metaData = config.metaData ?? {};
+    const initialMetaData = JSON.parse(JSON.stringify(config.metaData));
+    const initialPriority = config.priority ?? 0;
+    const initialConditions = JSON.parse(JSON.stringify(config.conditions ?? []));
+    const initialConditionValues = JSON.parse(JSON.stringify(config.conditionValues ?? {}));
+    const initialConditionOperators = JSON.parse(JSON.stringify(config.conditionOperators ?? {}));
     return {
       entryId: config.entryId,
       tierTagType: config.type,
@@ -35,6 +41,8 @@
       getDisplayName: () => String((config.metaData && config.metaData.CustomUserEntryDisplayName) ?? config.name ?? ""),
       getEntryId: () => config.entryId,
       getPriorityIndex: () => config.priority ?? 0,
+      setPriorityIndex: function (builder, value) { this.priorityIndex = value; config.priority = value; },
+      setMeta: function (ident, value) { config.metaData[ident] = value; },
       getDynamicValue: (ident, initial, index) => {
         if (index != null && config.conditionValues && config.conditionValues[ident]) {
           return config.conditionValues[ident][index - 1] ?? null;
@@ -42,7 +50,16 @@
         return (initial ? initialValuesForEntry[ident] : values[ident]) ?? null;
       },
       setDynamicValue: (ident, value) => { values[ident] = value; },
-      reset: () => { for (const key of Object.keys(values)) values[key] = initialValuesForEntry[key] ?? null; },
+      reset: function () {
+        for (const key of Object.keys(values)) values[key] = initialValuesForEntry[key] ?? null;
+        config.metaData = JSON.parse(JSON.stringify(initialMetaData));
+        config.priority = initialPriority;
+        config.conditions = JSON.parse(JSON.stringify(initialConditions));
+        config.conditionValues = JSON.parse(JSON.stringify(initialConditionValues));
+        config.conditionOperators = JSON.parse(JSON.stringify(initialConditionOperators));
+        this.priorityIndex = initialPriority;
+        this.metaData = config.metaData;
+      },
       getIdentList: () => {
         if (config.rawIdents) return config.rawIdents;
         const conditions = [...(config.conditions ?? [])];
@@ -93,7 +110,12 @@
       parentEntryBuilder: {
         name: "?CCustomRule",
         tierListGroup: 1000095,
-        getCurrentWaypointIDforCustomRule: () => "c4.gear"
+        targets: {"?CustomRuleA": "c4.gear"},
+        initialTargets: {"?CustomRuleA": "c4.gear"},
+        reset() { this.targets = JSON.parse(JSON.stringify(this.initialTargets)); },
+        getCurrentWaypointIDforCustomRule(entryId) { return this.targets[entryId] ?? null; },
+        updateCustomRuleTarget(entryId, waypointId) { this.targets[entryId] = waypointId; return true; },
+        integrate() { return true; }
       },
       showHide: "Show",
       textColor: ["255", "0", "0", "255"],
@@ -551,9 +573,37 @@
     saveState.meta_json_string.changeCount = group.groupChanges.length;
   }
 
+  function upsertConditionalChange(changeValue) {
+    const content = JSON.parse(saveState.saveStateContent);
+    content.changeGroups = content.changeGroups || [];
+    let group = content.changeGroups[0];
+    if (!group) {
+      group = {presetDataObj: {display_name: "UserChanges", is_preset: false, date_modified: 0, meta_json_string: {}, tags: []}, groupChanges: [], changeGroupVersion: 4};
+      content.changeGroups.push(group);
+    }
+    const identifier = changeValue.identifier || {};
+    const index = identifier.index == null ? 0 : identifier.index;
+    const change = {changeType: "conditional", changeValue: JSON.parse(JSON.stringify(changeValue))};
+    const existing = group.groupChanges.findIndex((candidate) =>
+      candidate.changeType === "conditional" &&
+      candidate.changeValue &&
+      String(candidate.changeValue.entryId) === String(changeValue.entryId) &&
+      candidate.changeValue.identifier &&
+      candidate.changeValue.identifier.identifier === identifier.identifier &&
+      (candidate.changeValue.identifier.index || 0) === index
+    );
+    if (existing >= 0) group.groupChanges[existing] = change;
+    else group.groupChanges.push(change);
+    saveState.saveStateContent = JSON.stringify(content);
+    saveState.meta_json_string.changeCount = group.groupChanges.length;
+  }
+
   function resetEntries() {
     for (const entry of entries) entry.reset();
-    for (const entry of customEntries) entry.reset();
+    for (const entry of customEntries) {
+      entry.reset();
+      if (entry.parentEntryBuilder && typeof entry.parentEntryBuilder.reset === "function") entry.parentEntryBuilder.reset();
+    }
     for (const entry of btmEntries) entry.reset();
   }
 
@@ -573,7 +623,14 @@
           ? pool.find((candidate) => String(candidate.entryId) === String(value.entryId))
           : pool.find((candidate) => candidate.getDisplayName() === name || (itemTag && candidate.tierTagType + ";" + candidate.tierTagTier === itemTag));
         if (!entry) continue;
-        if (ident === "BaseType" && value.newValue && value.newValue.logic === "change") {
+        if (ident === "Target" && value.newValue && entry.parentEntryBuilder) {
+          entry.parentEntryBuilder.updateCustomRuleTarget(value.entryId, value.newValue.waypointId);
+          entry.parentEntryBuilder.integrate(value.entryId);
+        } else if (ident === "ConditionalEntryPriorityIndex" && value.newValue) {
+          entry.setPriorityIndex(entry.parentEntryBuilder, value.newValue.newPrioIndex);
+        } else if (ident === "CustomUserEntryDisplayName" && value.newValue) {
+          entry.setMeta(ident, value.newValue.newName);
+        } else if (ident === "BaseType" && value.newValue && value.newValue.logic === "change") {
           const added = Array.isArray(value.newValue.added) ? value.newValue.added : [];
           const removed = new Set(Array.isArray(value.newValue.removed) ? value.newValue.removed : []);
           const next = (entry.getDynamicValue("BaseType") || []).filter((base) => !removed.has(base));
@@ -989,7 +1046,23 @@
         window.__testState.saveLoaded = value != null;
       },
       isCurrentlyLoadingSaveState: false,
-      countChanges: function () { return saveState.meta_json_string.changeCount || 0; }
+      countChanges: function () { return saveState.meta_json_string.changeCount || 0; },
+      addAndApplyChange: async function (changeType, changeValue, entry) {
+        const ident = changeValue && changeValue.identifier ? changeValue.identifier.identifier : null;
+        if (ident === "Target" && entry.parentEntryBuilder) {
+          entry.parentEntryBuilder.updateCustomRuleTarget(changeValue.entryId, changeValue.newValue.waypointId);
+          entry.parentEntryBuilder.integrate(changeValue.entryId);
+        } else if (ident === "ConditionalEntryPriorityIndex") {
+          entry.setPriorityIndex(entry.parentEntryBuilder, changeValue.newValue.newPrioIndex);
+        } else if (ident === "CustomUserEntryDisplayName") {
+          entry.setMeta(ident, changeValue.newValue.newName);
+        }
+        upsertConditionalChange(changeValue);
+        if (window.__testState.failCustomPostcondition && String(changeValue.entryId) !== "?CustomRuleB") {
+          const other = customEntries.find((candidate) => String(candidate.entryId) === "?CustomRuleB");
+          if (other) other.setMeta("CustomUserEntryDisplayName", "Broken B");
+        }
+      }
     },
     changeUI: {
       profileSaveStateUI: {
@@ -1013,6 +1086,11 @@
     getEntryByTagId: function (tag) { return byTag[tag] ?? null; }
   };
   window.VisualEditor = VisualEditor;
+  window.ConditionalChange = {
+    createChangeValue: function (entryId, identifier, newValue) {
+      return {version: 3, entryId, identifier, newValue};
+    }
+  };
 </script>
 </body>
 </html>

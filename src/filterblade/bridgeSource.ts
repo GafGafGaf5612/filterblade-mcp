@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 35;
-export const BRIDGE_GLOBAL = "__fbBridge_v35";
+export const BRIDGE_VERSION = 36;
+export const BRIDGE_GLOBAL = "__fbBridge_v36";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1109,6 +1109,122 @@ export const BRIDGE_SOURCE = String.raw`
     };
   }
 
+  function customRuleFor(f, entryId) {
+    if (!f || !f.filterData || !Array.isArray(f.filterData.filterEntries)) {
+      return {error: {code: "CUSTOMIZER_NOT_LOADED", details: loadedState(f)}};
+    }
+    const wanted = String(entryId);
+    const entry = f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === wanted);
+    if (!entry) return {error: {code: "CUSTOM_RULE_NOT_FOUND", details: {entryId: wanted}}};
+    if (!isCustomRule(entry)) {
+      return {
+        error: {
+          code: "CUSTOM_RULE_NOT_EDITABLE",
+          details: {entryId: wanted, kind: entryKind(entry), frozen: isFrozen(entry)}
+        }
+      };
+    }
+    return {entry};
+  }
+
+  function customRuleEditState(entry, order, deltas, sections, targets) {
+    const summary = customRuleSummary(entry, order, deltas, sections, targets);
+    return {
+      entryId: String(entry.entryId),
+      name: summary.name,
+      targetWaypoint: summary.targetWaypoint,
+      priority: summary.priority,
+      conditions: entryConditions(entry)
+    };
+  }
+
+  function customRuleEditStates(f, deltas, sections, targets) {
+    const states = new Map();
+    const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+    entries.forEach((entry, order) => {
+      if (!isCustomRule(entry)) return;
+      const state = customRuleEditState(entry, order, deltas, sections, targets);
+      states.set(state.entryId, state);
+    });
+    return states;
+  }
+
+  function sameJson(left, right) {
+    return JSON.stringify(left) === JSON.stringify(right);
+  }
+
+  function changedConditionalEntries(before, after) {
+    const beforeMap = conditionalChangeMap(before);
+    const afterMap = conditionalChangeMap(after);
+    const changed = new Set();
+    const keys = new Set([...beforeMap.keys(), ...afterMap.keys()]);
+    for (const key of keys) {
+      if (sameJson(beforeMap.get(key), afterMap.get(key))) continue;
+      const entryId = key.slice(0, key.indexOf("|"));
+      if (entryId) changed.add(entryId);
+    }
+    return changed;
+  }
+
+  function conditionalChangeMap(save) {
+    const map = new Map();
+    const content = parseContent(save);
+    for (const group of content && content.changeGroups ? content.changeGroups : []) {
+      for (const change of group.groupChanges ? group.groupChanges : []) {
+        if (change.changeType !== "conditional") continue;
+        const value = change.changeValue;
+        if (!value || value.entryId == null) continue;
+        const identifier = value.identifier || {};
+        const ident = identifier.identifier != null ? String(identifier.identifier) : "unknown";
+        const index = identifier.index == null ? 0 : Number(identifier.index);
+        map.set(String(value.entryId) + "|" + ident + "|" + index, value.newValue);
+      }
+    }
+    return map;
+  }
+
+  function nonConditionalChangeSignature(save) {
+    const content = parseContent(save);
+    const changes = [];
+    for (const group of content && content.changeGroups ? content.changeGroups : []) {
+      for (const change of group.groupChanges ? group.groupChanges : []) {
+        if (change.changeType !== "conditional") changes.push(change);
+      }
+    }
+    return JSON.stringify(changes);
+  }
+
+  function validRuleName(value) {
+    const name = typeof value === "string" ? value.trim() : "";
+    if (name.length === 0 || name.length > 200) return null;
+    if (/[\u0000-\u001f\u007f]/.test(name)) return null;
+    return name;
+  }
+
+  function validPriority(value) {
+    return Number.isInteger(value) && value >= 0 && value <= 1000000 ? value : null;
+  }
+
+  function metadataChangeValue(op) {
+    if (op.op === "rename") {
+      const name = validRuleName(op.name);
+      if (name == null) return {error: {code: "NAME_INVALID", details: {name: op.name}}};
+      return {ident: "CustomUserEntryDisplayName", newValue: {newName: name}, value: name};
+    }
+    if (op.op === "setTarget") {
+      if (typeof op.waypointId !== "string" || op.waypointId.length === 0) {
+        return {error: {code: "WAYPOINT_NOT_FOUND", details: {waypointId: op.waypointId}}};
+      }
+      return {ident: "Target", newValue: {waypointId: op.waypointId}, value: op.waypointId};
+    }
+    if (op.op === "setPriority") {
+      const priority = validPriority(op.priority);
+      if (priority == null) return {error: {code: "PRIORITY_INVALID", details: {priority: op.priority}}};
+      return {ident: "ConditionalEntryPriorityIndex", newValue: {newPrioIndex: priority}, value: priority};
+    }
+    return null;
+  }
+
   function entryFor(id) {
     const f = app();
     const item = f && f.loggedGlobals ? f.loggedGlobals.OptionBasedItems[id] : null;
@@ -1548,6 +1664,191 @@ export const BRIDGE_SOURCE = String.raw`
         };
       }
       return {data: {beforeRevision, revision: afterRevision, changes, dryRun: false, saveState: after}};
+      } finally {
+        if (opId) window.__fbOperation = {busy: false, opId};
+      }
+    },
+
+    async applyCustomRuleEdits(ops, options) {
+      const opId = options && options.opId ? String(options.opId) : null;
+      if (opId) window.__fbOperation = {busy: true, opId};
+      try {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        if (!before) return {error: {code: "STATE_INVALID", message: "no autosave"}};
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (!options || options.expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        if (!Array.isArray(ops) || ops.length === 0) return {error: {code: "OPS_REQUIRED"}};
+
+        const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+        const targets = targetMap(before);
+        const sections = sectionMap(entries, targets);
+        const deltas = deltaKeys(before);
+        const beforeStates = customRuleEditStates(f, deltas, sections, targets);
+        const planned = [];
+        const seen = new Set();
+        for (const op of ops) {
+          if (!op || typeof op !== "object" || typeof op.op !== "string") {
+            return {error: {code: "OPS_INVALID"}};
+          }
+          if (op.op !== "rename" && op.op !== "setTarget" && op.op !== "setPriority") {
+            return {error: {code: "CONDITION_EDIT_UNSUPPORTED", details: {op: op.op}}};
+          }
+          const resolved = customRuleFor(f, op.entryId);
+          if (resolved.error) return resolved;
+          const entry = resolved.entry;
+          const key = String(entry.entryId) + "|" + op.op;
+          if (seen.has(key)) return {error: {code: "DUPLICATE_TARGET", details: {entryId: String(entry.entryId), op: op.op}}};
+          seen.add(key);
+          const change = metadataChangeValue(op);
+          if (change.error) return change;
+          if (op.op === "setTarget") {
+            const waypoints = f.filterData && f.filterData.waypoints;
+            const waypoint = waypoints && typeof waypoints.getByID === "function" ? waypoints.getByID(op.waypointId) : null;
+            if (!waypoint) return {error: {code: "WAYPOINT_NOT_FOUND", details: {waypointId: op.waypointId}}};
+          }
+          planned.push({op, entry, change});
+        }
+
+        const beforeNormal = nonConditionalChangeSignature(before);
+        try {
+          for (const item of planned) {
+            const identifier = {identifier: item.change.ident, mode: "normal", index: 1, version: 3, isReal: false};
+            const changeValue = ConditionalChange.createChangeValue(
+              String(item.entry.entryId),
+              identifier,
+              item.change.newValue
+            );
+            await f.changeStorage.addAndApplyChange("conditional", changeValue, item.entry);
+          }
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+
+        const after = f.changeStorage.getAutoSave();
+        const afterRevision = await sha256(canonicalJson(after));
+        const afterTargets = targetMap(after);
+        const afterSections = sectionMap(entries, afterTargets);
+        const afterDeltas = deltaKeys(after);
+        const afterStates = customRuleEditStates(f, afterDeltas, afterSections, afterTargets);
+        const changes = [];
+        const targetIds = new Set();
+        for (const item of planned) {
+          const entryId = String(item.entry.entryId);
+          targetIds.add(entryId);
+          const beforeState = beforeStates.get(entryId);
+          const afterState = afterStates.get(entryId);
+          if (!beforeState || !afterState) {
+            const restored = await restoreState(before);
+            return {
+              error: {
+                code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+                details: {entryId, reason: "state missing", rolledBack: restored.ok, restoreError: restored.message}
+              }
+            };
+          }
+          let from;
+          let to;
+          let property;
+          let ok = false;
+          if (item.op.op === "rename") {
+            property = "name";
+            from = beforeState.name;
+            to = afterState.name;
+            ok = afterState.name === item.change.value;
+          } else if (item.op.op === "setTarget") {
+            property = "target";
+            from = beforeState.targetWaypoint;
+            to = afterState.targetWaypoint;
+            ok = afterState.targetWaypoint === item.change.value;
+          } else if (item.op.op === "setPriority") {
+            property = "priority";
+            from = beforeState.priority;
+            to = afterState.priority;
+            ok = afterState.priority === item.change.value;
+          }
+          if (!ok || !sameJson(beforeState.conditions, afterState.conditions)) {
+            const restored = await restoreState(before);
+            return {
+              error: {
+                code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+                details: {
+                  entryId,
+                  property,
+                  expected: item.change.value,
+                  actual: to,
+                  rolledBack: restored.ok,
+                  restoreError: restored.message
+                }
+              }
+            };
+          }
+          changes.push({entryId, property, from, to});
+        }
+
+        for (const [entryId, beforeState] of beforeStates) {
+          if (targetIds.has(entryId)) continue;
+          if (!sameJson(beforeState, afterStates.get(entryId))) {
+            const restored = await restoreState(before);
+            return {
+              error: {
+                code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+                details: {entryId, reason: "unrelated custom rule changed", rolledBack: restored.ok, restoreError: restored.message}
+              }
+            };
+          }
+        }
+        const changedEntries = changedConditionalEntries(before, after);
+        for (const entryId of changedEntries) {
+          if (!targetIds.has(entryId)) {
+            const restored = await restoreState(before);
+            return {
+              error: {
+                code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+                details: {entryId, reason: "unrelated conditional change", rolledBack: restored.ok, restoreError: restored.message}
+              }
+            };
+          }
+        }
+        if (nonConditionalChangeSignature(after) !== beforeNormal) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+              details: {reason: "normal change appeared", rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+
+        if (options.dryRun) {
+          const restored = await restoreState(before);
+          if (!restored.ok) {
+            return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
+          }
+          const restoredSave = f.changeStorage.getAutoSave();
+          return {
+            data: {
+              beforeRevision,
+              revision: await sha256(canonicalJson(restoredSave)),
+              changes,
+              dryRun: true,
+              saveState: restoredSave
+            }
+          };
+        }
+        return {data: {beforeRevision, revision: afterRevision, changes, dryRun: false, saveState: after}};
       } finally {
         if (opId) window.__fbOperation = {busy: false, opId};
       }
@@ -2879,6 +3180,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v35 = bridge;
+  window.__fbBridge_v36 = bridge;
 })();
 `;

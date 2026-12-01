@@ -175,6 +175,53 @@ export type CustomRuleDetails = CustomRuleSummary & {
   raw: string;
 };
 
+export type CustomRuleConditionOperator = string | [string, number];
+
+export type CustomRuleOp =
+  | {entryId: string | number; op: "rename"; name: string}
+  | {entryId: string | number; op: "setTarget"; waypointId: string}
+  | {entryId: string | number; op: "setPriority"; priority: number}
+  | {
+      entryId: string | number;
+      op: "setCondition";
+      ident: string;
+      operator?: CustomRuleConditionOperator;
+      value: unknown;
+      identIndex?: number;
+      lineIndex?: number;
+    }
+  | {
+      entryId: string | number;
+      op: "removeCondition";
+      ident: string;
+      identIndex?: number;
+      lineIndex?: number;
+    };
+
+export type CustomRuleChange = {
+  entryId: string;
+  property: "name" | "target" | "priority" | "condition";
+  ident?: string;
+  identIndex?: number;
+  from: unknown;
+  to: unknown;
+};
+
+export type CustomRuleEditInput = {
+  expectedRevision: string;
+  dryRun?: boolean;
+  idempotencyKey?: string;
+  ops: CustomRuleOp[];
+};
+
+export type CustomRuleEditResult = {
+  revision: string;
+  changes: CustomRuleChange[];
+  snapshot: string;
+  dryRun: boolean;
+  operationId: string;
+};
+
 export type CustomRulesResult = {
   revision: string;
   rules: CustomRuleSummary[];

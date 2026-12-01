@@ -41,7 +41,10 @@ import type {
   BtmEditResult,
   BtmListResult,
   ChangeDiff,
+  CustomRuleChange,
   CustomRuleDetails,
+  CustomRuleEditInput,
+  CustomRuleEditResult,
   CustomRulesResult,
   EditResult,
   EditRulesInput,
@@ -257,6 +260,13 @@ function isKnownNotApplied(error: BridgeError["error"]): boolean {
     "APPEARANCE_VALUE_INVALID",
     "APPEARANCE_OPTIONS_UNAVAILABLE",
     "FILTERBLADE_NOT_LOADED",
+    "CUSTOMIZER_NOT_LOADED",
+    "CUSTOM_RULE_NOT_FOUND",
+    "CUSTOM_RULE_NOT_EDITABLE",
+    "CONDITION_EDIT_UNSUPPORTED",
+    "WAYPOINT_NOT_FOUND",
+    "PRIORITY_INVALID",
+    "NAME_INVALID",
     "STATE_INVALID",
     "OPS_REQUIRED",
     "OPS_INVALID",
@@ -923,6 +933,127 @@ export class FilterBladeSession {
     } catch (error) {
       await this.operations.noteError(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
       throw error;
+    }
+  }
+
+  async editCustomRule(input: CustomRuleEditInput): Promise<CustomRuleEditResult> {
+    if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    if (!Array.isArray(input.ops) || input.ops.length === 0) throw new Error("OPS_REQUIRED");
+    const release = this.acquireMutation("fb_edit_custom_rule");
+    try {
+      await this.requireWritable(false, true);
+      await this.assertPageIdle();
+
+      const before = await this.getState();
+      const beforeRevision = revisionOf(before);
+      const started = await this.operations.begin({
+        tool: "fb_edit_custom_rule",
+        requestHash: revisionOf({
+          ops: input.ops,
+          dryRun: !!input.dryRun,
+        }),
+        idempotencyKey: input.idempotencyKey ?? null,
+        expectedRevision: input.expectedRevision,
+        preRevision: beforeRevision,
+      });
+      if (started.cachedResult !== undefined) {
+        return started.cachedResult as CustomRuleEditResult;
+      }
+      const opId = started.record.opId;
+
+      let pre;
+      try {
+        pre = await this.store.saveSnapshot(before, {
+          label: "pre-edit",
+          tool: "fb_edit_custom_rule",
+          parentRevision: null,
+        });
+        this.lastMutationBaseRevision = pre.revision;
+        await this.operations.attachSnapshot(opId, pre.id);
+        await this.operations.markApplying(opId);
+      } catch (error) {
+        await this.operations.fail(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+        throw error;
+      }
+
+      let raw:
+        | {data: {beforeRevision: string; revision: string; changes: CustomRuleChange[]; dryRun: boolean; saveState: unknown}}
+        | {error: {code: string; message?: string; details?: unknown}};
+      try {
+        raw = await this.bridge.call<
+          | {data: {beforeRevision: string; revision: string; changes: CustomRuleChange[]; dryRun: boolean; saveState: unknown}}
+          | {error: {code: string; message?: string; details?: unknown}}
+        >("applyCustomRuleEdits", [
+          input.ops,
+          {
+            expectedRevision: input.expectedRevision,
+            dryRun: input.dryRun ?? false,
+            opId,
+          },
+        ], 120_000);
+      } catch (error) {
+        await this.operations.markUnknown(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+        throw error;
+      }
+
+      if (isBridgeError(raw)) {
+        if (isKnownNotApplied(raw.error)) {
+          await this.operations.fail(opId, errorMessage(raw.error)).catch(() => undefined);
+        } else {
+          await this.operations.markUnknown(opId, errorMessage(raw.error)).catch(() => undefined);
+        }
+        if (raw.error.code === "STATE_CHANGED") {
+          const current = await this.getState();
+          await this.store.saveSnapshot(current, {
+            label: `human@${new Date().toISOString()}`,
+            tool: "fb_edit_custom_rule",
+            parentRevision: input.expectedRevision,
+          });
+        }
+        throw new Error(errorMessage(raw.error));
+      }
+
+      const data = raw.data;
+      let result: CustomRuleEditResult;
+      try {
+        if (input.dryRun) {
+          result = {
+            revision: data.revision,
+            changes: data.changes,
+            snapshot: pre.id,
+            dryRun: true,
+            operationId: opId,
+          };
+        } else {
+          const post = await this.store.saveSnapshot(data.saveState, {
+            label: "post-edit",
+            tool: "fb_edit_custom_rule",
+            parentRevision: pre.revision,
+          });
+          result = {
+            revision: data.revision,
+            changes: data.changes,
+            snapshot: post.id,
+            dryRun: false,
+            operationId: opId,
+          };
+        }
+        await this.operations.checkpointApplied(opId, result, result.revision);
+      } catch (error) {
+        await this.operations.markUnknown(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+        throw error;
+      }
+
+      try {
+        if (!input.dryRun) await this.store.writeCurrent(data.saveState);
+        await this.operations.complete(opId, result, result.revision);
+        return result;
+      } catch (error) {
+        await this.operations.noteError(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+        throw error;
+      }
+    } finally {
+      release();
     }
   }
 

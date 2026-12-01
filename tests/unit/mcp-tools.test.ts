@@ -8,6 +8,7 @@ import type {FilterBladeSession} from "../../src/filterblade/session.js";
 const expectedTools = [
   "fb_diff",
   "fb_edit_btm",
+  "fb_edit_custom_rule",
   "fb_edit_rules",
   "fb_edit_tier_list",
   "fb_export_all",
@@ -194,6 +195,27 @@ test("fb_list_sections returns MCP isError for bridge errors", async () => {
     const result = await client.callTool({name: "fb_list_sections", arguments: {}});
     assert.equal((result as {isError?: boolean}).isError, true);
     assert.match(firstText(result), /CUSTOMIZER_NOT_LOADED/);
+  });
+});
+
+test("fb_edit_custom_rule forwards metadata ops", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_edit_custom_rule",
+      arguments: {
+        expectedRevision: `sha256:${"a".repeat(64)}`,
+        dryRun: true,
+        ops: [{entryId: "?CustomRuleA", op: "setPriority", priority: 5000}],
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    const call = calls.find((candidate) => candidate.method === "editCustomRule");
+    assert.deepEqual(call?.args[0], {
+      expectedRevision: `sha256:${"a".repeat(64)}`,
+      dryRun: true,
+      ops: [{entryId: "?CustomRuleA", op: "setPriority", priority: 5000}],
+    });
   });
 });
 
