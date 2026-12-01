@@ -377,12 +377,54 @@ test("editor contract", {skip: !enabled}, async (t) => {
       );
     });
 
-    await t.test("rejects a non-catalog entryId", async () => {
+    await t.test("edits appearance on a custom conditional rule", async () => {
+      const before = await session.status();
+      const otherBefore = await session.getCustomRule("?CustomRuleA");
+      const result = await session.editRules({
+        expectedRevision: before.revision,
+        edits: [{entryId: "?CustomRuleB", style: {textColor: "rgb(1, 2, 3)", borderColor: "rgb(4, 5, 6)"}, visibility: "Hide"}],
+      });
+      assert.equal(result.dryRun, false);
+      assert.deepEqual(result.changes.map((change) => change.property).sort(), ["borderColor", "textColor", "visibility"]);
+      const rule = await session.getCustomRule("?CustomRuleB");
+      assert.equal(rule.style.textColor, "rgb(1, 2, 3)");
+      assert.equal(rule.style.borderColor, "rgb(4, 5, 6)");
+      assert.equal(rule.showHide, "Hide");
+      const other = await session.getCustomRule("?CustomRuleA");
+      assert.deepEqual(other.style, otherBefore.style);
+      assert.equal(other.showHide, otherBefore.showHide);
+      assert.deepEqual(other.conditions, otherBefore.conditions);
+    });
+
+    await t.test("dry runs custom appearance without changing the rule", async () => {
+      const before = await session.status();
+      const beforeRule = await session.getCustomRule("?CustomRuleB");
+      const result = await session.editRules({
+        expectedRevision: before.revision,
+        dryRun: true,
+        edits: [{entryId: "?CustomRuleB", style: {textColor: "rgb(9, 9, 9)"}}],
+      });
+      assert.equal(result.dryRun, true);
+      assert.equal((await session.status()).revision, before.revision);
+      assert.deepEqual(await session.getCustomRule("?CustomRuleB"), beforeRule);
+    });
+
+    await t.test("rejects appearance edits on frozen, tier, and section entries", async () => {
+      const current = await session.status();
+      for (const entryId of ["?NameCollision", "?TierRuleANewTier", "c4.gear"]) {
+        await assert.rejects(
+          () => session.editRules({expectedRevision: current.revision, edits: [{entryId, visibility: "Hide"}]}),
+          /RULE_NOT_EDITABLE/,
+        );
+      }
+    });
+
+    await t.test("rejects a tier entryId", async () => {
       const before = await session.status();
       await assert.rejects(
         () => session.editRules({
           expectedRevision: before.revision,
-          edits: [{entryId: "?CustomRuleA", style: {textColor: "rgb(1, 2, 3)"}}],
+          edits: [{entryId: "?TierRuleANewTier", style: {textColor: "rgb(1, 2, 3)"}}],
         }),
         /RULE_NOT_EDITABLE/,
       );

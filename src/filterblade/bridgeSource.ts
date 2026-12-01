@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 38;
-export const BRIDGE_GLOBAL = "__fbBridge_v38";
+export const BRIDGE_VERSION = 39;
+export const BRIDGE_GLOBAL = "__fbBridge_v39";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -952,11 +952,32 @@ export const BRIDGE_SOURCE = String.raw`
 
   function resolveEditTarget(f, edit) {
     const optionsMap = f && f.loggedGlobals ? f.loggedGlobals.OptionBasedItems : null;
-    if (!optionsMap || typeof FilterSearch === "undefined") {
-      return {error: {code: "FILTERBLADE_NOT_LOADED"}};
-    }
     if (edit == null || (edit.id == null && edit.entryId == null)) {
       return {error: {code: "EDIT_TARGET_REQUIRED"}};
+    }
+    const directId = edit.entryId != null ? String(edit.entryId) : null;
+    if (directId != null && f && f.filterData && Array.isArray(f.filterData.filterEntries)) {
+      const direct = f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === directId);
+      if (direct) {
+        if (edit.id != null && String(edit.id) !== directId) {
+          return {error: {code: "RULE_MISMATCH", details: {id: edit.id, entryId: directId, actualEntryId: directId}}};
+        }
+        if (isCustomRule(direct)) {
+          const names = [directId, displayNameOf(direct)].filter(Boolean);
+          return {edit, key: directId, item: null, entry: direct, tag: "", names};
+        }
+        if (entryKind(direct) !== "catalog") {
+          return {
+            error: {
+              code: "RULE_NOT_EDITABLE",
+              details: {entryId: directId, kind: entryKind(direct), frozen: isFrozen(direct)}
+            }
+          };
+        }
+      }
+    }
+    if (!optionsMap || typeof FilterSearch === "undefined") {
+      return {error: {code: "FILTERBLADE_NOT_LOADED"}};
     }
     let key = edit.id != null ? String(edit.id) : null;
     let item = key != null ? optionsMap[key] : null;
@@ -1555,9 +1576,11 @@ export const BRIDGE_SOURCE = String.raw`
         if (!value) continue;
         const ident = value.identifier && value.identifier.identifier ? value.identifier.identifier : value.identifier;
         const item = value.items && value.items[0];
-        const ruleId = item && item.utilStats
-          ? (item.utilStats.cName || (item.utilStats.itemTag && item.utilStats.itemTag.value) || "unknown")
-          : "global";
+        const ruleId = value.entryId != null
+          ? String(value.entryId)
+          : (item && item.utilStats
+              ? (item.utilStats.cName || (item.utilStats.itemTag && item.utilStats.itemTag.value) || "unknown")
+              : "global");
         map.set(ruleId + "|" + ident, value.newValue);
       }
     }
@@ -1795,7 +1818,7 @@ export const BRIDGE_SOURCE = String.raw`
       try {
         for (const {edit, item, entry, names} of planned) {
           const style = edit.style || null;
-          const ve = new VisualEditor(entry, [item], "");
+          const ve = new VisualEditor(entry, item ? [item] : [], "");
           ve.getValuesFromFilterEntry();
           if (style) {
             if (own(style, "styleCombo") && style.styleCombo != null) {
@@ -3448,6 +3471,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v38 = bridge;
+  window.__fbBridge_v39 = bridge;
 })();
 `;

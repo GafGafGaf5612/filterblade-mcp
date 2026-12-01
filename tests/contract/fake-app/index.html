@@ -621,22 +621,24 @@
     }
     const name = entry.getDisplayName();
     const item = {stats: {}, utilStats: {cName: name, source: "OptFileQuickSearch", cVers: "0.0", itemTag: entry.tierTagType + ";" + entry.tierTagTier}};
-    const change = {
-      changeType: "normal",
-      changeValue: {
-        identifier: {identifier: ident, mode: "normal", index: 1, version: 3, isReal: true},
-        newValue: value,
-        items: [item]
-      }
+    const conditional = entry.conditional === true;
+    const changeValue = {
+      identifier: {identifier: ident, mode: "normal", index: 1, version: 3, isReal: true},
+      newValue: value
     };
+    if (conditional) changeValue.entryId = entry.entryId;
+    else changeValue.items = [item];
+    const change = {changeType: conditional ? "conditional" : "normal", changeValue};
     const index = group.groupChanges.findIndex((candidate) =>
       candidate.changeValue &&
       candidate.changeValue.identifier &&
       candidate.changeValue.identifier.identifier === ident &&
-      candidate.changeValue.items &&
-      candidate.changeValue.items[0] &&
-      candidate.changeValue.items[0].utilStats &&
-      candidate.changeValue.items[0].utilStats.cName === name
+      (conditional
+        ? String(candidate.changeValue.entryId) === String(entry.entryId)
+        : candidate.changeValue.items &&
+          candidate.changeValue.items[0] &&
+          candidate.changeValue.items[0].utilStats &&
+          candidate.changeValue.items[0].utilStats.cName === name)
     );
     if (index >= 0) group.groupChanges[index] = change;
     else group.groupChanges.push(change);
@@ -702,7 +704,8 @@
         } else if (ident === "CustomUserEntryDisplayName" && value.newValue) {
           entry.setMeta(ident, value.newValue.newName);
         } else if (change.changeType === "conditional" && entry.applyConditionChange) {
-          entry.applyConditionChange(value);
+          if (VisualEditor.indexToFilterIdentifier.includes(ident)) entry.setDynamicValue(ident, value.newValue);
+          else entry.applyConditionChange(value);
         } else if (ident === "BaseType" && value.newValue && value.newValue.logic === "change") {
           const added = Array.isArray(value.newValue.added) ? value.newValue.added : [];
           const removed = new Set(Array.isArray(value.newValue.removed) ? value.newValue.removed : []);
