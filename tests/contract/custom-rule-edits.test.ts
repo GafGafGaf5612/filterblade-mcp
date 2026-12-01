@@ -274,6 +274,84 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
       assert.equal((await session.status()).revision, before.revision);
       assert.deepEqual(await session.getCustomRule("?CustomRuleB"), beforeRule);
     });
+    await t.test("updates a list condition with added and removed values", async () => {
+      const before = await session.status();
+      const result = await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "BaseType", value: ["Vile Robe", "Sleek Jacket"]}],
+      });
+      const rule = await session.getCustomRule("?CustomRuleB");
+      const base = rule.conditions.find((condition) => condition.ident === "BaseType");
+      assert.deepEqual(base?.value, ["Vile Robe", "Sleek Jacket"]);
+      assert.deepEqual(result.changes[0]?.from, ["Vile Robe"]);
+      assert.deepEqual(result.changes[0]?.to, ["Vile Robe", "Sleek Jacket"]);
+    });
+
+    await t.test("edits the second duplicate HasExplicitMod line without touching the first", async () => {
+      const before = await session.status();
+      await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "HasExplicitMod", identIndex: 2, operator: [">=", 2], value: ["of Fury", "of Rage"]}],
+      });
+      const rule = await session.getCustomRule("?CustomRuleB");
+      const mods = rule.conditions.filter((condition) => condition.ident === "HasExplicitMod");
+      assert.deepEqual(mods.map((mod) => mod.identIndex), [1, 2]);
+      assert.deepEqual(mods.map((mod) => mod.value), [["of War"], ["of Fury", "of Rage"]]);
+      assert.deepEqual(mods.map((mod) => mod.operator), [[">=", 2], [">=", 2]]);
+    });
+
+    await t.test("removes a list condition with a wildcard change", async () => {
+      const before = await session.status();
+      const beforeRule = await session.getCustomRule("?CustomRuleB");
+      await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [{entryId: "?CustomRuleB", op: "removeCondition", ident: "Class", identIndex: 1}],
+      });
+      const rule = await session.getCustomRule("?CustomRuleB");
+      assert.equal(rule.conditions.some((condition) => condition.ident === "Class"), false);
+      assert.equal(rule.conditionCount, beforeRule.conditionCount - 1);
+    });
+
+    await t.test("rejects invalid list condition values and operators", async () => {
+      const current = await session.status();
+      const cases: Array<{ops: unknown[]; error: RegExp}> = [
+        {
+          ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "BaseType", value: []}],
+          error: /CONDITION_VALUE_INVALID/,
+        },
+        {
+          ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "BaseType", value: ["Ring", "Ring"]}],
+          error: /CONDITION_VALUE_INVALID/,
+        },
+        {
+          ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "HasExplicitMod", identIndex: 2, operator: [">=", -1], value: ["of Fury"]}],
+          error: /CONDITION_OPERATOR_INVALID/,
+        },
+      ];
+      for (const item of cases) {
+        await assert.rejects(
+          () =>
+            session.editCustomRule({
+              expectedRevision: current.revision,
+              ops: item.ops as never,
+            }),
+          item.error,
+        );
+      }
+    });
+
+    await t.test("dry runs a list condition without changing the rule", async () => {
+      const before = await session.status();
+      const beforeRule = await session.getCustomRule("?CustomRuleB");
+      const result = await session.editCustomRule({
+        expectedRevision: before.revision,
+        dryRun: true,
+        ops: [{entryId: "?CustomRuleB", op: "setCondition", ident: "BaseType", value: ["Sleek Jacket"]}],
+      });
+      assert.equal(result.dryRun, true);
+      assert.equal((await session.status()).revision, before.revision);
+      assert.deepEqual(await session.getCustomRule("?CustomRuleB"), beforeRule);
+    });
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);

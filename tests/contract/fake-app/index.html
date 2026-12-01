@@ -53,6 +53,27 @@
         const positions = [];
         for (let i = 0; i < list.length; i++) if (identOf(list[i]) === ident) positions.push(i);
         const position = positions[index - 1];
+        if (newValue && newValue.logic === "change") {
+          if (newValue.isWildcard) {
+            if (position == null) return;
+            list.splice(position, 1);
+            if (config.conditionValues && config.conditionValues[ident]) config.conditionValues[ident].splice(index - 1, 1);
+            if (config.conditionOperators && config.conditionOperators[ident]) config.conditionOperators[ident].splice(index - 1, 1);
+            return;
+          }
+          if (position == null) list.push(ident);
+          config.conditionValues = config.conditionValues || {};
+          config.conditionValues[ident] = config.conditionValues[ident] || [];
+          const current = Array.isArray(config.conditionValues[ident][index - 1]) ? config.conditionValues[ident][index - 1] : [];
+          const removed = new Set(Array.isArray(newValue.removed) ? newValue.removed : []);
+          const next = current.filter((item) => !removed.has(item));
+          for (const item of newValue.added || []) if (!next.includes(item)) next.push(item);
+          config.conditionValues[ident][index - 1] = next;
+          config.conditionOperators = config.conditionOperators || {};
+          config.conditionOperators[ident] = config.conditionOperators[ident] || [];
+          config.conditionOperators[ident][index - 1] = newValue.operator;
+          return;
+        }
         const remove = newValue === false || (newValue && newValue.isWildcard);
         if (remove) {
           if (position == null) return;
@@ -184,13 +205,17 @@
       priority: 5900,
       showHide: "Hide",
       disableDropSound: true,
-      conditions: ["Class", "ItemLevel", "ItemLevel"],
+      conditions: ["Class", "BaseType", "HasExplicitMod", "HasExplicitMod", "ItemLevel", "ItemLevel"],
       conditionValues: {
         Class: [["Magic"]],
+        BaseType: [["Vile Robe"]],
+        HasExplicitMod: [["of War"], ["of Fury"]],
         ItemLevel: [80, 100]
       },
       conditionOperators: {
         Class: ["=="],
+        BaseType: ["=="],
+        HasExplicitMod: [[">=", 2], [">=", 2]],
         ItemLevel: [">=", ">="]
       },
       metaData: {CustomUserEntryDisplayName: "Shared Name"},

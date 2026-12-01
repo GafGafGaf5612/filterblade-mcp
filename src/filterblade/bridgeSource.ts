@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 37;
-export const BRIDGE_GLOBAL = "__fbBridge_v37";
+export const BRIDGE_VERSION = 38;
+export const BRIDGE_GLOBAL = "__fbBridge_v38";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1268,10 +1268,7 @@ export const BRIDGE_SOURCE = String.raw`
     }
     const strategy = conditionStrategy(op.ident);
     if (!strategy.ok) return strategy.error;
-    if (strategy.strategy === "set") {
-      return {error: {code: "CONDITION_EDIT_UNSUPPORTED", details: {ident: op.ident, strategy: strategy.strategy}}};
-    }
-    if (strategy.strategy !== "numeric" && strategy.strategy !== "bool" && strategy.strategy !== "direct") {
+    if (strategy.strategy !== "set" && strategy.strategy !== "numeric" && strategy.strategy !== "bool" && strategy.strategy !== "direct") {
       return {error: {code: "CONDITION_NOT_EDITABLE", details: {ident: op.ident, strategy: strategy.strategy}}};
     }
     const occurrences = conditionOccurrences(entry, op.ident);
@@ -1321,10 +1318,52 @@ export const BRIDGE_SOURCE = String.raw`
 
   function conditionChangeValue(entry, op, target) {
     if (op.op === "removeCondition") {
+      if (target.strategy === "set") {
+        return {identifier: {identifier: op.ident, mode: "change", index: target.identIndex, version: 3, isReal: true}, newValue: {isWildcard: true, version: 2}};
+      }
       if (target.strategy === "numeric") {
         return {identifier: {identifier: op.ident, mode: "normal", index: target.identIndex, version: 3, isReal: true}, newValue: {isWildcard: true, numericValue: null, operator: null, version: 2}};
       }
       return {identifier: {identifier: op.ident, mode: "normal", index: target.identIndex, version: 3, isReal: true}, newValue: false};
+    }
+    if (target.strategy === "set") {
+      if (!Array.isArray(op.value) || op.value.length === 0) {
+        return {error: {code: "CONDITION_VALUE_INVALID", details: {ident: op.ident, value: op.value}}};
+      }
+      const desired = [];
+      for (const item of op.value) {
+        if (typeof item !== "string") return {error: {code: "CONDITION_VALUE_INVALID", details: {ident: op.ident, value: op.value}}};
+        const text = item.trim();
+        if (text.length === 0 || /[\u0000-\u001f\u007f]/.test(text)) {
+          return {error: {code: "CONDITION_VALUE_INVALID", details: {ident: op.ident, value: item}}};
+        }
+        desired.push(text);
+      }
+      if (new Set(desired).size !== desired.length) {
+        return {error: {code: "CONDITION_VALUE_INVALID", details: {ident: op.ident, value: op.value, reason: "duplicate values"}}};
+      }
+      const operator = op.operator == null
+        ? (target.occurrence && target.occurrence.operator != null ? target.occurrence.operator : "==")
+        : op.operator;
+      const operatorOk = typeof operator === "string"
+        ? ["", "==", "!=", ">", ">=", "<", "<="].includes(operator)
+        : (Array.isArray(operator) && operator.length === 2 && validConditionOperator(operator[0]) &&
+           Number.isInteger(operator[1]) && operator[1] >= 0);
+      if (!operatorOk) {
+        return {error: {code: "CONDITION_OPERATOR_INVALID", details: {ident: op.ident, operator}}};
+      }
+      const current = entry.getDynamicValue(op.ident, false, target.identIndex);
+      const currentList = Array.isArray(current) ? current.map(String) : [];
+      const added = desired.filter((value) => !currentList.includes(value));
+      const removed = currentList.filter((value) => !desired.includes(value));
+      if (added.length === 0 && removed.length === 0 && sameJson(operator, target.occurrence ? target.occurrence.operator : "==")) {
+        return {error: {code: "NO_CHANGES", details: {ident: op.ident, identIndex: target.identIndex}}};
+      }
+      return {
+        identifier: {identifier: op.ident, mode: "change", index: target.identIndex, version: 3, isReal: true},
+        newValue: {version: 2, logic: "change", isWildcard: false, added, removed, operator},
+        expected: {operator, value: desired}
+      };
     }
     if (target.strategy === "numeric") {
       const value = Number(op.value);
@@ -1372,6 +1411,15 @@ export const BRIDGE_SOURCE = String.raw`
   }
 
   function entryConditionsSnapshotValue(op, target) {
+    if (target.expected) {
+      return {
+        ident: op.ident,
+        identIndex: target.identIndex,
+        kind: "condition",
+        operator: target.expected.operator,
+        value: target.expected.value
+      };
+    }
     if (target.strategy === "numeric") {
       return {
         ident: op.ident,
@@ -1887,7 +1935,7 @@ export const BRIDGE_SOURCE = String.raw`
             seen.add(key);
             const change = conditionChangeValue(entry, op, target);
             if (change.error) return change;
-            planned.push({op, entry, condition: {...target, identifier: change.identifier, newValue: change.newValue}});
+            planned.push({op, entry, condition: {...target, identifier: change.identifier, newValue: change.newValue, expected: change.expected}});
             continue;
           }
           const key = String(entry.entryId) + "|" + op.op;
@@ -1959,9 +2007,9 @@ export const BRIDGE_SOURCE = String.raw`
             const expected = expectedConditions(beforeState.conditions, item.op, item.condition);
             const actual = normalizeConditionList(afterState.conditions);
             ok = sameJson(expected, actual);
-            from = item.condition.occurrence ? conditionSemantic(item.condition.occurrence) : null;
+            from = item.condition.occurrence ? item.condition.occurrence.value : null;
             const afterOccurrence = afterState.conditions.filter((condition) => condition.ident === item.op.ident)[item.condition.identIndex - 1] || null;
-            to = afterOccurrence ? conditionSemantic(afterOccurrence) : null;
+            to = afterOccurrence ? afterOccurrence.value : null;
             if (!ok) {
               const restored = await restoreState(before);
               return {
@@ -3400,6 +3448,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v37 = bridge;
+  window.__fbBridge_v38 = bridge;
 })();
 `;
