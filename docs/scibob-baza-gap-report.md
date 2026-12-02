@@ -425,6 +425,24 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   branch is run after the user loads the filter in Customize.
 - Custom-rule lifecycle, section edits/ordering, and tier structure remain D3-D5.
 
+### D3 implemented: custom-rule lifecycle
+
+- `fb_edit_custom_rule` supports `add`, `clone`, and `remove` in addition to D2 edits.
+- `add` selects an `EntryBuilder` by `templateBuilderName` or a frozen `templateEntryId`, creates
+  via `builder.addAdditionalEntry(null, id)`, sets the deterministic `?D<base36(idHash)>` ID,
+  applies name/target/priority, and integrates the rule. Blank rules are not supported.
+- `clone` copies conditions, style, target, and priority through `FilterEntry.clone()`, requires a
+  new name, and returns a deterministic ID.
+- `remove` uses the builder's `elementAdder.removeTier(index)` and
+  `TierChange.removeConditionalChangesByEntryID` so conditional changes and tier membership are
+  cleaned up. Missing builder/element-adder support returns `CUSTOM_RULE_NOT_EDITABLE`.
+- Lifecycle ops are one per call; condition/style overrides after creation use the D2 edit tools.
+  The bridge is `v44` and the server registers 35 tools.
+- Contract coverage includes add from builder/template, clone, remove, duplicate IDs, deterministic
+  IDs, dry-run, and rollback. The live unloaded lifecycle gate passes; the loaded add/remove branch
+  is run after the user loads the filter in Customize.
+
+
 ## 7. Cross-cutting requirements
 
 1. **Stable ids first.** Every Stage B-D operation must key on `entryId`; names are aliases.

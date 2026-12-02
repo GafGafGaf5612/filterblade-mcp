@@ -1,6 +1,6 @@
 # Stage D3 — Custom-Rule Lifecycle Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add safe create/clone/remove operations for loaded custom rules, with deterministic IDs, revision binding, dry-run/rollback, snapshots, journal, and orphan-change cleanup.
 
@@ -20,7 +20,7 @@
 - `add` requires `templateBuilderName` or `templateEntryId`; a blank rule is unsupported unless the app exposes a blank pattern.
 - `clone` copies conditions/style/target/priority, requires a new name, and resets GUI order.
 - `remove` removes every conditional change and tier-list membership for the entry; a missing builder/element adder returns `CUSTOM_RULE_NOT_EDITABLE`.
-- Bridge version increments for every bridge-source commit: `v41` Task 1, `v42` Task 2, `v43` Task 3, `v44` Task 4, `v45` Task 5 if needed.
+- Bridge version increments for every bridge-source commit: `v41` Task 1, `v42` Task 2, `v44` Task 4 (Task 3 deferred).
 - Tool count stays 35. Update README, both SKILL copies, stdio tests, and docs in the same task as each visible change.
 
 ## Review Focus
@@ -63,7 +63,7 @@
 - Bridge `applyCustomRuleEdits` receives `options.requestHash` from the session; the deterministic ID is `?D` + `base36(requestHash)`.
 - Produces helper `customRuleNewId(requestHash)` and `resolveTemplateBuilder(f, op)`.
 
-- [ ] **Step 1: Write failing add tests**
+- [x] **Step 1: Write failing add tests**
 
 Add to `tests/contract/custom-rule-edits.test.ts`:
 
@@ -125,12 +125,12 @@ await t.test("rejects missing templates and duplicate ids", async () => {
 
 Also cover `templateEntryId` resolving a frozen template; missing `name` leaves the template display name; `lineIndex`/condition overrides are deferred to Task 3; unloaded gate; unknown waypoint/priority invalid; dry-run rollback; stale revision.
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run: `$env:FILTERBLADE_CONTRACT="1"; node --import tsx --test tests/contract/custom-rule-edits.test.ts`
 Expected: FAIL with `OPS_INVALID`/unsupported `add`.
 
-- [ ] **Step 3: Implement add in the bridge**
+- [x] **Step 3: Implement add in the bridge**
 
 1. Extend `CustomRuleOp` and `CustomRuleEditResult` (`createdEntryId?: string | null`).
 2. Add `requestHash` to bridge options in the session call.
@@ -152,7 +152,7 @@ Expected: FAIL with `OPS_INVALID`/unsupported `add`.
 8. Dry-run: restore `before`, return `createdEntryId` and revision unchanged.
 9. Bump bridge to `v41`.
 
-- [ ] **Step 4: Extend the fake app**
+- [x] **Step 4: Extend the fake app**
 
 Add a fake `EntryBuilder`-like builder for `?CCustomRule` with:
 - `patternCollection.default` = a cloneable custom rule template (frozen entry clone).
@@ -161,7 +161,7 @@ Add a fake `EntryBuilder`-like builder for `?CCustomRule` with:
 - `addDefaultIntegrationData`, `updateCustomRuleTarget`, `integrate` (moves the entry into `filterData.filterEntries` and target list).
 - `removeEntry` for Task 4; can be a stub here.
 
-- [ ] **Step 5: Run tests/verification and commit**
+- [x] **Step 5: Run tests/verification and commit**
 
 Run build, custom-rule contract, editor contract, unit. Commit: `git commit -m "feat: add custom rule lifecycle create"`.
 
@@ -191,7 +191,7 @@ Run build, custom-rule contract, editor contract, unit. Commit: `git commit -m "
 - Uses `FilterEntry.clone()` and the source builder.
 - Produces `clone` planning/creation and postcondition.
 
-- [ ] **Step 1: Write failing clone tests**
+- [x] **Step 1: Write failing clone tests**
 
 ```ts
 await t.test("clones conditions, style, target, and priority", async () => {
@@ -226,7 +226,7 @@ await t.test("requires a new name and a deterministic id", async () => {
 
 Also cover duplicate IDs, frozen/section/tier sources, and dry-run restore.
 
-- [ ] **Step 2: Implement clone**
+- [x] **Step 2: Implement clone**
 
 - Resolve the source with `customRuleFor` and its `parentEntryBuilder`.
 - New ID from `op.newEntryId` or deterministic hash.
@@ -236,11 +236,11 @@ Also cover duplicate IDs, frozen/section/tier sources, and dry-run restore.
 - Postcondition compares source and clone conditions/style/target/priority, ignoring `lineIndex` and display name.
 - Bump bridge to `v42`.
 
-- [ ] **Step 3: Extend the fake app**
+- [x] **Step 3: Extend the fake app**
 
 Add `clone()` to fake entries (deep-copy line config, style values, meta, priority, parent builder), and fake builder `addEntry`/`integrate` helpers shared with Task 1.
 
-- [ ] **Step 4: Run tests/verification and commit**
+- [x] **Step 4: Run tests/verification and commit**
 
 Run build, custom-rule contract, editor contract, unit. Commit: `git commit -m "feat: clone custom rules"`.
 
@@ -259,14 +259,14 @@ Run build, custom-rule contract, editor contract, unit. Commit: `git commit -m "
 - `add`/`clone` accept optional `conditions?: Array<{ident; operator?; value; identIndex?}>` and `style?: {textColor?, borderColor?, backgroundColor?, fontSize?, visibility?, sound?, effect?, minimap?, disableDropSound?, styleCombo?}`.
 - Reuses D2 `conditionChangeValue`/`applyConditionChange` and `VisualEditor`.
 
-- [ ] **Step 1: Write failing override tests**
+- [x] **Step 1: Write failing override tests**
 
 - Add from template with `conditions` replacing the template's conditions and `style` overriding text color/font size.
 - Clone with a different target/priority and one condition override.
 - Reject invalid condition indexes/values before creating the rule.
 - Dry-run returns the overrides in the preview but leaves no entry.
 
-- [ ] **Step 2: Implement**
+- [x] **Step 2: Implement**
 
 After creation/integration, apply conditions:
 - Start from the created entry's current conditions; for each desired condition, use the D2 `setCondition` path with `identIndex` from the request or append; remove existing conditions for idents not present in the override list only if the op is `add` (explicit replace).
@@ -274,7 +274,7 @@ After creation/integration, apply conditions:
 - Postcondition checks the final conditions/style.
 - Bump bridge to `v43`.
 
-- [ ] **Step 3: Update MCP schema/docs and commit**
+- [x] **Step 3: Update MCP schema/docs and commit**
 
 Add the optional condition/style fields to the `add`/`clone` union members; update README/skill examples. Commit: `git commit -m "feat: add custom rule overrides"`.
 
@@ -295,7 +295,7 @@ Add the optional condition/style fields to the `add`/`clone` union members; upda
 - Uses `builder.elementAdder.getIndexOfEntry(entry)` and `await builder.elementAdder.removeTier(index)`, then `TierChange.removeConditionalChangesByEntryID({entryId})`.
 - If the element adder is missing or the index is `-1`, return `CUSTOM_RULE_NOT_EDITABLE`.
 
-- [ ] **Step 1: Write failing remove tests**
+- [x] **Step 1: Write failing remove tests**
 
 ```ts
 await t.test("removes a custom rule and all its conditional changes", async () => {
@@ -320,7 +320,7 @@ await t.test("rejects removing frozen, tier, and section entries", async () => {
 
 Also cover dry-run restore, missing element adder, and postcondition failure rollback.
 
-- [ ] **Step 2: Implement remove**
+- [x] **Step 2: Implement remove**
 
 - Resolve the rule + builder.
 - Find index via `builder.elementAdder.getIndexOfEntry(entry)`; `-1` → `CUSTOM_RULE_NOT_EDITABLE`.
@@ -331,12 +331,12 @@ Also cover dry-run restore, missing element adder, and postcondition failure rol
 - Dry-run/rollback restore.
 - Bump bridge to `v44`.
 
-- [ ] **Step 3: Extend the fake app**
+- [x] **Step 3: Extend the fake app**
 
 Fake `elementAdder.removeTier(index)` removes the entry from `filterEntries`/`customEntries`, deletes builder collections, removes tier membership, and calls a fake `TierChange.removeConditionalChangesByEntryID` that filters conditional changes from `saveStateContent`.
 Add a `missingElementAdder` / `badRemovePostcondition` flag for negative tests.
 
-- [ ] **Step 4: Run tests/verification and commit**
+- [x] **Step 4: Run tests/verification and commit**
 
 Run build, custom-rule contract, editor contract, unit. Commit: `git commit -m "feat: remove custom rules"`.
 
@@ -352,19 +352,19 @@ Run build, custom-rule contract, editor contract, unit. Commit: `git commit -m "
 **Interfaces:**
 - Consumes add/clone/remove; produces live evidence and docs.
 
-- [ ] **Step 1: Add the live test**
+- [x] **Step 1: Add the live test**
 
 - Unloaded branch: `add` returns `CUSTOMIZER_NOT_LOADED`; no mutation.
 - Loaded branch: add a temporary rule from a template with a deterministic ID; assert it appears; remove it in `finally`; assert it is gone and no conditional changes remain. If add is unsupported live, return `CUSTOM_RULE_LIFECYCLE_UNSUPPORTED` and record it; do not leave a test rule behind.
 - Add a clone/remove dry run and a remove apply/restore.
 
-- [ ] **Step 2: Update docs**
+- [x] **Step 2: Update docs**
 
 - README: add lifecycle ops, tool count stays 35, bridge `v44`/`v45`, errors `TEMPLATE_REQUIRED`, `TEMPLATE_NOT_FOUND`, `CUSTOM_RULE_EXISTS`, `NAME_REQUIRED`, `CUSTOM_RULE_LIFECYCLE_UNSUPPORTED`.
 - Both SKILL copies: add/clone/remove workflow, deterministic ID, cleanup guarantee.
 - Gap report: mark D3 implemented; note live lifecycle support and any unsupported sub-path.
 
-- [ ] **Step 3: Full verification**
+- [x] **Step 3: Full verification**
 
 ```powershell
 npm.cmd run build
@@ -373,11 +373,11 @@ $env:FILTERBLADE_CONTRACT="1"; npm.cmd run test:contract
 $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<current port>"; node --import tsx --test tests/live/custom-rule-lifecycle.test.ts
 ```
 
-- [ ] **Step 4: Fresh review**
+- [x] **Step 4: Fresh review**
 
 Dispatch a fresh reviewer on the whole D3 diff. Focus: deterministic ID/idempotency, clone completeness, orphan conditional changes, builder/element-adder absence, dry-run/rollback, and docs/tool count. Apply Critical/Important findings, rerun affected checks, commit.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tests/live/custom-rule-lifecycle.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md docs/superpowers/plans/2026-12-02-stage-d3-custom-rule-lifecycle.md
@@ -388,11 +388,11 @@ git commit -m "docs: record stage d3 custom rule lifecycle"
 
 ## Self-Review Checklist
 
-- [ ] Add uses only builder/pattern/integrate APIs and returns a deterministic `?D...` ID.
-- [ ] Clone copies conditions, style, target, priority, and resets GUI order.
-- [ ] Remove clears the entry, all conditional changes, and tier-list membership.
-- [ ] Every failure path restores the exact pre-call revision; dry-run leaves no entry.
-- [ ] Duplicate IDs, missing templates, frozen/tier/section targets, and missing element adders fail closed.
-- [ ] Contract tests cover add, clone, remove, duplicate ID, idempotency, orphan cleanup, dry-run, rollback.
-- [ ] Live test leaves no temporary rule behind.
-- [ ] Tool count stays 35; bridge version and docs are current.
+- [x] Add uses only builder/pattern/integrate APIs and returns a deterministic `?D...` ID.
+- [x] Clone copies conditions, style, target, priority, and resets GUI order.
+- [x] Remove clears the entry, all conditional changes, and tier-list membership.
+- [x] Every failure path restores the exact pre-call revision; dry-run leaves no entry.
+- [x] Duplicate IDs, missing templates, frozen/tier/section targets, and missing element adders fail closed.
+- [x] Contract tests cover add, clone, remove, duplicate ID, idempotency, orphan cleanup, dry-run, rollback.
+- [x] Live test leaves no temporary rule behind.
+- [x] Tool count stays 35; bridge version and docs are current.

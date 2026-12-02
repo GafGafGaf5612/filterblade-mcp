@@ -12,9 +12,9 @@ The agent edits the same working state you can open and tune by hand in FilterBl
 
 ## Implemented scope
 
-Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, and D2 custom-rule metadata, condition, and appearance edits. That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes with `dryRun` and rollback, loaded custom-rule and section reads, custom-rule rename/target/priority and condition edits, custom-rule appearance through `fb_edit_rules`, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 35 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, and D3 custom-rule lifecycle. That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes with `dryRun` and rollback, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, custom-rule appearance through `fb_edit_rules`, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 35 tools.
 
-Not implemented: D3–D5 lifecycle/sections/tier structure; create/delete tier is also deferred. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only. Do not claim those stages work.
+Not implemented: D4–D5 section ordering and tier structure; create/delete tier is also deferred. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only. Do not claim those stages work.
 
 ## Verified live (2026-11-30)
 
@@ -149,7 +149,7 @@ The server registers 35 tools.
 | `fb_list_rules` | Search and page through catalog rules with activity and style |
 | `fb_get_rule` | Conditions, effective style, delta flag, raw entry for a catalog rule |
 | `fb_edit_rules` | Batch colors, font size, visibility, sound, effect, minimap, `DisableDropSound`, and style combo; target a catalog rule by `id`/`entryId` or an editable custom rule by `entryId`; one edit per rule; `null` clears; supports `dryRun` |
-| `fb_edit_custom_rule` | Edit loaded custom rules by `entryId`: rename, set target waypoint, set priority, or set/remove a condition (scalar and list idents, duplicate `identIndex`); supports `dryRun` |
+| `fb_edit_custom_rule` | Edit loaded custom rules by `entryId`: add from a template, clone, remove, rename, set target waypoint, set priority, or set/remove a condition (scalar and list idents, duplicate `identIndex`); supports `dryRun` |
 | `fb_diff` | Structured and text diff against the last mutation base or a snapshot |
 | `fb_save_state` | Write and verify the local checkpoint |
 | `fb_load_state` | Load a local save file with revision and base-version checks; `async: true` returns an operation id |
@@ -204,6 +204,10 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 - `RULE_NOT_EDITABLE` means the target `entryId` is not editable by `fb_edit_rules`; tier, section, filler, and comment entries are not editable. Use `fb_edit_custom_rule` for custom-rule structural edits and `fb_list_custom_rules`/`fb_get_custom_rule` for reads. `RULE_MISMATCH` means `id` and `entryId` refer to different rules.
 - `CUSTOM_RULE_NOT_FOUND` / `CUSTOM_RULE_NOT_EDITABLE`: `fb_edit_custom_rule` targets a missing entry or a frozen/tier/section/filler/comment entry. Re-read `fb_list_custom_rules`.
 - `CUSTOM_RULE_INACTIVE`: the rule is inactive at the current strictness; pass `allowInactive: true` only when the user accepts the reload risk.
+- `TEMPLATE_REQUIRED` / `TEMPLATE_NOT_FOUND`: `add` needs `templateBuilderName` or a frozen `templateEntryId` that exposes an `EntryBuilder`.
+- `CUSTOM_RULE_EXISTS`: the requested `newEntryId` already exists.
+- `NAME_REQUIRED`: `clone` requires a new display name.
+- `ADD_BATCH_UNSUPPORTED` / `CLONE_BATCH_UNSUPPORTED` / `REMOVE_BATCH_UNSUPPORTED`: lifecycle ops are one per call; combine edits in separate calls.
 - `CONDITION_INDEX_REQUIRED`: a duplicate ident needs `identIndex` (and optionally the matching `lineIndex`). `CONDITION_NOT_FOUND` / `CONDITION_INDEX_INVALID` mean the requested occurrence does not exist or its line index is stale.
 - `CONDITION_BATCH_CONFLICT`: the batch tries to remove and set the same condition line. Split it into separate calls.
 - `CONDITION_NOT_EDITABLE`: `Continue`, style idents, and metadata idents are not structural conditions.
