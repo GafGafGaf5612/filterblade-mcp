@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 40;
-export const BRIDGE_GLOBAL = "__fbBridge_v40";
+export const BRIDGE_VERSION = 41;
+export const BRIDGE_GLOBAL = "__fbBridge_v41";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1130,6 +1130,39 @@ export const BRIDGE_SOURCE = String.raw`
     };
   }
 
+  function customRuleNewId(requestHash) {
+    const text = String(requestHash || "");
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return "?D" + (hash >>> 0).toString(36);
+  }
+
+  function resolveTemplateBuilder(f, op) {
+    if (op.templateBuilderName != null) {
+      const dictionary = f && f.commandManager ? f.commandManager.entryBuilderDictionary : null;
+      const builder = dictionary ? dictionary[String(op.templateBuilderName)] : null;
+      if (!builder || typeof builder.addAdditionalEntry !== "function") {
+        return {error: {code: "TEMPLATE_NOT_FOUND", details: {templateBuilderName: op.templateBuilderName}}};
+      }
+      return {builder};
+    }
+    if (op.templateEntryId != null) {
+      const entryId = String(op.templateEntryId);
+      const entry = f && f.filterData && Array.isArray(f.filterData.filterEntries)
+        ? f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === entryId)
+        : null;
+      const builder = entry ? (entry.parentEntryBuilder || entry.entryBuilder) : null;
+      if (!entry || !isFrozen(entry) || !builder || typeof builder.addAdditionalEntry !== "function") {
+        return {error: {code: "TEMPLATE_NOT_FOUND", details: {templateEntryId: entryId}}};
+      }
+      return {builder};
+    }
+    return {error: {code: "TEMPLATE_REQUIRED"}};
+  }
+
   function customRuleFor(f, entryId) {
     if (!f || !f.filterData || !Array.isArray(f.filterData.filterEntries)) {
       return {error: {code: "CUSTOMIZER_NOT_LOADED", details: loadedState(f)}};
@@ -1692,6 +1725,111 @@ export const BRIDGE_SOURCE = String.raw`
     }
   }
 
+  async function addCustomRule(f, before, beforeRevision, op, options) {
+    const template = resolveTemplateBuilder(f, op);
+    if (template.error) return template;
+    const builder = template.builder;
+    const id = op.newEntryId != null ? String(op.newEntryId) : customRuleNewId(options.idHash || options.requestHash);
+    if (id.length === 0) return {error: {code: "NAME_INVALID", details: {entryId: id}}};
+    if (builder.entryCollection && builder.entryCollection[id] != null) {
+      return {error: {code: "CUSTOM_RULE_EXISTS", details: {entryId: id}}};
+    }
+    if (f.filterData && Array.isArray(f.filterData.filterEntries) &&
+        f.filterData.filterEntries.some((entry) => String(entry.entryId) === id)) {
+      return {error: {code: "CUSTOM_RULE_EXISTS", details: {entryId: id}}};
+    }
+    const name = op.name == null ? null : validRuleName(op.name);
+    if (op.name != null && name == null) return {error: {code: "NAME_INVALID", details: {name: op.name}}};
+    if (op.priority != null && validPriority(op.priority) == null) {
+      return {error: {code: "PRIORITY_INVALID", details: {priority: op.priority}}};
+    }
+    if (op.targetWaypoint != null) {
+      const waypoints = f.filterData && f.filterData.waypoints;
+      const waypoint = waypoints && typeof waypoints.getByID === "function" ? waypoints.getByID(op.targetWaypoint) : null;
+      if (!waypoint) return {error: {code: "WAYPOINT_NOT_FOUND", details: {waypointId: op.targetWaypoint}}};
+    }
+
+    let entry;
+    try {
+      builder.addAdditionalEntry(null, id);
+      entry = builder.getEntry
+        ? builder.getEntry(id)
+        : (builder.entryCollection ? builder.entryCollection[id] : null);
+      if (!entry) throw new Error("created entry missing from builder");
+      if (typeof entry.setMeta === "function" && name != null) {
+        entry.setMeta("CustomUserEntryDisplayName", name);
+      }
+      if (op.targetWaypoint != null && typeof builder.updateCustomRuleTarget === "function") {
+        if (!builder.updateCustomRuleTarget(id, op.targetWaypoint)) throw new Error("target update failed");
+      }
+      if (op.priority != null && typeof entry.setPriorityIndex === "function") {
+        entry.setPriorityIndex(builder, op.priority);
+      }
+      if (typeof builder.integrate === "function") builder.integrate(id);
+    } catch (error) {
+      const restored = await restoreState(before);
+      return {
+        error: {
+          code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+          message: String(error && error.message ? error.message : error),
+          details: {rolledBack: restored.ok, restoreError: restored.message}
+        }
+      };
+    }
+
+    const after = f.changeStorage.getAutoSave();
+    const afterRevision = await sha256(canonicalJson(after));
+    const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+    const order = entries.findIndex((candidate) => String(candidate.entryId) === id);
+    const created = order >= 0 ? entries[order] : null;
+    const targets = targetMap(after);
+    const sections = sectionMap(entries, targets);
+    const summary = created ? customRuleSummary(created, order, deltaKeys(after), sections, targets) : null;
+    const ok = !!created && isCustomRule(created) &&
+      (name == null || summary.name === name) &&
+      (op.targetWaypoint == null || summary.targetWaypoint === op.targetWaypoint) &&
+      (op.priority == null || summary.priority === op.priority);
+    if (!ok) {
+      const restored = await restoreState(before);
+      return {
+        error: {
+          code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+          details: {
+            entryId: id,
+            expected: {name, targetWaypoint: op.targetWaypoint ?? null, priority: op.priority ?? null},
+            actual: summary,
+            rolledBack: restored.ok,
+            restoreError: restored.message
+          }
+        }
+      };
+    }
+    const changes = [{
+      entryId: id,
+      property: "add",
+      from: null,
+      to: {name: summary.name, targetWaypoint: summary.targetWaypoint, priority: summary.priority}
+    }];
+    if (options.dryRun) {
+      const restored = await restoreState(before);
+      if (!restored.ok) {
+        return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
+      }
+      const restoredSave = f.changeStorage.getAutoSave();
+      return {
+        data: {
+          beforeRevision,
+          revision: await sha256(canonicalJson(restoredSave)),
+          changes,
+          createdEntryId: id,
+          dryRun: true,
+          saveState: restoredSave
+        }
+      };
+    }
+    return {data: {beforeRevision, revision: afterRevision, changes, createdEntryId: id, dryRun: false, saveState: after}};
+  }
+
   const bridge = {
     version: ${BRIDGE_VERSION},
 
@@ -1953,6 +2091,10 @@ export const BRIDGE_SOURCE = String.raw`
           return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
         }
         if (!Array.isArray(ops) || ops.length === 0) return {error: {code: "OPS_REQUIRED"}};
+        if (ops.some((op) => op && op.op === "add")) {
+          if (ops.length !== 1) return {error: {code: "ADD_BATCH_UNSUPPORTED"}};
+          return await addCustomRule(f, before, beforeRevision, ops[0], options);
+        }
 
         const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
         const targets = targetMap(before);
@@ -3509,6 +3651,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v40 = bridge;
+  window.__fbBridge_v41 = bridge;
 })();
 `;

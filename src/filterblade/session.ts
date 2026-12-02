@@ -264,6 +264,10 @@ function isKnownNotApplied(error: BridgeError["error"]): boolean {
     "CUSTOM_RULE_NOT_FOUND",
     "CUSTOM_RULE_NOT_EDITABLE",
     "CUSTOM_RULE_INACTIVE",
+    "TEMPLATE_REQUIRED",
+    "TEMPLATE_NOT_FOUND",
+    "CUSTOM_RULE_EXISTS",
+    "ADD_BATCH_UNSUPPORTED",
     "CONDITION_EDIT_UNSUPPORTED",
     "CONDITION_IDENT_UNKNOWN",
     "CONDITION_NOT_EDITABLE",
@@ -955,12 +959,14 @@ export class FilterBladeSession {
 
       const before = await this.getState();
       const beforeRevision = revisionOf(before);
+      const requestHash = revisionOf({
+        ops: input.ops,
+        dryRun: !!input.dryRun,
+      });
+      const idHash = revisionOf({ops: input.ops});
       const started = await this.operations.begin({
         tool: "fb_edit_custom_rule",
-        requestHash: revisionOf({
-          ops: input.ops,
-          dryRun: !!input.dryRun,
-        }),
+        requestHash,
         idempotencyKey: input.idempotencyKey ?? null,
         expectedRevision: input.expectedRevision,
         preRevision: beforeRevision,
@@ -986,11 +992,11 @@ export class FilterBladeSession {
       }
 
       let raw:
-        | {data: {beforeRevision: string; revision: string; changes: CustomRuleChange[]; dryRun: boolean; saveState: unknown}}
+        | {data: {beforeRevision: string; revision: string; changes: CustomRuleChange[]; createdEntryId?: string | null; dryRun: boolean; saveState: unknown}}
         | {error: {code: string; message?: string; details?: unknown}};
       try {
         raw = await this.bridge.call<
-          | {data: {beforeRevision: string; revision: string; changes: CustomRuleChange[]; dryRun: boolean; saveState: unknown}}
+          | {data: {beforeRevision: string; revision: string; changes: CustomRuleChange[]; createdEntryId?: string | null; dryRun: boolean; saveState: unknown}}
           | {error: {code: string; message?: string; details?: unknown}}
         >("applyCustomRuleEdits", [
           input.ops,
@@ -998,6 +1004,8 @@ export class FilterBladeSession {
             expectedRevision: input.expectedRevision,
             dryRun: input.dryRun ?? false,
             allowInactive: input.allowInactive ?? false,
+            requestHash,
+            idHash,
             opId,
           },
         ], 120_000);
@@ -1030,6 +1038,7 @@ export class FilterBladeSession {
           result = {
             revision: data.revision,
             changes: data.changes,
+            ...(data.createdEntryId == null ? {} : {createdEntryId: data.createdEntryId}),
             snapshot: pre.id,
             dryRun: true,
             operationId: opId,
@@ -1043,6 +1052,7 @@ export class FilterBladeSession {
           result = {
             revision: data.revision,
             changes: data.changes,
+            ...(data.createdEntryId == null ? {} : {createdEntryId: data.createdEntryId}),
             snapshot: post.id,
             dryRun: false,
             operationId: opId,

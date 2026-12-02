@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], changeValues: [], strictness: "Semi-Strict", saveLoaded: true, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, failCustomPostcondition: false, failCustomStylePostcondition: false, throwCustomPostcondition: false, inactiveCustomRule: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
+  window.__testState = {jumps: [], calls: [], changes: [], changeValues: [], createdEntries: [], strictness: "Semi-Strict", saveLoaded: true, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, failCustomPostcondition: false, failCustomStylePostcondition: false, throwCustomPostcondition: false, inactiveCustomRule: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
 
   function makeEntry(config) {
     const values = {
@@ -260,6 +260,66 @@
     makeEntry({entryId: "", name: "Unknown Entry", conditional: false, active: true})
   ];
   // The fake waypoints point at real entry objects, as FilterWaypoint.entry does live.
+  const customTemplateConfig = {
+    conditional: true,
+    showHide: "Show",
+    textColor: ["255", "0", "0", "255"],
+    borderColor: ["255", "0", "0", "255"],
+    conditions: ["Rarity"],
+    conditionValues: {Rarity: [["Unique"]]},
+    conditionOperators: {Rarity: ["=="]},
+    metaData: {CustomUserEntryDisplayName: "Template Rule"},
+    raw: "# FilterBlade: Conditional Entry\nShow\nRarity Unique"
+  };
+  const fakeCustomBuilder = {
+    name: "?CCustomRule",
+    tierListGroup: 1000095,
+    priorityIndex: 5000,
+    defaultTarget: "c4.gear",
+    targets: {"?CustomRuleA": "c4.gear"},
+    entryCollection: {},
+    integrationData: {},
+    accessCluster: {
+      default: {
+        entryList: [],
+        addEntry(entry) { this.entryList.push(entry); },
+        removeEntry(entryId) { this.entryList = this.entryList.filter((entry) => String(entry.entryId) !== String(entryId)); }
+      }
+    },
+    patternCollection: {default: {}},
+    addAdditionalEntry(pattern, entryId) {
+      const id = entryId != null ? String(entryId) : this.name + Math.random().toString(36).slice(2, 8);
+      const entry = makeEntry({...JSON.parse(JSON.stringify(customTemplateConfig)), entryId: id, parentEntryBuilder: this});
+      this.entryCollection[id] = entry;
+      this.addDefaultIntegrationData(id);
+      this.accessCluster.default.addEntry(entry);
+      customEntries.push(entry);
+      window.__testState.createdEntries.push(entry);
+      this.lastEntryID = id;
+      return id;
+    },
+    addDefaultIntegrationData(entryId) {
+      this.integrationData[entryId] = {integrated: false, target: this.defaultTarget};
+    },
+    updateCustomRuleTarget(entryId, waypointId) {
+      if (!this.integrationData[entryId]) return false;
+      this.integrationData[entryId].target = waypointId;
+      return true;
+    },
+    integrate(entryId) {
+      const entry = this.getEntry(entryId);
+      const index = gFilterBlade.filterData.filterEntries.findIndex((candidate) => String(candidate.entryId) === String(entryId));
+      if (index < 0) gFilterBlade.filterData.filterEntries.push(entry);
+      this.integrationData[entryId].integrated = true;
+      return true;
+    },
+    getEntry(entryId) { return this.entryCollection[entryId]; },
+    getCurrentWaypointIDforCustomRule(entryId) {
+      return this.integrationData[entryId] ? this.integrationData[entryId].target : null;
+    }
+  };
+  const nameCollisionTemplate = customEntries.find((entry) => String(entry.entryId) === "?NameCollision");
+  if (nameCollisionTemplate) nameCollisionTemplate.parentEntryBuilder = fakeCustomBuilder;
 
   const btmEntries = [
     makeEntry({entryId: "btm:R1Top", name: "Btm R1Top", type: "btm", tier: "r1top", baseTypes: ["Mageblood", "Gold Pile", "Ring", "Pyrophyte Staff"]}),
@@ -672,6 +732,19 @@
   }
 
   function resetEntries() {
+    for (const entry of window.__testState.createdEntries || []) {
+      const customIndex = customEntries.indexOf(entry);
+      if (customIndex >= 0) customEntries.splice(customIndex, 1);
+      if (window.gFilterBlade && window.gFilterBlade.filterData && Array.isArray(window.gFilterBlade.filterData.filterEntries)) {
+        const filterIndex = window.gFilterBlade.filterData.filterEntries.indexOf(entry);
+        if (filterIndex >= 0) window.gFilterBlade.filterData.filterEntries.splice(filterIndex, 1);
+      }
+      const id = String(entry.entryId);
+      if (fakeCustomBuilder.entryCollection[id]) delete fakeCustomBuilder.entryCollection[id];
+      if (fakeCustomBuilder.integrationData[id]) delete fakeCustomBuilder.integrationData[id];
+      fakeCustomBuilder.accessCluster.default.entryList = fakeCustomBuilder.accessCluster.default.entryList.filter((candidate) => candidate !== entry);
+    }
+    window.__testState.createdEntries = [];
     for (const entry of entries) entry.reset();
     for (const entry of customEntries) {
       entry.reset();
@@ -1072,6 +1145,7 @@
     loggedGlobals: {OptionFileVersion: "test-options", OptionBasedItems: options},
     commandManager: {
       entryBuilderDictionary: {
+        "?CCustomRule": fakeCustomBuilder,
         "?UniquesNewTier": {tierListGroup: 1000016},
         "?UniquesNewTiersHidden": {tierListGroup: 1000016},
         "?GoldNewTier": {tierListGroup: 1000001},

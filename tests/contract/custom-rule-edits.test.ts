@@ -523,6 +523,70 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
         /CONDITION_VALUE_INVALID/,
       );
     });
+    await t.test("dry runs adding a rule from a template with a deterministic id", async () => {
+      const before = await session.status();
+      const input = {
+        expectedRevision: before.revision,
+        dryRun: true,
+        ops: [{op: "add" as const, templateBuilderName: "?CCustomRule", name: "New A", targetWaypoint: "c4.gear", priority: 4200}],
+      };
+      const first = await session.editCustomRule(input);
+      const second = await session.editCustomRule(input);
+      assert.equal(first.dryRun, true);
+      assert.match(first.createdEntryId ?? "", /^\?D[a-z0-9]+$/);
+      assert.equal(second.createdEntryId, first.createdEntryId);
+      assert.equal((await session.status()).revision, before.revision);
+      assert.equal((await session.listCustomRules()).rules.some((rule) => rule.entryId === first.createdEntryId), false);
+    });
+
+    await t.test("adds a rule from a template and applies metadata", async () => {
+      const before = await session.status();
+      const result = await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [{op: "add", templateBuilderName: "?CCustomRule", name: "New A", targetWaypoint: "c4.gear", priority: 4200}],
+      });
+      assert.match(result.createdEntryId ?? "", /^\?D/);
+      const rule = await session.getCustomRule(result.createdEntryId!);
+      assert.equal(rule.name, "New A");
+      assert.equal(rule.targetWaypoint, "c4.gear");
+      assert.equal(rule.priority, 4200);
+      assert.equal(rule.frozen, false);
+      assert.ok(rule.conditions.length > 0);
+    });
+
+    await t.test("adds from a frozen template entry", async () => {
+      const current = await session.status();
+      const result = await session.editCustomRule({
+        expectedRevision: current.revision,
+        ops: [{op: "add", templateEntryId: "?NameCollision", name: "From Frozen"}],
+      });
+      const rule = await session.getCustomRule(result.createdEntryId!);
+      assert.equal(rule.name, "From Frozen");
+      assert.ok(rule.conditions.length > 0);
+    });
+
+    await t.test("rejects missing templates and duplicate ids", async () => {
+      const current = await session.status();
+      await assert.rejects(
+        () => session.editCustomRule({expectedRevision: current.revision, ops: [{op: "add", name: "No template"}]}),
+        /TEMPLATE_REQUIRED/,
+      );
+      await assert.rejects(
+        () => session.editCustomRule({expectedRevision: current.revision, ops: [{op: "add", templateBuilderName: "?Missing"}]}),
+        /TEMPLATE_NOT_FOUND/,
+      );
+      const created = await session.editCustomRule({
+        expectedRevision: current.revision,
+        ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?Dduplicate"}],
+      });
+      await assert.rejects(
+        () => session.editCustomRule({
+          expectedRevision: created.revision,
+          ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?Dduplicate"}],
+        }),
+        /CUSTOM_RULE_EXISTS/,
+      );
+    });
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);
