@@ -587,6 +587,47 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
         /CUSTOM_RULE_EXISTS/,
       );
     });
+    await t.test("clones conditions, style, target, and priority", async () => {
+      const source = await session.getCustomRule("?CustomRuleA");
+      const before = await session.status();
+      const result = await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [{entryId: "?CustomRuleA", op: "clone", name: "Clone A"}],
+      });
+      assert.match(result.createdEntryId ?? "", /^\?D/);
+      const clone = await session.getCustomRule(result.createdEntryId!);
+      assert.equal(clone.name, "Clone A");
+      assert.equal(clone.targetWaypoint, source.targetWaypoint);
+      assert.equal(clone.priority, source.priority);
+      assert.deepEqual(
+        clone.conditions.map((condition) => ({ident: condition.ident, identIndex: condition.identIndex, operator: condition.operator, value: condition.value})),
+        source.conditions.map((condition) => ({ident: condition.ident, identIndex: condition.identIndex, operator: condition.operator, value: condition.value})),
+      );
+      assert.deepEqual(clone.style, source.style);
+      assert.equal((await session.getCustomRule("?CustomRuleA")).name, source.name);
+    });
+
+    await t.test("requires a new name and a deterministic clone id", async () => {
+      const current = await session.status();
+      await assert.rejects(
+        () => session.editCustomRule({expectedRevision: current.revision, ops: [{entryId: "?CustomRuleA", op: "clone"}]} as never),
+        /NAME_REQUIRED/,
+      );
+      const input = {expectedRevision: current.revision, dryRun: true as const, ops: [{entryId: "?CustomRuleA" as const, op: "clone" as const, name: "Clone B"}]};
+      const first = await session.editCustomRule(input);
+      const second = await session.editCustomRule(input);
+      assert.equal(first.createdEntryId, second.createdEntryId);
+    });
+
+    await t.test("rejects cloning frozen, tier, and section entries", async () => {
+      const current = await session.status();
+      for (const entryId of ["?NameCollision", "?TierRuleANewTier", "c4.gear"]) {
+        await assert.rejects(
+          () => session.editCustomRule({expectedRevision: current.revision, ops: [{entryId, op: "clone", name: "Nope"}]}),
+          /CUSTOM_RULE_NOT_EDITABLE/,
+        );
+      }
+    });
   } finally {
     cdp?.close();
     if (pid != null) await killChrome(pid);

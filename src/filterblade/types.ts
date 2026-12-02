@@ -179,6 +179,7 @@ export type CustomRuleConditionOperator = string | [string, number];
 
 export type CustomRuleOp =
   | {entryId?: never; op: "add"; templateBuilderName?: string; templateEntryId?: string; newEntryId?: string; name?: string; targetWaypoint?: string; priority?: number}
+  | {entryId: string | number; op: "clone"; newEntryId?: string; name: string; targetWaypoint?: string; priority?: number}
   | {entryId: string | number; op: "rename"; name: string}
   | {entryId: string | number; op: "setTarget"; waypointId: string}
   | {entryId: string | number; op: "setPriority"; priority: number}
@@ -201,7 +202,7 @@ export type CustomRuleOp =
 
 export type CustomRuleChange = {
   entryId: string;
-  property: "add" | "remove" | "name" | "target" | "priority" | "condition";
+  property: "add" | "clone" | "remove" | "name" | "target" | "priority" | "condition";
   ident?: string;
   identIndex?: number;
   from: unknown;

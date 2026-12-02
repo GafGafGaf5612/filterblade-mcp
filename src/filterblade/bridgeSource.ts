@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 41;
-export const BRIDGE_GLOBAL = "__fbBridge_v41";
+export const BRIDGE_VERSION = 42;
+export const BRIDGE_GLOBAL = "__fbBridge_v42";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1830,6 +1830,136 @@ export const BRIDGE_SOURCE = String.raw`
     return {data: {beforeRevision, revision: afterRevision, changes, createdEntryId: id, dryRun: false, saveState: after}};
   }
 
+  async function cloneCustomRule(f, before, beforeRevision, op, options) {
+    const resolved = customRuleFor(f, op.entryId);
+    if (resolved.error) return resolved;
+    const source = resolved.entry;
+    const initialBuilder = source.parentEntryBuilder || source.entryBuilder;
+    const dictionary = f && f.commandManager ? f.commandManager.entryBuilderDictionary : null;
+    const builder = initialBuilder && dictionary && initialBuilder.name && dictionary[initialBuilder.name]
+      ? dictionary[initialBuilder.name]
+      : initialBuilder;
+    if (!builder || typeof source.clone !== "function") {
+      return {error: {code: "CUSTOM_RULE_NOT_EDITABLE", details: {entryId: String(source.entryId), reason: "builder or clone unavailable"}}};
+    }
+    if (op.name == null || String(op.name).trim().length === 0) return {error: {code: "NAME_REQUIRED"}};
+    const name = validRuleName(op.name);
+    if (name == null) return {error: {code: "NAME_INVALID", details: {name: op.name}}};
+    const id = op.newEntryId != null ? String(op.newEntryId) : customRuleNewId(options.idHash || options.requestHash);
+    if (builder.entryCollection && builder.entryCollection[id] != null) {
+      return {error: {code: "CUSTOM_RULE_EXISTS", details: {entryId: id}}};
+    }
+    if (f.filterData && Array.isArray(f.filterData.filterEntries) &&
+        f.filterData.filterEntries.some((entry) => String(entry.entryId) === id)) {
+      return {error: {code: "CUSTOM_RULE_EXISTS", details: {entryId: id}}};
+    }
+
+    const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+    const sourceOrder = entries.findIndex((candidate) => String(candidate.entryId) === String(source.entryId));
+    const targets = targetMap(before);
+    const sections = sectionMap(entries, targets);
+    const sourceSummary = customRuleSummary(source, sourceOrder, deltaKeys(before), sections, targets);
+    const targetWaypoint = op.targetWaypoint == null ? sourceSummary.targetWaypoint : String(op.targetWaypoint);
+    if (op.targetWaypoint != null) {
+      const waypoints = f.filterData && f.filterData.waypoints;
+      const waypoint = waypoints && typeof waypoints.getByID === "function" ? waypoints.getByID(op.targetWaypoint) : null;
+      if (!waypoint) return {error: {code: "WAYPOINT_NOT_FOUND", details: {waypointId: op.targetWaypoint}}};
+    }
+    const priority = op.priority == null ? sourceSummary.priority : op.priority;
+    if (priority != null && validPriority(priority) == null) {
+      return {error: {code: "PRIORITY_INVALID", details: {priority}}};
+    }
+
+    try {
+      const clone = source.clone();
+      if (!clone) throw new Error("clone unavailable");
+      clone.entryId = id;
+      clone.frozen = false;
+      clone.active = true;
+      clone.parentEntryBuilder = builder;
+      if (typeof clone.setMeta === "function") clone.setMeta("CustomUserEntryDisplayName", name);
+      if (builder.entryCollection) builder.entryCollection[id] = clone;
+      if (typeof builder.addDefaultIntegrationData === "function") builder.addDefaultIntegrationData(id);
+      if (targetWaypoint != null && typeof builder.updateCustomRuleTarget === "function") {
+        if (!builder.updateCustomRuleTarget(id, targetWaypoint)) throw new Error("target update failed");
+      }
+      if (priority != null && typeof clone.setPriorityIndex === "function") {
+        clone.setPriorityIndex(builder, priority);
+      } else if (priority != null) {
+        clone.priorityIndex = priority;
+      }
+      if (builder.accessCluster && builder.accessCluster.default && typeof builder.accessCluster.default.addEntry === "function") {
+        builder.accessCluster.default.addEntry(clone);
+      }
+      if (typeof builder.integrate === "function") builder.integrate(id);
+    } catch (error) {
+      const restored = await restoreState(before);
+      return {
+        error: {
+          code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+          message: String(error && error.message ? error.message : error),
+          details: {rolledBack: restored.ok, restoreError: restored.message}
+        }
+      };
+    }
+
+    const after = f.changeStorage.getAutoSave();
+    const afterRevision = await sha256(canonicalJson(after));
+    const afterEntries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+    const cloneOrder = afterEntries.findIndex((candidate) => String(candidate.entryId) === id);
+    const created = cloneOrder >= 0 ? afterEntries[cloneOrder] : null;
+    const afterTargets = targetMap(after);
+    const afterSections = sectionMap(afterEntries, afterTargets);
+    const cloneSummary = created ? customRuleSummary(created, cloneOrder, deltaKeys(after), afterSections, afterTargets) : null;
+    const semantic = (conditions) => normalizeConditionList(conditions || []);
+    const ok = !!created && isCustomRule(created) &&
+      cloneSummary.name === name &&
+      sameJson(cloneSummary.style, sourceSummary.style) &&
+      (targetWaypoint == null || cloneSummary.targetWaypoint === targetWaypoint) &&
+      (priority == null || cloneSummary.priority === priority) &&
+      sameJson(semantic(cloneSummary.conditions), semantic(sourceSummary.conditions));
+    if (!ok) {
+      const restored = await restoreState(before);
+      return {
+        error: {
+          code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+          details: {
+            entryId: id,
+            sourceEntryId: String(source.entryId),
+            expected: {name, targetWaypoint, priority, conditions: semantic(sourceSummary.conditions), style: sourceSummary.style},
+            actual: cloneSummary,
+            rolledBack: restored.ok,
+            restoreError: restored.message
+          }
+        }
+      };
+    }
+    const changes = [{
+      entryId: id,
+      property: "clone",
+      from: String(source.entryId),
+      to: id
+    }];
+    if (options.dryRun) {
+      const restored = await restoreState(before);
+      if (!restored.ok) {
+        return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
+      }
+      const restoredSave = f.changeStorage.getAutoSave();
+      return {
+        data: {
+          beforeRevision,
+          revision: await sha256(canonicalJson(restoredSave)),
+          changes,
+          createdEntryId: id,
+          dryRun: true,
+          saveState: restoredSave
+        }
+      };
+    }
+    return {data: {beforeRevision, revision: afterRevision, changes, createdEntryId: id, dryRun: false, saveState: after}};
+  }
+
   const bridge = {
     version: ${BRIDGE_VERSION},
 
@@ -2094,6 +2224,10 @@ export const BRIDGE_SOURCE = String.raw`
         if (ops.some((op) => op && op.op === "add")) {
           if (ops.length !== 1) return {error: {code: "ADD_BATCH_UNSUPPORTED"}};
           return await addCustomRule(f, before, beforeRevision, ops[0], options);
+        }
+        if (ops.some((op) => op && op.op === "clone")) {
+          if (ops.length !== 1) return {error: {code: "CLONE_BATCH_UNSUPPORTED"}};
+          return await cloneCustomRule(f, before, beforeRevision, ops[0], options);
         }
 
         const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
@@ -3651,6 +3785,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v41 = bridge;
+  window.__fbBridge_v42 = bridge;
 })();
 `;

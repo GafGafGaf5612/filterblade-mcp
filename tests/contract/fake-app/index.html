@@ -43,6 +43,33 @@
       getPriorityIndex: () => config.priority ?? 0,
       setPriorityIndex: function (builder, value) { this.priorityIndex = value; config.priority = value; },
       setMeta: function (ident, value) { config.metaData[ident] = value; },
+      clone: function () {
+        return makeEntry({
+          entryId: config.entryId,
+          name: config.name,
+          type: config.type,
+          tier: config.tier,
+          conditional: config.conditional,
+          active: config.active,
+          frozen: config.frozen,
+          textColor: values.SetTextColor,
+          borderColor: values.SetBorderColor,
+          backgroundColor: values.SetBackgroundColor,
+          fontSize: values.SetFontSize,
+          sound: values.PlayAlertSound,
+          effect: values.PlayEffect,
+          minimap: values.MinimapIcon,
+          showHide: values.ShowHide,
+          disableDropSound: values.DisableDropSound,
+          styleCombo: values.UsedEntryStyleCombi,
+          conditions: JSON.parse(JSON.stringify(config.conditions ?? [])),
+          conditionValues: JSON.parse(JSON.stringify(config.conditionValues ?? {})),
+          conditionOperators: JSON.parse(JSON.stringify(config.conditionOperators ?? {})),
+          metaData: JSON.parse(JSON.stringify(config.metaData ?? {})),
+          priority: config.priority,
+          raw: config.raw
+        });
+      },
       applyConditionChange: function (changeValue) {
         const identifier = changeValue.identifier || {};
         const ident = identifier.identifier;
@@ -310,6 +337,8 @@
       const entry = this.getEntry(entryId);
       const index = gFilterBlade.filterData.filterEntries.findIndex((candidate) => String(candidate.entryId) === String(entryId));
       if (index < 0) gFilterBlade.filterData.filterEntries.push(entry);
+      if (customEntries.indexOf(entry) < 0) customEntries.push(entry);
+      if (window.__testState.createdEntries.indexOf(entry) < 0) window.__testState.createdEntries.push(entry);
       this.integrationData[entryId].integrated = true;
       return true;
     },
