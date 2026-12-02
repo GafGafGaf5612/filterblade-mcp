@@ -1,6 +1,6 @@
 # Stage D3 — Custom-Rule Lifecycle Implementation Plan
 
-> **Status (2026-12-02): contract-only skeleton; NOT production-ready.** Fresh review found live add/clone do not persist `TierChange`/conditional changes, `integrate` disables new entries, and the element adder is not synchronized. Loaded live add/clone/remove/reload acceptance is still required. Do not merge D3 as complete.
+> **Status (2026-12-02): contract fix applied; loaded live pending.** The fix pass now writes a `TierChange`, applies name/target/priority as conditional changes, calls `checkForNewTiers`, and enables the entry. Loaded live add/clone/remove/reload acceptance is still required; do not claim D3 production-ready yet.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
@@ -22,7 +22,7 @@
 - `add` requires `templateBuilderName` or `templateEntryId`; a blank rule is unsupported unless the app exposes a blank pattern.
 - `clone` copies conditions/style/target/priority, requires a new name, and resets GUI order.
 - `remove` removes every conditional change and tier-list membership for the entry; a missing builder/element adder returns `CUSTOM_RULE_NOT_EDITABLE`.
-- Bridge version increments for every bridge-source commit: `v41` Task 1, `v42` Task 2, `v44` Task 4 (Task 3 deferred).
+- Bridge version increments for every bridge-source commit: `v41` Task 1, `v42` Task 2, `v45` Task 4 (Task 3 deferred).
 - Tool count stays 35. Update README, both SKILL copies, stdio tests, and docs in the same task as each visible change.
 
 ## Review Focus
@@ -331,7 +331,7 @@ Also cover dry-run restore, missing element adder, and postcondition failure rol
 - `changes` entry `{entryId, property: "remove", from: summary, to: null}`.
 - Postcondition: `getCustomRule(entryId)` returns `CUSTOM_RULE_NOT_FOUND`; no conditional changes for the entry; tier membership absent.
 - Dry-run/rollback restore.
-- Bump bridge to `v44`.
+- Bump bridge to `v45`.
 
 - [x] **Step 3: Extend the fake app**
 
@@ -362,7 +362,7 @@ Run build, custom-rule contract, editor contract, unit. Commit: `git commit -m "
 
 - [x] **Step 2: Update docs**
 
-- README: add lifecycle ops, tool count stays 35, bridge `v44`/`v45`, errors `TEMPLATE_REQUIRED`, `TEMPLATE_NOT_FOUND`, `CUSTOM_RULE_EXISTS`, `NAME_REQUIRED`, `CUSTOM_RULE_LIFECYCLE_UNSUPPORTED`.
+- README: add lifecycle ops, tool count stays 35, bridge `v45`/`v45`, errors `TEMPLATE_REQUIRED`, `TEMPLATE_NOT_FOUND`, `CUSTOM_RULE_EXISTS`, `NAME_REQUIRED`, `CUSTOM_RULE_LIFECYCLE_UNSUPPORTED`.
 - Both SKILL copies: add/clone/remove workflow, deterministic ID, cleanup guarantee.
 - Gap report: mark D3 implemented; note live lifecycle support and any unsupported sub-path.
 

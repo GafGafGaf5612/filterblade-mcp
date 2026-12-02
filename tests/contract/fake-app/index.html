@@ -43,6 +43,8 @@
       getPriorityIndex: () => config.priority ?? 0,
       setPriorityIndex: function (builder, value) { this.priorityIndex = value; config.priority = value; },
       setMeta: function (ident, value) { config.metaData[ident] = value; },
+      enableEntry: function () { config.active = true; this.active = true; },
+      disableEntry: function () { config.active = false; this.active = false; },
       clone: function () {
         return makeEntry({
           entryId: config.entryId,
@@ -323,6 +325,11 @@
       currentEntries: [],
       childElements: [],
       getIndexOfEntry(entry) { return this.currentEntries.indexOf(entry); },
+      async checkForNewTiers() {
+        for (const entry of fakeCustomBuilder.accessCluster.default.entryList) {
+          if (this.currentEntries.indexOf(entry) < 0) this.currentEntries.push(entry);
+        }
+      },
       async removeTier(index) {
         const entry = this.currentEntries[index];
         if (!entry) return;
@@ -342,7 +349,6 @@
       this.entryCollection[id] = entry;
       this.addDefaultIntegrationData(id);
       this.accessCluster.default.addEntry(entry);
-      this.elementAdder.currentEntries.push(entry);
       customEntries.push(entry);
       window.__testState.createdEntries.push(entry);
       this.lastEntryID = id;
@@ -364,7 +370,6 @@
       if (customEntries.indexOf(entry) < 0) customEntries.push(entry);
       if (String(entryId).startsWith("?D")) entry.__created = true;
       if (entry.__created && window.__testState.createdEntries.indexOf(entry) < 0) window.__testState.createdEntries.push(entry);
-      if (this.elementAdder.currentEntries.indexOf(entry) < 0) this.elementAdder.currentEntries.push(entry);
       this.integrationData[entryId].integrated = true;
       return true;
     },
@@ -833,6 +838,9 @@
           target: fakeCustomBuilder.initialTargets[id] || fakeCustomBuilder.defaultTarget
         };
       }
+      if (fakeCustomBuilder.elementAdder.currentEntries.indexOf(entry) < 0) {
+        fakeCustomBuilder.elementAdder.currentEntries.push(entry);
+      }
     }
     for (const entry of customEntries) {
       entry.reset();
@@ -1285,6 +1293,30 @@
       },
       isCurrentlyLoadingSaveState: false,
       countChanges: function () { return saveState.meta_json_string.changeCount || 0; },
+      addChange: function (changeType, changeValue) {
+        const content = JSON.parse(saveState.saveStateContent);
+        content.changeGroups = content.changeGroups || [];
+        let group = content.changeGroups[0];
+        if (!group) {
+          group = {presetDataObj: {display_name: "UserChanges", is_preset: false, date_modified: 0, meta_json_string: {}, tags: []}, groupChanges: [], changeGroupVersion: 4};
+          content.changeGroups.push(group);
+        }
+        group.groupChanges.push({changeType, changeValue: JSON.parse(JSON.stringify(changeValue))});
+        saveState.saveStateContent = JSON.stringify(content);
+        saveState.meta_json_string.changeCount = group.groupChanges.length;
+        return true;
+      },
+      removeChange: function (changeType, changeValue) {
+        const content = JSON.parse(saveState.saveStateContent);
+        for (const group of content.changeGroups || []) {
+          group.groupChanges = (group.groupChanges || []).filter((change) =>
+            !(change.changeType === changeType && String(change.changeValue && change.changeValue.entryId) === String(changeValue.entryId) && change.changeValue.operation === changeValue.operation)
+          );
+        }
+        saveState.saveStateContent = JSON.stringify(content);
+        saveState.meta_json_string.changeCount = (content.changeGroups || []).reduce((sum, group) => sum + (group.groupChanges ? group.groupChanges.length : 0), 0);
+        return true;
+      },
       addAndApplyChange: async function (changeType, changeValue, entry) {
         const ident = changeValue && changeValue.identifier ? changeValue.identifier.identifier : null;
         const identifier = changeValue && changeValue.identifier ? changeValue.identifier : {};

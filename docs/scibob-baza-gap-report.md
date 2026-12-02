@@ -425,15 +425,14 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   branch is run after the user loads the filter in Customize.
 - Custom-rule lifecycle, section edits/ordering, and tier structure remain D3-D5.
 
-### D3 skeleton implemented, live persistence blocked
+### D3 contract fix applied, loaded live pending
 
 - `fb_edit_custom_rule` exposes `add`, `clone`, and `remove`; contract tests cover template add,
   clone, remove, duplicate IDs, deterministic IDs, dry-run, and rollback.
-- **Do not treat D3 as production-ready.** The fresh review found that live
-  `EntryBuilder.integrate` disables a new entry, add/clone do not write `TierChange` or conditional
-  changes to change storage, and the element adder is not synchronized with `checkForNewTiers`.
-  The fake app masks these gaps. A loaded live add → read → clone → remove → reload round-trip is
-  still required; until then D3 remains a contract-only skeleton.
+- **Do not treat D3 as production-ready.** The fix pass now writes a `TierChange`, applies
+  name/target/priority as conditional changes, calls `elementAdder.checkForNewTiers`, and enables
+  the entry after integrate. A loaded live add → read → clone → remove → reload round-trip is
+  still required; until then D3 is not production-ready.
 - Condition/style overrides on add/clone are deferred; use the D2 edit tools after creation.
 
 

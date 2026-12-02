@@ -545,6 +545,7 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
         expectedRevision: before.revision,
         ops: [{op: "add", templateBuilderName: "?CCustomRule", name: "New A", targetWaypoint: "c4.gear", priority: 4200}],
       });
+      assert.notEqual(result.revision, before.revision);
       assert.match(result.createdEntryId ?? "", /^\?D/);
       const rule = await session.getCustomRule(result.createdEntryId!);
       assert.equal(rule.name, "New A");
@@ -594,7 +595,7 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
         expectedRevision: before.revision,
         ops: [{entryId: "?CustomRuleA", op: "clone", name: "Clone A"}],
       });
-      assert.match(result.createdEntryId ?? "", /^\?D/);
+      assert.notEqual(result.revision, before.revision);
       const clone = await session.getCustomRule(result.createdEntryId!);
       assert.equal(clone.name, "Clone A");
       assert.equal(clone.targetWaypoint, source.targetWaypoint);

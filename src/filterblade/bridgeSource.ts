@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 44;
-export const BRIDGE_GLOBAL = "__fbBridge_v44";
+export const BRIDGE_VERSION = 45;
+export const BRIDGE_GLOBAL = "__fbBridge_v45";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1756,16 +1756,25 @@ export const BRIDGE_SOURCE = String.raw`
         ? builder.getEntry(id)
         : (builder.entryCollection ? builder.entryCollection[id] : null);
       if (!entry) throw new Error("created entry missing from builder");
-      if (typeof entry.setMeta === "function" && name != null) {
-        entry.setMeta("CustomUserEntryDisplayName", name);
-      }
-      if (op.targetWaypoint != null && typeof builder.updateCustomRuleTarget === "function") {
-        if (!builder.updateCustomRuleTarget(id, op.targetWaypoint)) throw new Error("target update failed");
-      }
-      if (op.priority != null && typeof entry.setPriorityIndex === "function") {
-        entry.setPriorityIndex(builder, op.priority);
-      }
+      if (typeof entry.disableEntry === "function") entry.disableEntry();
       if (typeof builder.integrate === "function") builder.integrate(id);
+      const adder = builder.elementAdder;
+      if (adder && Array.isArray(adder.currentEntries) && adder.currentEntries.indexOf(entry) < 0) {
+        adder.currentEntries.push(entry);
+      }
+      if (adder && typeof adder.checkForNewTiers === "function") await adder.checkForNewTiers();
+      if (typeof TierChange !== "undefined" && f.changeStorage && typeof f.changeStorage.addChange === "function") {
+        f.changeStorage.addChange("tier", TierChange.createChangeValue(builder.name, "add", id));
+      }
+      const applyMeta = async (ident, newValue) => {
+        const identifier = {identifier: ident, mode: "normal", index: 1, version: 3, isReal: false};
+        const changeValue = ConditionalChange.createChangeValue(id, identifier, newValue);
+        await f.changeStorage.addAndApplyChange("conditional", changeValue, entry);
+      };
+      if (name != null) await applyMeta("CustomUserEntryDisplayName", {newName: name});
+      if (op.targetWaypoint != null) await applyMeta("Target", {waypointId: op.targetWaypoint});
+      if (op.priority != null) await applyMeta("ConditionalEntryPriorityIndex", {newPrioIndex: op.priority});
+      if (typeof entry.enableEntry === "function") entry.enableEntry();
     } catch (error) {
       const restored = await restoreState(before);
       return {
@@ -1877,21 +1886,32 @@ export const BRIDGE_SOURCE = String.raw`
       clone.frozen = false;
       clone.active = true;
       clone.parentEntryBuilder = builder;
-      if (typeof clone.setMeta === "function") clone.setMeta("CustomUserEntryDisplayName", name);
       if (builder.entryCollection) builder.entryCollection[id] = clone;
       if (typeof builder.addDefaultIntegrationData === "function") builder.addDefaultIntegrationData(id);
       if (targetWaypoint != null && typeof builder.updateCustomRuleTarget === "function") {
         if (!builder.updateCustomRuleTarget(id, targetWaypoint)) throw new Error("target update failed");
       }
-      if (priority != null && typeof clone.setPriorityIndex === "function") {
-        clone.setPriorityIndex(builder, priority);
-      } else if (priority != null) {
-        clone.priorityIndex = priority;
-      }
       if (builder.accessCluster && builder.accessCluster.default && typeof builder.accessCluster.default.addEntry === "function") {
         builder.accessCluster.default.addEntry(clone);
       }
       if (typeof builder.integrate === "function") builder.integrate(id);
+      const adder = builder.elementAdder;
+      if (adder && Array.isArray(adder.currentEntries) && adder.currentEntries.indexOf(clone) < 0) {
+        adder.currentEntries.push(clone);
+      }
+      if (adder && typeof adder.checkForNewTiers === "function") await adder.checkForNewTiers();
+      if (typeof TierChange !== "undefined" && f.changeStorage && typeof f.changeStorage.addChange === "function") {
+        f.changeStorage.addChange("tier", TierChange.createChangeValue(builder.name, "add", id));
+      }
+      const applyMeta = async (ident, newValue) => {
+        const identifier = {identifier: ident, mode: "normal", index: 1, version: 3, isReal: false};
+        const changeValue = ConditionalChange.createChangeValue(id, identifier, newValue);
+        await f.changeStorage.addAndApplyChange("conditional", changeValue, clone);
+      };
+      await applyMeta("CustomUserEntryDisplayName", {newName: name});
+      if (targetWaypoint != null) await applyMeta("Target", {waypointId: targetWaypoint});
+      if (priority != null) await applyMeta("ConditionalEntryPriorityIndex", {newPrioIndex: priority});
+      if (typeof clone.enableEntry === "function") clone.enableEntry();
     } catch (error) {
       const restored = await restoreState(before);
       return {
@@ -3864,6 +3884,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v44 = bridge;
+  window.__fbBridge_v45 = bridge;
 })();
 `;
