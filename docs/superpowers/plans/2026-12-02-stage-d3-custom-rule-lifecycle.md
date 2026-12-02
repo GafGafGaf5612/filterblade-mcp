@@ -1,5 +1,7 @@
 # Stage D3 — Custom-Rule Lifecycle Implementation Plan
 
+> **Status (2026-12-02): contract-only skeleton; NOT production-ready.** Fresh review found live add/clone do not persist `TierChange`/conditional changes, `integrate` disables new entries, and the element adder is not synchronized. Loaded live add/clone/remove/reload acceptance is still required. Do not merge D3 as complete.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add safe create/clone/remove operations for loaded custom rules, with deterministic IDs, revision binding, dry-run/rollback, snapshots, journal, and orphan-change cleanup.
