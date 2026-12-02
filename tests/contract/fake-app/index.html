@@ -304,6 +304,12 @@
     priorityIndex: 5000,
     defaultTarget: "c4.gear",
     targets: {"?CustomRuleA": "c4.gear"},
+    initialTargets: {"?CustomRuleA": "c4.gear"},
+    reset() {
+      for (const key of Object.keys(this.initialTargets)) {
+        if (this.integrationData[key]) this.integrationData[key].target = this.initialTargets[key];
+      }
+    },
     entryCollection: {},
     integrationData: {},
     accessCluster: {
@@ -313,13 +319,30 @@
         removeEntry(entryId) { this.entryList = this.entryList.filter((entry) => String(entry.entryId) !== String(entryId)); }
       }
     },
+    elementAdder: {
+      currentEntries: [],
+      childElements: [],
+      getIndexOfEntry(entry) { return this.currentEntries.indexOf(entry); },
+      async removeTier(index) {
+        const entry = this.currentEntries[index];
+        if (!entry) return;
+        const entryId = String(entry.entryId);
+        this.currentEntries[index] = null;
+        fakeCustomBuilder.removeEntry(entryId);
+        if (window.TierChange && typeof window.TierChange.removeConditionalChangesByEntryID === "function") {
+          window.TierChange.removeConditionalChangesByEntryID({entryId});
+        }
+      }
+    },
     patternCollection: {default: {}},
     addAdditionalEntry(pattern, entryId) {
       const id = entryId != null ? String(entryId) : this.name + Math.random().toString(36).slice(2, 8);
       const entry = makeEntry({...JSON.parse(JSON.stringify(customTemplateConfig)), entryId: id, parentEntryBuilder: this});
+      entry.__created = true;
       this.entryCollection[id] = entry;
       this.addDefaultIntegrationData(id);
       this.accessCluster.default.addEntry(entry);
+      this.elementAdder.currentEntries.push(entry);
       customEntries.push(entry);
       window.__testState.createdEntries.push(entry);
       this.lastEntryID = id;
@@ -335,12 +358,26 @@
     },
     integrate(entryId) {
       const entry = this.getEntry(entryId);
+      if (!entry) return false;
       const index = gFilterBlade.filterData.filterEntries.findIndex((candidate) => String(candidate.entryId) === String(entryId));
       if (index < 0) gFilterBlade.filterData.filterEntries.push(entry);
       if (customEntries.indexOf(entry) < 0) customEntries.push(entry);
-      if (window.__testState.createdEntries.indexOf(entry) < 0) window.__testState.createdEntries.push(entry);
+      if (String(entryId).startsWith("?D")) entry.__created = true;
+      if (entry.__created && window.__testState.createdEntries.indexOf(entry) < 0) window.__testState.createdEntries.push(entry);
+      if (this.elementAdder.currentEntries.indexOf(entry) < 0) this.elementAdder.currentEntries.push(entry);
       this.integrationData[entryId].integrated = true;
       return true;
+    },
+    removeEntry(entryId) {
+      const id = String(entryId);
+      const entry = this.entryCollection[id];
+      if (!entry) return;
+      const filterIndex = gFilterBlade.filterData.filterEntries.findIndex((candidate) => String(candidate.entryId) === id);
+      if (filterIndex >= 0) gFilterBlade.filterData.filterEntries.splice(filterIndex, 1);
+      this.accessCluster.default.removeEntry(id);
+      this.elementAdder.currentEntries = this.elementAdder.currentEntries.filter((candidate) => candidate !== entry);
+      delete this.entryCollection[id];
+      delete this.integrationData[id];
     },
     getEntry(entryId) { return this.entryCollection[entryId]; },
     getCurrentWaypointIDforCustomRule(entryId) {
@@ -349,6 +386,13 @@
   };
   const nameCollisionTemplate = customEntries.find((entry) => String(entry.entryId) === "?NameCollision");
   if (nameCollisionTemplate) nameCollisionTemplate.parentEntryBuilder = fakeCustomBuilder;
+  const customRuleAEntry = customEntries.find((entry) => String(entry.entryId) === "?CustomRuleA");
+  if (customRuleAEntry) {
+    customRuleAEntry.parentEntryBuilder = fakeCustomBuilder;
+    fakeCustomBuilder.entryCollection["?CustomRuleA"] = customRuleAEntry;
+    fakeCustomBuilder.integrationData["?CustomRuleA"] = {integrated: true, target: "c4.gear"};
+    fakeCustomBuilder.elementAdder.currentEntries.push(customRuleAEntry);
+  }
 
   const btmEntries = [
     makeEntry({entryId: "btm:R1Top", name: "Btm R1Top", type: "btm", tier: "r1top", baseTypes: ["Mageblood", "Gold Pile", "Ring", "Pyrophyte Staff"]}),
@@ -774,7 +818,22 @@
       fakeCustomBuilder.accessCluster.default.entryList = fakeCustomBuilder.accessCluster.default.entryList.filter((candidate) => candidate !== entry);
     }
     window.__testState.createdEntries = [];
+    fakeCustomBuilder.reset();
     for (const entry of entries) entry.reset();
+    for (const entry of customEntries) {
+      if (window.gFilterBlade && window.gFilterBlade.filterData && Array.isArray(window.gFilterBlade.filterData.filterEntries) &&
+          window.gFilterBlade.filterData.filterEntries.indexOf(entry) < 0) {
+        window.gFilterBlade.filterData.filterEntries.push(entry);
+      }
+      const id = String(entry.entryId);
+      fakeCustomBuilder.entryCollection[id] = entry;
+      if (!fakeCustomBuilder.integrationData[id]) {
+        fakeCustomBuilder.integrationData[id] = {
+          integrated: true,
+          target: fakeCustomBuilder.initialTargets[id] || fakeCustomBuilder.defaultTarget
+        };
+      }
+    }
     for (const entry of customEntries) {
       entry.reset();
       if (entry.parentEntryBuilder && typeof entry.parentEntryBuilder.reset === "function") entry.parentEntryBuilder.reset();
@@ -1302,6 +1361,28 @@
   window.ConditionalChange = {
     createChangeValue: function (entryId, identifier, newValue) {
       return {version: 3, entryId, identifier, newValue};
+    }
+  };
+  window.TierChange = {
+    createChangeValue: function (entryBuilderName, operation, entryId) {
+      return {entryBuilderName, operation, entryId, version: 4};
+    },
+    removeConditionalChangesByEntryID: function (value) {
+      const entryId = String(value && value.entryId != null ? value.entryId : value);
+      const content = JSON.parse(saveState.saveStateContent);
+      let removed = 0;
+      for (const group of content.changeGroups || []) {
+        const before = group.groupChanges || [];
+        group.groupChanges = before.filter((change) => {
+          const keep = !(change.changeType === "conditional" && change.changeValue && String(change.changeValue.entryId) === entryId);
+          if (!keep) removed++;
+          return keep;
+        });
+      }
+      if (removed > 0) {
+        saveState.saveStateContent = JSON.stringify(content);
+        saveState.meta_json_string.changeCount = (content.changeGroups || []).reduce((sum, group) => sum + (group.groupChanges ? group.groupChanges.length : 0), 0);
+      }
     }
   };
 </script>

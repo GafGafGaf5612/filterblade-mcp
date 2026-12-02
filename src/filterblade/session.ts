@@ -282,7 +282,7 @@ function isKnownNotApplied(error: BridgeError["error"]): boolean {
     "PRIORITY_INVALID",
     "NAME_INVALID",
     "NAME_REQUIRED",
-    "CLONE_BATCH_UNSUPPORTED",
+    "REMOVE_BATCH_UNSUPPORTED",
     "STATE_INVALID",
     "OPS_REQUIRED",
     "OPS_INVALID",

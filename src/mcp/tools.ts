@@ -513,7 +513,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Edit custom rule",
       description:
-        "Edit loaded custom rules only: add from a template, clone an existing rule, rename, set target section, set priority, or set/remove a condition. Requires expectedRevision from fb_status and the filter loaded in Customize. Supports dryRun. Rejects frozen templates, tier entries, sections, fillers, and comments. Duplicate idents use identIndex.",
+        "Edit loaded custom rules only: add from a template, clone an existing rule, remove a rule, rename, set target section, set priority, or set/remove a condition. Requires expectedRevision from fb_status and the filter loaded in Customize. Supports dryRun. Rejects frozen templates, tier entries, sections, fillers, and comments. Duplicate idents use identIndex.",
       inputSchema: {
         expectedRevision: z.string().min(1),
         idempotencyKey: z.string().min(1).max(200).optional(),
@@ -538,6 +538,10 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
                 name: z.string().min(1).max(200),
                 targetWaypoint: z.string().min(1).optional(),
                 priority: z.number().int().min(0).max(1_000_000).optional(),
+              }),
+              z.object({
+                op: z.literal("remove"),
+                entryId: entryIdInputSchema,
               }),
               z.object({
                 op: z.literal("rename"),

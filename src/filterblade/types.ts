@@ -180,6 +180,7 @@ export type CustomRuleConditionOperator = string | [string, number];
 export type CustomRuleOp =
   | {entryId?: never; op: "add"; templateBuilderName?: string; templateEntryId?: string; newEntryId?: string; name?: string; targetWaypoint?: string; priority?: number}
   | {entryId: string | number; op: "clone"; newEntryId?: string; name: string; targetWaypoint?: string; priority?: number}
+  | {entryId: string | number; op: "remove"}
   | {entryId: string | number; op: "rename"; name: string}
   | {entryId: string | number; op: "setTarget"; waypointId: string}
   | {entryId: string | number; op: "setPriority"; priority: number}

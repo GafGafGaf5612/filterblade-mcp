@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 42;
-export const BRIDGE_GLOBAL = "__fbBridge_v42";
+export const BRIDGE_VERSION = 44;
+export const BRIDGE_GLOBAL = "__fbBridge_v44";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1960,6 +1960,81 @@ export const BRIDGE_SOURCE = String.raw`
     return {data: {beforeRevision, revision: afterRevision, changes, createdEntryId: id, dryRun: false, saveState: after}};
   }
 
+  async function removeCustomRule(f, before, beforeRevision, op, options) {
+    const resolved = customRuleFor(f, op.entryId);
+    if (resolved.error) return resolved;
+    const entry = resolved.entry;
+    const builder = entry.parentEntryBuilder || entry.entryBuilder;
+    const adder = builder ? builder.elementAdder : null;
+    if (!builder || !adder || typeof adder.getIndexOfEntry !== "function" || typeof adder.removeTier !== "function") {
+      return {error: {code: "CUSTOM_RULE_NOT_EDITABLE", details: {entryId: String(entry.entryId), reason: "element adder unavailable"}}};
+    }
+    const index = adder.getIndexOfEntry(entry);
+    if (index == null || index < 0) {
+      return {error: {code: "CUSTOM_RULE_NOT_EDITABLE", details: {entryId: String(entry.entryId), reason: "entry not in element adder"}}};
+    }
+    const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+    const order = entries.findIndex((candidate) => String(candidate.entryId) === String(entry.entryId));
+    const targets = targetMap(before);
+    const sections = sectionMap(entries, targets);
+    const summary = customRuleSummary(entry, order, deltaKeys(before), sections, targets);
+    try {
+      await adder.removeTier(index);
+      if (typeof TierChange !== "undefined" && typeof TierChange.removeConditionalChangesByEntryID === "function") {
+        TierChange.removeConditionalChangesByEntryID({entryId: String(entry.entryId)});
+      }
+    } catch (error) {
+      const restored = await restoreState(before);
+      return {
+        error: {
+          code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+          message: String(error && error.message ? error.message : error),
+          details: {rolledBack: restored.ok, restoreError: restored.message}
+        }
+      };
+    }
+    const after = f.changeStorage.getAutoSave();
+    const afterRevision = await sha256(canonicalJson(after));
+    const remaining = f.filterData && Array.isArray(f.filterData.filterEntries)
+      ? f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === String(entry.entryId))
+      : null;
+    const residual = Array.from(conditionalChangeMap(after).keys()).filter((key) => key.startsWith(String(entry.entryId) + "|"));
+    const ok = !remaining && residual.length === 0;
+    if (!ok) {
+      const restored = await restoreState(before);
+      return {
+        error: {
+          code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+          details: {
+            entryId: String(entry.entryId),
+            remaining: !!remaining,
+            residualConditionalChanges: residual,
+            rolledBack: restored.ok,
+            restoreError: restored.message
+          }
+        }
+      };
+    }
+    const changes = [{entryId: String(entry.entryId), property: "remove", from: summary, to: null}];
+    if (options.dryRun) {
+      const restored = await restoreState(before);
+      if (!restored.ok) {
+        return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
+      }
+      const restoredSave = f.changeStorage.getAutoSave();
+      return {
+        data: {
+          beforeRevision,
+          revision: await sha256(canonicalJson(restoredSave)),
+          changes,
+          dryRun: true,
+          saveState: restoredSave
+        }
+      };
+    }
+    return {data: {beforeRevision, revision: afterRevision, changes, dryRun: false, saveState: after}};
+  }
+
   const bridge = {
     version: ${BRIDGE_VERSION},
 
@@ -2228,6 +2303,10 @@ export const BRIDGE_SOURCE = String.raw`
         if (ops.some((op) => op && op.op === "clone")) {
           if (ops.length !== 1) return {error: {code: "CLONE_BATCH_UNSUPPORTED"}};
           return await cloneCustomRule(f, before, beforeRevision, ops[0], options);
+        }
+        if (ops.some((op) => op && op.op === "remove")) {
+          if (ops.length !== 1) return {error: {code: "REMOVE_BATCH_UNSUPPORTED"}};
+          return await removeCustomRule(f, before, beforeRevision, ops[0], options);
         }
 
         const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
@@ -3785,6 +3864,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v42 = bridge;
+  window.__fbBridge_v44 = bridge;
 })();
 `;

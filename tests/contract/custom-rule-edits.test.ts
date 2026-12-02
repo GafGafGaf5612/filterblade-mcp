@@ -628,8 +628,45 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
         );
       }
     });
+    await t.test("dry runs removing an existing custom rule", async () => {
+      const before = await session.status();
+      const beforeRule = await session.getCustomRule("?CustomRuleA");
+      const dry = await session.editCustomRule({
+        expectedRevision: before.revision,
+        dryRun: true,
+        ops: [{entryId: "?CustomRuleA", op: "remove"}],
+      });
+      assert.equal(dry.dryRun, true);
+      assert.equal((await session.status()).revision, before.revision);
+      assert.equal((await session.getCustomRule("?CustomRuleA")).name, beforeRule.name);
+    });
+
+    await t.test("removes a custom rule and all its conditional changes", async () => {
+      const before = await session.status();
+      const beforeRule = await session.getCustomRule("?CustomRuleA");
+      const result = await session.editCustomRule({
+        expectedRevision: before.revision,
+        ops: [{entryId: "?CustomRuleA", op: "remove"}],
+      });
+      assert.equal(result.changes[0]?.property, "remove");
+      assert.equal((result.changes[0]?.from as {name?: string} | null)?.name, beforeRule.name);
+      await assert.rejects(() => session.getCustomRule("?CustomRuleA"), /CUSTOM_RULE_NOT_FOUND/);
+      const state = await session.getState() as {saveStateContent: string};
+      const content = JSON.parse(state.saveStateContent);
+      const changes = (content.changeGroups || []).flatMap((group: any) => group.groupChanges || []);
+      assert.equal(changes.some((change: any) => change.changeValue && String(change.changeValue.entryId) === "?CustomRuleA"), false);
+    });
+
+    await t.test("rejects removing frozen, tier, and section entries", async () => {
+      const current = await session.status();
+      for (const entryId of ["?NameCollision", "?TierRuleANewTier", "c4.gear"]) {
+        await assert.rejects(
+          () => session.editCustomRule({expectedRevision: current.revision, ops: [{entryId, op: "remove"}]}),
+          /CUSTOM_RULE_NOT_EDITABLE/,
+        );
+      }
+    });
   } finally {
-    cdp?.close();
     if (pid != null) await killChrome(pid);
     await app.close();
     await new Promise((resolve) => setTimeout(resolve, 500));
