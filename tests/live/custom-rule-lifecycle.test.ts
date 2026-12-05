@@ -25,6 +25,8 @@ test("live custom rule lifecycle", {skip: !live}, async () => {
       return;
     }
 
+    const beforeSave = await bridge.call<any>("saveState", []);
+    const beforeContent = JSON.stringify(JSON.parse(beforeSave.saveStateContent));
     const rules = await session.listCustomRules();
     const materialized = new Set(rules.rules.map((rule) => rule.entryId));
     const entries = await bridge.call<any>("listEntries", [{}]);
@@ -38,24 +40,63 @@ test("live custom rule lifecycle", {skip: !live}, async () => {
       expectedRevision: status.revision,
       ops: [{op: "add", templateEntryId: template.entryId, name: "D3 Live Test"}],
     });
+    const sourceId = created.createdEntryId!;
+    let cloneId: string | null = null;
     try {
-      const rule = await session.getCustomRule(created.createdEntryId!);
+      const rule = await session.getCustomRule(sourceId);
       assert.equal(rule.name, "D3 Live Test");
+
       const current = await session.status();
-      const dryRemove = await session.editCustomRule({
+      const clone = await session.editCustomRule({
         expectedRevision: current.revision,
+        ops: [{entryId: sourceId, op: "clone", name: "D3 Live Clone"}],
+      });
+      cloneId = clone.createdEntryId!;
+      const cloned = await session.getCustomRule(cloneId);
+      assert.equal(cloned.name, "D3 Live Clone");
+      assert.equal(cloned.targetWaypoint, rule.targetWaypoint);
+      assert.equal(cloned.priority, rule.priority);
+      assert.deepEqual(cloned.style, rule.style);
+      assert.deepEqual(
+        cloned.conditions.map((condition) => ({
+          ident: condition.ident,
+          identIndex: condition.identIndex,
+          operator: condition.operator,
+          value: condition.value,
+        })),
+        rule.conditions.map((condition) => ({
+          ident: condition.ident,
+          identIndex: condition.identIndex,
+          operator: condition.operator,
+          value: condition.value,
+        })),
+      );
+
+      const dryRemove = await session.editCustomRule({
+        expectedRevision: (await session.status()).revision,
         dryRun: true,
-        ops: [{entryId: created.createdEntryId!, op: "remove"}],
+        ops: [{entryId: cloneId, op: "remove"}],
       });
       assert.equal(dryRemove.dryRun, true);
-      assert.equal((await session.getCustomRule(created.createdEntryId!)).name, "D3 Live Test");
+      assert.equal((await session.getCustomRule(cloneId)).name, "D3 Live Clone");
     } finally {
-      const current = await session.status();
-      await session.editCustomRule({
-        expectedRevision: current.revision,
-        ops: [{entryId: created.createdEntryId!, op: "remove"}],
-      });
-      await assert.rejects(() => session.getCustomRule(created.createdEntryId!), /CUSTOM_RULE_NOT_FOUND/);
+      for (const entryId of [cloneId, sourceId]) {
+        if (!entryId) continue;
+        try {
+          await session.getCustomRule(entryId);
+        } catch {
+          continue;
+        }
+        const current = await session.status();
+        await session.editCustomRule({
+          expectedRevision: current.revision,
+          ops: [{entryId, op: "remove"}],
+        });
+      }
+      await assert.rejects(() => session.getCustomRule(sourceId), /CUSTOM_RULE_NOT_FOUND/);
+      if (cloneId) await assert.rejects(() => session.getCustomRule(cloneId), /CUSTOM_RULE_NOT_FOUND/);
+      const afterSave = await bridge.call<any>("saveState", []);
+      assert.equal(JSON.stringify(JSON.parse(afterSave.saveStateContent)), beforeContent);
     }
   } finally {
     cdp.close();

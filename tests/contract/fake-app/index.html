@@ -46,7 +46,7 @@
       enableEntry: function () { config.active = true; this.active = true; },
       disableEntry: function () { config.active = false; this.active = false; },
       clone: function () {
-        return makeEntry({
+        const cloned = makeEntry({
           entryId: config.entryId,
           name: config.name,
           type: config.type,
@@ -71,6 +71,8 @@
           priority: config.priority,
           raw: config.raw
         });
+        cloned.__created = true;
+        return cloned;
       },
       applyConditionChange: function (changeValue) {
         const identifier = changeValue.identifier || {};
@@ -327,14 +329,24 @@
       getIndexOfEntry(entry) { return this.currentEntries.indexOf(entry); },
       async checkForNewTiers() {
         for (const entry of fakeCustomBuilder.accessCluster.default.entryList) {
-          if (this.currentEntries.indexOf(entry) < 0) this.currentEntries.push(entry);
+          if (this.currentEntries.indexOf(entry) < 0) {
+            // FilterBlade's VisualEntryDropDownSelector.setEntry rejects ids
+            // that do not contain the builder name.
+            if (String(entry.entryId).indexOf(fakeCustomBuilder.name) < 0) throw new Error("mismatch");
+            this.currentEntries.push(entry);
+            this.childElements.push({content: [entry], entry});
+          }
         }
       },
       async removeTier(index) {
+        if (index == null || index < 0) return;
+        const child = this.childElements[index];
+        if (!child || !child.content) throw new Error("Cannot read properties of undefined (reading 'content')");
         const entry = this.currentEntries[index];
         if (!entry) return;
         const entryId = String(entry.entryId);
         this.currentEntries[index] = null;
+        this.childElements[index] = null;
         fakeCustomBuilder.removeEntry(entryId);
         if (window.TierChange && typeof window.TierChange.removeConditionalChangesByEntryID === "function") {
           window.TierChange.removeConditionalChangesByEntryID({entryId});
@@ -380,7 +392,6 @@
       const filterIndex = gFilterBlade.filterData.filterEntries.findIndex((candidate) => String(candidate.entryId) === id);
       if (filterIndex >= 0) gFilterBlade.filterData.filterEntries.splice(filterIndex, 1);
       this.accessCluster.default.removeEntry(id);
-      this.elementAdder.currentEntries = this.elementAdder.currentEntries.filter((candidate) => candidate !== entry);
       delete this.entryCollection[id];
       delete this.integrationData[id];
     },
@@ -397,6 +408,7 @@
     fakeCustomBuilder.entryCollection["?CustomRuleA"] = customRuleAEntry;
     fakeCustomBuilder.integrationData["?CustomRuleA"] = {integrated: true, target: "c4.gear"};
     fakeCustomBuilder.elementAdder.currentEntries.push(customRuleAEntry);
+    fakeCustomBuilder.elementAdder.childElements.push({content: [customRuleAEntry], entry: customRuleAEntry});
   }
 
   const btmEntries = [
@@ -840,6 +852,7 @@
       }
       if (fakeCustomBuilder.elementAdder.currentEntries.indexOf(entry) < 0) {
         fakeCustomBuilder.elementAdder.currentEntries.push(entry);
+        fakeCustomBuilder.elementAdder.childElements.push({content: [entry], entry});
       }
     }
     for (const entry of customEntries) {

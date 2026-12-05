@@ -267,6 +267,7 @@ function isKnownNotApplied(error: BridgeError["error"]): boolean {
     "TEMPLATE_REQUIRED",
     "TEMPLATE_NOT_FOUND",
     "CUSTOM_RULE_EXISTS",
+    "CUSTOM_RULE_ID_INVALID",
     "ADD_BATCH_UNSUPPORTED",
     "CLONE_BATCH_UNSUPPORTED",
     "CONDITION_EDIT_UNSUPPORTED",

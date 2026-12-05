@@ -25,6 +25,9 @@ export async function startFakeApp(): Promise<FakeApp> {
   return {
     url: `http://127.0.0.1:${address.port}/`,
     requests,
-    close: async () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    close: async () => new Promise<void>((resolve, reject) => {
+      server.closeAllConnections?.();
+      server.close((error) => (error ? reject(error) : resolve()));
+    }),
   };
 }

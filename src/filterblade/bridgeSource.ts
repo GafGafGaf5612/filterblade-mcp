@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 45;
-export const BRIDGE_GLOBAL = "__fbBridge_v45";
+export const BRIDGE_VERSION = 48;
+export const BRIDGE_GLOBAL = "__fbBridge_v48";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -1130,14 +1130,16 @@ export const BRIDGE_SOURCE = String.raw`
     };
   }
 
-  function customRuleNewId(requestHash) {
+  function customRuleNewId(requestHash, builderName) {
     const text = String(requestHash || "");
     let hash = 2166136261;
     for (let i = 0; i < text.length; i++) {
       hash ^= text.charCodeAt(i);
       hash = Math.imul(hash, 16777619);
     }
-    return "?D" + (hash >>> 0).toString(36);
+    // FilterBlade resolves a custom rule's GUI dropdown by checking that the
+    // entry id contains the builder name (VisualEntryDropDownSelector.setEntry).
+    return String(builderName) + "D" + (hash >>> 0).toString(36);
   }
 
   function resolveTemplateBuilder(f, op) {
@@ -1729,8 +1731,11 @@ export const BRIDGE_SOURCE = String.raw`
     const template = resolveTemplateBuilder(f, op);
     if (template.error) return template;
     const builder = template.builder;
-    const id = op.newEntryId != null ? String(op.newEntryId) : customRuleNewId(options.idHash || options.requestHash);
+    const id = op.newEntryId != null ? String(op.newEntryId) : customRuleNewId(options.idHash || options.requestHash, builder.name);
     if (id.length === 0) return {error: {code: "NAME_INVALID", details: {entryId: id}}};
+    if (String(builder.name) !== "" && id.indexOf(String(builder.name)) < 0) {
+      return {error: {code: "CUSTOM_RULE_ID_INVALID", details: {entryId: id, builderName: String(builder.name)}}};
+    }
     if (builder.entryCollection && builder.entryCollection[id] != null) {
       return {error: {code: "CUSTOM_RULE_EXISTS", details: {entryId: id}}};
     }
@@ -1748,6 +1753,22 @@ export const BRIDGE_SOURCE = String.raw`
       const waypoint = waypoints && typeof waypoints.getByID === "function" ? waypoints.getByID(op.targetWaypoint) : null;
       if (!waypoint) return {error: {code: "WAYPOINT_NOT_FOUND", details: {waypointId: op.targetWaypoint}}};
     }
+    const defaultTarget = op.targetWaypoint != null
+      ? String(op.targetWaypoint)
+      : (builder.defaultTarget == null ? null : String(builder.defaultTarget));
+    if (options.dryRun) {
+      const priority = op.priority != null ? op.priority : (Number.isFinite(builder.priorityIndex) ? builder.priorityIndex : null);
+      return {
+        data: {
+          beforeRevision,
+          revision: beforeRevision,
+          changes: [{entryId: id, property: "add", from: null, to: {name, targetWaypoint: defaultTarget, priority}}],
+          createdEntryId: id,
+          dryRun: true,
+          saveState: before
+        }
+      };
+    }
 
     let entry;
     try {
@@ -1758,11 +1779,6 @@ export const BRIDGE_SOURCE = String.raw`
       if (!entry) throw new Error("created entry missing from builder");
       if (typeof entry.disableEntry === "function") entry.disableEntry();
       if (typeof builder.integrate === "function") builder.integrate(id);
-      const adder = builder.elementAdder;
-      if (adder && Array.isArray(adder.currentEntries) && adder.currentEntries.indexOf(entry) < 0) {
-        adder.currentEntries.push(entry);
-      }
-      if (adder && typeof adder.checkForNewTiers === "function") await adder.checkForNewTiers();
       if (typeof TierChange !== "undefined" && f.changeStorage && typeof f.changeStorage.addChange === "function") {
         f.changeStorage.addChange("tier", TierChange.createChangeValue(builder.name, "add", id));
       }
@@ -1772,9 +1788,11 @@ export const BRIDGE_SOURCE = String.raw`
         await f.changeStorage.addAndApplyChange("conditional", changeValue, entry);
       };
       if (name != null) await applyMeta("CustomUserEntryDisplayName", {newName: name});
-      if (op.targetWaypoint != null) await applyMeta("Target", {waypointId: op.targetWaypoint});
+      if (defaultTarget != null) await applyMeta("Target", {waypointId: defaultTarget});
       if (op.priority != null) await applyMeta("ConditionalEntryPriorityIndex", {newPrioIndex: op.priority});
       if (typeof entry.enableEntry === "function") entry.enableEntry();
+      const adder = builder.elementAdder;
+      if (adder && typeof adder.checkForNewTiers === "function") await adder.checkForNewTiers();
     } catch (error) {
       const restored = await restoreState(before);
       return {
@@ -1794,7 +1812,14 @@ export const BRIDGE_SOURCE = String.raw`
     const targets = targetMap(after);
     const sections = sectionMap(entries, targets);
     const summary = created ? customRuleSummary(created, order, deltaKeys(after), sections, targets) : null;
+    const adder = builder.elementAdder;
+    const adderIndex = adder && typeof adder.getIndexOfEntry === "function" && created ? adder.getIndexOfEntry(created) : null;
+    const adderChild = adder && Array.isArray(adder.childElements) && adderIndex != null && adderIndex >= 0
+      ? (adder.childElements[adderIndex] ?? null)
+      : null;
+    const adderOk = !adder || (adderIndex != null && adderIndex >= 0 && adderChild != null);
     const ok = !!created && isCustomRule(created) &&
+      adderOk &&
       (name == null || summary.name === name) &&
       (op.targetWaypoint == null || summary.targetWaypoint === op.targetWaypoint) &&
       (op.priority == null || summary.priority === op.priority);
@@ -1805,8 +1830,8 @@ export const BRIDGE_SOURCE = String.raw`
           code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
           details: {
             entryId: id,
-            expected: {name, targetWaypoint: op.targetWaypoint ?? null, priority: op.priority ?? null},
-            actual: summary,
+            expected: {name, targetWaypoint: op.targetWaypoint ?? null, priority: op.priority ?? null, elementAdder: true},
+            actual: {summary, elementAdder: {index: adderIndex, child: adderChild != null}},
             rolledBack: restored.ok,
             restoreError: restored.message
           }
@@ -1819,23 +1844,6 @@ export const BRIDGE_SOURCE = String.raw`
       from: null,
       to: {name: summary.name, targetWaypoint: summary.targetWaypoint, priority: summary.priority}
     }];
-    if (options.dryRun) {
-      const restored = await restoreState(before);
-      if (!restored.ok) {
-        return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
-      }
-      const restoredSave = f.changeStorage.getAutoSave();
-      return {
-        data: {
-          beforeRevision,
-          revision: await sha256(canonicalJson(restoredSave)),
-          changes,
-          createdEntryId: id,
-          dryRun: true,
-          saveState: restoredSave
-        }
-      };
-    }
     return {data: {beforeRevision, revision: afterRevision, changes, createdEntryId: id, dryRun: false, saveState: after}};
   }
 
@@ -1854,7 +1862,10 @@ export const BRIDGE_SOURCE = String.raw`
     if (op.name == null || String(op.name).trim().length === 0) return {error: {code: "NAME_REQUIRED"}};
     const name = validRuleName(op.name);
     if (name == null) return {error: {code: "NAME_INVALID", details: {name: op.name}}};
-    const id = op.newEntryId != null ? String(op.newEntryId) : customRuleNewId(options.idHash || options.requestHash);
+    const id = op.newEntryId != null ? String(op.newEntryId) : customRuleNewId(options.idHash || options.requestHash, builder.name);
+    if (String(builder.name) !== "" && id.indexOf(String(builder.name)) < 0) {
+      return {error: {code: "CUSTOM_RULE_ID_INVALID", details: {entryId: id, builderName: String(builder.name)}}};
+    }
     if (builder.entryCollection && builder.entryCollection[id] != null) {
       return {error: {code: "CUSTOM_RULE_EXISTS", details: {entryId: id}}};
     }
@@ -1878,6 +1889,18 @@ export const BRIDGE_SOURCE = String.raw`
     if (priority != null && validPriority(priority) == null) {
       return {error: {code: "PRIORITY_INVALID", details: {priority}}};
     }
+    if (options.dryRun) {
+      return {
+        data: {
+          beforeRevision,
+          revision: beforeRevision,
+          changes: [{entryId: id, property: "clone", from: String(source.entryId), to: id}],
+          createdEntryId: id,
+          dryRun: true,
+          saveState: before
+        }
+      };
+    }
 
     try {
       const clone = source.clone();
@@ -1895,11 +1918,6 @@ export const BRIDGE_SOURCE = String.raw`
         builder.accessCluster.default.addEntry(clone);
       }
       if (typeof builder.integrate === "function") builder.integrate(id);
-      const adder = builder.elementAdder;
-      if (adder && Array.isArray(adder.currentEntries) && adder.currentEntries.indexOf(clone) < 0) {
-        adder.currentEntries.push(clone);
-      }
-      if (adder && typeof adder.checkForNewTiers === "function") await adder.checkForNewTiers();
       if (typeof TierChange !== "undefined" && f.changeStorage && typeof f.changeStorage.addChange === "function") {
         f.changeStorage.addChange("tier", TierChange.createChangeValue(builder.name, "add", id));
       }
@@ -1912,6 +1930,8 @@ export const BRIDGE_SOURCE = String.raw`
       if (targetWaypoint != null) await applyMeta("Target", {waypointId: targetWaypoint});
       if (priority != null) await applyMeta("ConditionalEntryPriorityIndex", {newPrioIndex: priority});
       if (typeof clone.enableEntry === "function") clone.enableEntry();
+      const adder = builder.elementAdder;
+      if (adder && typeof adder.checkForNewTiers === "function") await adder.checkForNewTiers();
     } catch (error) {
       const restored = await restoreState(before);
       return {
@@ -1931,8 +1951,15 @@ export const BRIDGE_SOURCE = String.raw`
     const afterTargets = targetMap(after);
     const afterSections = sectionMap(afterEntries, afterTargets);
     const cloneSummary = created ? customRuleSummary(created, cloneOrder, deltaKeys(after), afterSections, afterTargets) : null;
+    const adder = builder.elementAdder;
+    const adderIndex = adder && typeof adder.getIndexOfEntry === "function" && created ? adder.getIndexOfEntry(created) : null;
+    const adderChild = adder && Array.isArray(adder.childElements) && adderIndex != null && adderIndex >= 0
+      ? (adder.childElements[adderIndex] ?? null)
+      : null;
+    const adderOk = !adder || (adderIndex != null && adderIndex >= 0 && adderChild != null);
     const semantic = (conditions) => normalizeConditionList(conditions || []);
     const ok = !!created && isCustomRule(created) &&
+      adderOk &&
       cloneSummary.name === name &&
       sameJson(cloneSummary.style, sourceSummary.style) &&
       (targetWaypoint == null || cloneSummary.targetWaypoint === targetWaypoint) &&
@@ -1946,8 +1973,8 @@ export const BRIDGE_SOURCE = String.raw`
           details: {
             entryId: id,
             sourceEntryId: String(source.entryId),
-            expected: {name, targetWaypoint, priority, conditions: semantic(sourceSummary.conditions), style: sourceSummary.style},
-            actual: cloneSummary,
+            expected: {name, targetWaypoint, priority, conditions: semantic(sourceSummary.conditions), style: sourceSummary.style, elementAdder: true},
+            actual: {summary: cloneSummary, elementAdder: {index: adderIndex, child: adderChild != null}},
             rolledBack: restored.ok,
             restoreError: restored.message
           }
@@ -1960,23 +1987,6 @@ export const BRIDGE_SOURCE = String.raw`
       from: String(source.entryId),
       to: id
     }];
-    if (options.dryRun) {
-      const restored = await restoreState(before);
-      if (!restored.ok) {
-        return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
-      }
-      const restoredSave = f.changeStorage.getAutoSave();
-      return {
-        data: {
-          beforeRevision,
-          revision: await sha256(canonicalJson(restoredSave)),
-          changes,
-          createdEntryId: id,
-          dryRun: true,
-          saveState: restoredSave
-        }
-      };
-    }
     return {data: {beforeRevision, revision: afterRevision, changes, createdEntryId: id, dryRun: false, saveState: after}};
   }
 
@@ -1998,10 +2008,26 @@ export const BRIDGE_SOURCE = String.raw`
     const targets = targetMap(before);
     const sections = sectionMap(entries, targets);
     const summary = customRuleSummary(entry, order, deltaKeys(before), sections, targets);
+    if (options.dryRun) {
+      if (!Array.isArray(adder.childElements) || adder.childElements[index] == null) {
+        return {error: {code: "CUSTOM_RULE_NOT_EDITABLE", details: {entryId: String(entry.entryId), reason: "entry element missing"}}};
+      }
+      return {
+        data: {
+          beforeRevision,
+          revision: beforeRevision,
+          changes: [{entryId: String(entry.entryId), property: "remove", from: summary, to: null}],
+          dryRun: true,
+          saveState: before
+        }
+      };
+    }
     try {
       await adder.removeTier(index);
       if (typeof TierChange !== "undefined" && typeof TierChange.removeConditionalChangesByEntryID === "function") {
-        TierChange.removeConditionalChangesByEntryID({entryId: String(entry.entryId)});
+        TierChange.removeConditionalChangesByEntryID(
+          TierChange.createChangeValue(builder.name, "remove", String(entry.entryId)),
+        );
       }
     } catch (error) {
       const restored = await restoreState(before);
@@ -2019,7 +2045,9 @@ export const BRIDGE_SOURCE = String.raw`
       ? f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === String(entry.entryId))
       : null;
     const residual = Array.from(conditionalChangeMap(after).keys()).filter((key) => key.startsWith(String(entry.entryId) + "|"));
-    const ok = !remaining && residual.length === 0;
+    const removedFromAdder = adder.getIndexOfEntry(entry) < 0;
+    const clearedChild = !Array.isArray(adder.childElements) || adder.childElements[index] == null;
+    const ok = !remaining && residual.length === 0 && removedFromAdder && clearedChild;
     if (!ok) {
       const restored = await restoreState(before);
       return {
@@ -2029,6 +2057,7 @@ export const BRIDGE_SOURCE = String.raw`
             entryId: String(entry.entryId),
             remaining: !!remaining,
             residualConditionalChanges: residual,
+            elementAdder: {removed: removedFromAdder, childCleared: clearedChild},
             rolledBack: restored.ok,
             restoreError: restored.message
           }
@@ -2036,22 +2065,6 @@ export const BRIDGE_SOURCE = String.raw`
       };
     }
     const changes = [{entryId: String(entry.entryId), property: "remove", from: summary, to: null}];
-    if (options.dryRun) {
-      const restored = await restoreState(before);
-      if (!restored.ok) {
-        return {error: {code: "ROLLBACK_FAILED", details: {stage: "dryRun", restoreError: restored.message}}};
-      }
-      const restoredSave = f.changeStorage.getAutoSave();
-      return {
-        data: {
-          beforeRevision,
-          revision: await sha256(canonicalJson(restoredSave)),
-          changes,
-          dryRun: true,
-          saveState: restoredSave
-        }
-      };
-    }
     return {data: {beforeRevision, revision: afterRevision, changes, dryRun: false, saveState: after}};
   }
 
@@ -3884,6 +3897,6 @@ export const BRIDGE_SOURCE = String.raw`
     }
   };
 
-  window.__fbBridge_v45 = bridge;
+  window.${BRIDGE_GLOBAL} = bridge;
 })();
 `;

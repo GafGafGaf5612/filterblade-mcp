@@ -13,7 +13,7 @@ import {startFakeApp} from "./fake-app/server.js";
 
 const enabled = process.env.FILTERBLADE_CONTRACT === "1";
 
-async function killChrome(pid: number): Promise<void> {
+async function killChrome(pid: number, profile: string): Promise<void> {
   try {
     if (process.platform === "win32") {
       execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {stdio: "ignore"});
@@ -22,6 +22,25 @@ async function killChrome(pid: number): Promise<void> {
     }
   } catch {
     // already gone
+  }
+  if (process.platform === "win32") {
+    const script = [
+      "$p=$env:FB_KILL_PROFILE;",
+      "for($i=0;$i -lt 50;$i++){",
+      "$c=Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object { $_.CommandLine -like ('*'+$p+'*') };",
+      "if(-not $c){break};",
+      "$c | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue };",
+      "Start-Sleep -Milliseconds 100",
+      "}",
+    ].join(" ");
+    try {
+      execFileSync("powershell", ["-NoProfile", "-Command", script], {
+        stdio: "ignore",
+        env: {...process.env, FB_KILL_PROFILE: profile},
+      });
+    } catch {
+      // best effort: the profile may already be released
+    }
   }
 }
 
@@ -533,7 +552,7 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
       const first = await session.editCustomRule(input);
       const second = await session.editCustomRule(input);
       assert.equal(first.dryRun, true);
-      assert.match(first.createdEntryId ?? "", /^\?D[a-z0-9]+$/);
+      assert.match(first.createdEntryId ?? "", /^\?CCustomRuleD[a-z0-9]+$/);
       assert.equal(second.createdEntryId, first.createdEntryId);
       assert.equal((await session.status()).revision, before.revision);
       assert.equal((await session.listCustomRules()).rules.some((rule) => rule.entryId === first.createdEntryId), false);
@@ -546,7 +565,7 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
         ops: [{op: "add", templateBuilderName: "?CCustomRule", name: "New A", targetWaypoint: "c4.gear", priority: 4200}],
       });
       assert.notEqual(result.revision, before.revision);
-      assert.match(result.createdEntryId ?? "", /^\?D/);
+      assert.match(result.createdEntryId ?? "", /^\?CCustomRuleD/);
       const rule = await session.getCustomRule(result.createdEntryId!);
       assert.equal(rule.name, "New A");
       assert.equal(rule.targetWaypoint, "c4.gear");
@@ -576,14 +595,21 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
         () => session.editCustomRule({expectedRevision: current.revision, ops: [{op: "add", templateBuilderName: "?Missing"}]}),
         /TEMPLATE_NOT_FOUND/,
       );
+      await assert.rejects(
+        () => session.editCustomRule({
+          expectedRevision: current.revision,
+          ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?Dwrong"}],
+        }),
+        /CUSTOM_RULE_ID_INVALID/,
+      );
       const created = await session.editCustomRule({
         expectedRevision: current.revision,
-        ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?Dduplicate"}],
+        ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?CCustomRuleDduplicate"}],
       });
       await assert.rejects(
         () => session.editCustomRule({
           expectedRevision: created.revision,
-          ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?Dduplicate"}],
+          ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?CCustomRuleDduplicate"}],
         }),
         /CUSTOM_RULE_EXISTS/,
       );
@@ -596,6 +622,7 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
         ops: [{entryId: "?CustomRuleA", op: "clone", name: "Clone A"}],
       });
       assert.notEqual(result.revision, before.revision);
+      assert.match(result.createdEntryId ?? "", /^\?CCustomRuleD/);
       const clone = await session.getCustomRule(result.createdEntryId!);
       assert.equal(clone.name, "Clone A");
       assert.equal(clone.targetWaypoint, source.targetWaypoint);
@@ -668,10 +695,11 @@ test("custom rule edit contract", {skip: !enabled}, async (t) => {
       }
     });
   } finally {
-    if (pid != null) await killChrome(pid);
+    cdp?.close();
+    if (pid != null) await killChrome(pid, profile);
     await app.close();
     await new Promise((resolve) => setTimeout(resolve, 500));
-    await rm(profile, {recursive: true, force: true});
-    await rm(projectRoot, {recursive: true, force: true});
+    await rm(profile, {recursive: true, force: true, maxRetries: 20, retryDelay: 250});
+    await rm(projectRoot, {recursive: true, force: true, maxRetries: 20, retryDelay: 250});
   }
 });

@@ -3,7 +3,7 @@ import fsp from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import {spawn} from "node:child_process";
+import {spawn, execFileSync} from "node:child_process";
 import {isFilterBladeUrl} from "./cdp.js";
 
 export function findChrome(): string {
@@ -93,6 +93,28 @@ async function writeAgentPort(profileDir: string, port: number): Promise<void> {
   await fsp.writeFile(agentPortFile(profileDir), `${port}\n`, "utf8");
 }
 
+function findWindowsBrowserPid(port: number, fallback: number): number {
+  if (process.platform !== "win32") return fallback;
+  const script = [
+    "$p=$env:FB_DEBUG_PORT;",
+    "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" |",
+    "Where-Object { $_.CommandLine -match ('--remote-debugging-port='+$p+'(\\s|$)') -and $_.CommandLine -notlike '*--type=*' } |",
+    "Select-Object -First 1 -ExpandProperty ProcessId",
+  ].join(" ");
+  try {
+    const output = execFileSync("powershell", ["-NoProfile", "-Command", script], {
+      encoding: "utf8",
+      timeout: 3000,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: {...process.env, FB_DEBUG_PORT: String(port)},
+    }).trim();
+    const pid = Number(output);
+    return Number.isInteger(pid) && pid > 0 ? pid : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export async function launchChrome(options: {
   profileDir: string;
   url: string;
@@ -123,12 +145,13 @@ export async function launchChrome(options: {
   while (Date.now() < deadline) {
     if (await isPortReachable(port)) {
       await writeAgentPort(options.profileDir, port);
-      return {pid, port};
+      return {pid: findWindowsBrowserPid(port, pid), port};
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  const browserPid = findWindowsBrowserPid(port, pid);
   try {
-    process.kill(pid, "SIGKILL");
+    process.kill(browserPid, "SIGKILL");
   } catch {
     // the child already exited or is not signalable
   }
