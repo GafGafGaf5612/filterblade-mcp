@@ -63,6 +63,9 @@ import type {
   TierListEditInput,
   TierListEditResult,
   TierListListResult,
+  TierStructureChange,
+  TierStructureEditInput,
+  TierStructureEditResult,
 } from "./types.js";
 import {TieringEditor, TieringError} from "./tiering.js";
 
@@ -1110,6 +1113,21 @@ export class FilterBladeSession {
     });
   }
 
+  async editTierStructure(input: TierStructureEditInput): Promise<TierStructureEditResult> {
+    if (!Array.isArray(input.ops) || input.ops.length === 0) throw new Error("OPS_REQUIRED");
+    const result = await this.editTiering({
+      tool: "fb_edit_tier_structure",
+      input,
+      requestHash: revisionOf({
+        tierListId: String(input.tierListId),
+        ops: input.ops,
+        dryRun: !!input.dryRun,
+      }),
+      call: (opId) => this.tiering.editTierStructure(input, opId),
+    });
+    return {...result, changes: result.changes as TierStructureChange[]};
+  }
+
   private async editTiering<TChange>(args: {
     tool: string;
     input: {expectedRevision: string; dryRun?: boolean; idempotencyKey?: string};
@@ -1117,12 +1135,14 @@ export class FilterBladeSession {
     call: (opId: string) => Promise<{
       revision: string;
       changes: TChange[];
+      createdEntryId?: string | null;
       dryRun: boolean;
       saveState: unknown;
     }>;
   }): Promise<{
     revision: string;
     changes: TChange[];
+    createdEntryId?: string | null;
     snapshot: string;
     dryRun: boolean;
     operationId: string;
@@ -1142,12 +1162,14 @@ export class FilterBladeSession {
     call: (opId: string) => Promise<{
       revision: string;
       changes: TChange[];
+      createdEntryId?: string | null;
       dryRun: boolean;
       saveState: unknown;
     }>;
   }): Promise<{
     revision: string;
     changes: TChange[];
+    createdEntryId?: string | null;
     snapshot: string;
     dryRun: boolean;
     operationId: string;
@@ -1169,6 +1191,7 @@ export class FilterBladeSession {
       return started.cachedResult as {
         revision: string;
         changes: TChange[];
+        createdEntryId?: string | null;
         snapshot: string;
         dryRun: boolean;
         operationId: string;
@@ -1194,6 +1217,7 @@ export class FilterBladeSession {
     let data: {
       revision: string;
       changes: TChange[];
+      createdEntryId?: string | null;
       dryRun: boolean;
       saveState: unknown;
     };
@@ -1252,6 +1276,7 @@ export class FilterBladeSession {
       const result = {
         revision: postRevision,
         changes: data.changes,
+        ...(data.createdEntryId == null ? {} : {createdEntryId: data.createdEntryId}),
         snapshot,
         dryRun: data.dryRun,
         operationId: opId,
@@ -1280,6 +1305,7 @@ export class FilterBladeSession {
     return [
       "STATE_CHANGED",
       "FILTERBLADE_NOT_LOADED",
+      "CUSTOMIZER_NOT_LOADED",
       "OPS_REQUIRED",
       "OPS_INVALID",
       "BASE_TYPE_NOT_FOUND",
@@ -1298,6 +1324,10 @@ export class FilterBladeSession {
       "TIER_TARGET_NOT_FOUND",
       "TIER_NOT_FOUND",
       "TIER_TARGET_AMBIGUOUS",
+      "TIER_STRUCTURE_UNSUPPORTED",
+      "TIER_HIDDEN_NOT_DELETABLE",
+      "TIER_NOT_EMPTY",
+      "STRUCTURE_BATCH_UNSUPPORTED",
       "TIER_LIST_ITEM_AMBIGUOUS",
       "BASE_TYPE_NOT_IN_TIER_LIST",
       "BASE_TYPE_ALREADY_IN_TIER_LIST",

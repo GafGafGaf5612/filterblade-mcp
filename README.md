@@ -12,9 +12,9 @@ The agent edits the same working state you can open and tune by hand in FilterBl
 
 ## Implemented scope
 
-Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, and D4 read-only section metadata with custom-rule placement (all live verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes with `dryRun` and rollback, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 35 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (all live verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Every mutation supports `dryRun`, rollback, and journaling. The server registers 36 tools.
 
-Not implemented / not production-ready: D5 tier structure; create/delete tier is also deferred. Section metadata is read-only by app design: FilterBlade does not persist Structure-screen comment/section changes, so there is no `fb_edit_section` tool. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only. Do not claim those stages work.
+Not implemented / not production-ready: creating/deleting fixed tier levels (`t1`, `t2`, ...), reordering tier entries, and non-empty tier removal in one call. `fb_edit_tier_structure` adds a new custom tier entry/panel, renames fixed or custom tier entries, and removes only empty custom tier entries; move the items with `fb_edit_tier_list` before removing a non-empty tier. Section metadata is read-only by app design: FilterBlade does not persist Structure-screen comment/section changes, so there is no `fb_edit_section` tool. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only for appearance/condition edits. Do not claim those paths work.
 
 ## Verified live (2026-11-30)
 
@@ -26,6 +26,7 @@ Not implemented / not production-ready: D5 tier structure; create/delete tier is
 - C1 tier read model: 82 tier lists; `1000016` is the Uniques list and contains `Uniques Tier 1` (`entryId` 355, display name `S - 1+ divine`). The BTM read model exposes `MasterBtmGear` (301 changes, 5 effective tiers) and `MasterBtmJewellery` (14 changes, 4 tiers).
 - C2a BTM write round-trip: `fb_edit_btm` dry-ran and applied `Akoyan Spear` from tier 1 to tier 3, verified the layer and assignment postconditions, then returned it to tier 1; the live content was restored to `sha256:c3063374...bcc5` and no operation was left open. Layer-only base types such as `Pyrophyte Staff` are rejected as `BASE_TYPE_NOT_APPLICABLE` rather than moved into BTM entries.
 - C2b tier-list write round-trip: `fb_edit_tier_list` dry-ran and moved `Ring` from `Uniques Tier 1` to `Uniques Tier 2`, verified the target entry and preserved lock state, then moved it back; the live content was restored to the same fixpoint and no operation was left open.
+- D5 tier-entry round-trip: `fb_edit_tier_structure` dry-ran and added an empty custom tier entry, renamed it, dry-ran and removed it, and verified the save content was byte-identical to the pre-test content with no open operation. Fixed and hidden tier removal guards and non-empty `TIER_NOT_EMPTY` are covered by the contract suite.
 - `fb_self_test`: passed and recorded fingerprint `sha256:752dfeb2299fab73f2453f218afd4ee43b3ee9f19f86be326c365e562b5c2ec9`.
 - My Filters live read/load passed with the logged-in profile; create/update/delete remain covered by the fake-app contract suite.
 
@@ -40,8 +41,9 @@ Known limitations:
 - To change an individual appearance property on a rule that uses a style combo, include `styleCombo: null` in the same edit to detach it first.
 - My Filters is explicit cloud storage; it never syncs automatically and needs a manual login.
 - BTM writes are limited to base types currently represented by the BTM tier entries; layer-only base types return `BASE_TYPE_NOT_APPLICABLE`. A target tier with no entry clusters returns `TIER_EMPTY` before writing. Catchall-tier writes are deferred and return `TIER_OUT_OF_RANGE`.
-- Tier-list writes do not create or delete tiers. A tier with multiple sortable entries requires `targetEntryId` (`TIER_TARGET_AMBIGUOUS` otherwise). `add` requires an item not already in the list; `remove` moves it to the hidden tier when one exists, and a repeated remove of a hidden item returns `BASE_TYPE_ALREADY_HIDDEN`. Without a hidden tier, `remove` deletes and unlocks it.
-- Stage D is split into D1 read-only custom rules/sections, D2 custom-rule edits, D3 custom-rule lifecycle, and D4 read-only section metadata with rule placement (all implemented), plus D5 tier structure (separate plan). Section rename/reorder/create/delete is not exposed because FilterBlade does not persist it.
+- Tier-list item writes do not create or delete tier entries; use `fb_edit_tier_structure`. A tier with multiple sortable entries requires `targetEntryId` (`TIER_TARGET_AMBIGUOUS` otherwise). `add` requires an item not already in the list; `remove` moves it to the hidden tier when one exists, and a repeated remove of a hidden item returns `BASE_TYPE_ALREADY_HIDDEN`. Without a hidden tier, `remove` deletes and unlocks it.
+- Tier-entry structure: `addTier` creates a new empty custom tier entry (not a fixed `t1`/`t2` level). `renameTier` works on fixed and custom tier entries through `CustomUserEntryDisplayName`. `removeTier` only removes an empty custom tier entry; a non-empty entry returns `TIER_NOT_EMPTY` with its items, the dedicated hidden panel returns `TIER_HIDDEN_NOT_DELETABLE`, and fixed tiers return `TIER_STRUCTURE_UNSUPPORTED`. Move items first with `fb_edit_tier_list`. Reorder is UI-only and not exposed.
+- Stage D is split into D1 read-only custom rules/sections, D2 custom-rule edits, D3 custom-rule lifecycle, D4 read-only section metadata with rule placement, and D5 tier-entry lifecycle (all implemented). Section rename/reorder/create/delete is not exposed because FilterBlade does not persist it.
 
 ## Requirements
 
@@ -127,7 +129,7 @@ The server does not install files into the game folder automatically.
 
 ## MCP tools
 
-The server registers 35 tools.
+The server registers 36 tools.
 
 | Tool | Purpose |
 |---|---|
@@ -146,6 +148,7 @@ The server registers 35 tools.
 | `fb_get_btm` | Read one BTM layer's tier assignments, lock modes, and unknown base types |
 | `fb_edit_btm` | Batch BTM tier/lock changes for one `btmName`; base type must already be represented; supports `dryRun` |
 | `fb_edit_tier_list` | Batch tier-list move/add/remove/lock changes for one `tierListId`; target a tier or stable entry id; supports `dryRun` |
+| `fb_edit_tier_structure` | Add a custom tier entry, rename a fixed/custom tier entry, or remove an empty custom tier entry for one `tierListId`; non-empty removal requires moving items with `fb_edit_tier_list`; supports `dryRun` |
 | `fb_list_rules` | Search and page through catalog rules with activity and style |
 | `fb_get_rule` | Conditions, effective style, delta flag, raw entry for a catalog rule |
 | `fb_edit_rules` | Batch colors, font size, visibility, sound, effect, minimap, `DisableDropSound`, and style combo; target a catalog rule by `id`/`entryId` or an editable custom rule by `entryId`; one edit per rule; `null` clears; supports `dryRun` |
@@ -260,7 +263,7 @@ Live tests attach to the Chrome DevTools port from `fb_status` (default 9222 if 
 $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<port from fb_status>"; npm.cmd run test:live
 ```
 
-`tests/live/golden.test.ts` loads the golden fixture into the live tab, runs the golden export, one color edit round-trip, and `selfTest`. `tests/live/appearance.test.ts` applies, clears, and re-checks sound/effect/minimap/`DisableDropSound`, then sets and clears a style combo on `Uniques Tier 1` in the currently loaded filter before restoring the original content. `tests/live/tier-model.test.ts` reads tier lists and BTM layers without changing content. `tests/live/tiering.test.ts` dry-runs and applies one BTM tier change and one Uniques tier-list move, returns each to its original placement, and verifies the content fixpoint. All mutation tests restore the pre-test state when possible.
+`tests/live/golden.test.ts` loads the golden fixture into the live tab, runs the golden export, one color edit round-trip, and `selfTest`. `tests/live/appearance.test.ts` applies, clears, and re-checks sound/effect/minimap/`DisableDropSound`, then sets and clears a style combo on `Uniques Tier 1` in the currently loaded filter before restoring the original content. `tests/live/tier-model.test.ts` reads tier lists and BTM layers without changing content. `tests/live/tiering.test.ts` dry-runs and applies one BTM tier change and one Uniques tier-list move, returns each to its original placement, and verifies the content fixpoint. `tests/live/tier-structure.test.ts` adds, renames, and removes an empty custom tier entry and verifies the content fixpoint; fixed/hidden and non-empty guards are covered by the contract suite. All mutation tests restore the pre-test state when possible.
 
 Optional live My Filters smoke test:
 

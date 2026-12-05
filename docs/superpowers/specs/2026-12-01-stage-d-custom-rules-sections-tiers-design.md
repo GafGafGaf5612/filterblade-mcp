@@ -1,7 +1,7 @@
 # Stage D — Custom rules, conditions, sections, and tier structure
 
 Date: 2026-12-01
-Status: proposed
+Status: D1-D5 implemented (D4 section metadata is read-only by app design; D5 covers tier entries)
 Base commit: `a0cccb7` (C2b tier-list writes)
 
 ## 1. Intent
@@ -167,13 +167,14 @@ These are builder calls; they are included so the plan can proceed without re-li
 - **Section delete.** Not supported for the same persistence reason; `SECTION_NOT_EMPTY` and
   `SECTION_EDIT_UNSUPPORTED` remain reserved if a future app version exposes a persisted path.
   Moving rules out of a section is done with `fb_edit_custom_rule.setTarget`.
-- **Tier add/delete.** `addTier` creates an empty tier at the app's default position and returns
-  the new tier/entry ID and label; the ID/label are app-generated unless the verified API allows
-  an override. `removeTier` refuses a non-empty tier (`TIER_NOT_EMPTY`) unless
-  `moveEntriesTo: "hidden"|<tierId>` is supplied; the bridge moves the items first and then
-  removes the tier. The dedicated hidden tier is not deletable
-  (`TIER_HIDDEN_NOT_DELETABLE`). Tier rename/reorder only if it changes persisted content/order;
-  otherwise `TIER_STRUCTURE_UNSUPPORTED`.
+- **Tier add/delete.** `addTier` creates a new custom tier entry/panel through
+  `ElementAdder_Tier.addTier()`, not a fixed `t1`/`t2` option-file level; it returns the new
+  app-generated entry ID and optional display name. Fixed tier entries can be renamed through
+  `CustomUserEntryDisplayName` and that change persists, but fixed levels cannot be created or
+  deleted. `removeTier` refuses a non-empty tier (`TIER_NOT_EMPTY`) with its items; the caller must
+  move them with `fb_edit_tier_list` first. `moveEntriesTo` is deferred. The dedicated hidden tier
+  returns `TIER_HIDDEN_NOT_DELETABLE`, and fixed tiers return `TIER_STRUCTURE_UNSUPPORTED`.
+  Reordering tier entries is UI-only and is not exposed.
 - **Use the app's change classes.** Build writes through
   `ConditionalChange.createChangeValue` / `VisualElement.createChange` / `TierChange.createChangeValue`
   and `changeStorage.addAndApplyChange`; do not hand-craft save JSON.
@@ -256,21 +257,31 @@ Each slice is a separate commit with build/unit/contract/live verification and a
   comments; missing waypoint; rollback. Session-only Structure-screen edits are explicitly out of
   scope and must not be exposed as saved mutations.
 
-### D5 — Tier structure
+### D5 — Tier-entry lifecycle (implemented and live-verified)
 
-- Add `fb_edit_tier_structure` ops: `addTier`, `removeTier`, and `renameTier`/`reorderTier` if the
-  verified app path supports them.
-- Use the tier-list `EntryBuilder.elementAdder` (`addTier`/`removeTier`) and
-  `TierChange.createChangeValue`; preserve lock data and existing tier entries.
-- `addTier` creates an empty tier at the app's default position and returns the new tier/entry ID
-  and label. `removeTier` refuses a non-empty tier (`TIER_NOT_EMPTY`) unless
-  `moveEntriesTo: "hidden"|<tierId>` is supplied; the bridge moves items via the C2b path first.
-  The dedicated hidden tier returns `TIER_HIDDEN_NOT_DELETABLE`.
-- Postcondition: the tier entry/cluster exists or is gone, tier-list membership and lock state
-  match, no orphan tier changes or conditional changes remain. Rename/reorder must change
-  persisted content/order; otherwise `TIER_STRUCTURE_UNSUPPORTED`.
-- Tests: add empty tier, delete empty tier, delete non-empty with move disposition, hidden tier
-  rejection, lock preservation, dry run/rollback, unsupported rename/reorder.
+- `fb_edit_tier_structure` exposes one op per call: `addTier`, `renameTier`, and `removeTier`.
+  `reorderTier` is not exposed because GUI order is not persisted order. `moveEntriesTo` is
+  deferred; non-empty removal requires a preceding `fb_edit_tier_list` move.
+- `addTier` resolves the non-hidden tier-list `EntryBuilder.elementAdder`, calls
+  `ElementAdder_Tier.addTier()`, optionally applies `CustomUserEntryDisplayName`, and uses
+  `TierChange.createChangeValue` through the app's change storage. It creates a custom tier/panel,
+  not a fixed option-file tier level. Only builders with `skipInitialEntry === true` are accepted,
+  so custom-rule groups cannot be used to create a tier entry.
+- `renameTier` resolves the tier panel by stable entry ID and writes only
+  `CustomUserEntryDisplayName`. It works on fixed and custom tier entries and does not move items,
+  change tier tags, or change locks. Fixed entries are recognized by non-empty tier tags; custom
+  tier entries by their tier-builder owner. Custom-rule panels are rejected.
+- `removeTier` resolves the entry through the non-hidden element adder. Fixed tiers return
+  `TIER_STRUCTURE_UNSUPPORTED`; the dedicated hidden panel returns
+  `TIER_HIDDEN_NOT_DELETABLE`; a non-empty panel returns `TIER_NOT_EMPTY` with its items. Empty
+  removal calls `removeTier(index)` plus `TierChange.removeConditionalChangesByEntryID`.
+- Postcondition: the entry/panel exists or is gone, exactly one tier add change was made, no
+  orphan tier/conditional changes remain, and all unrelated placements and locks are unchanged.
+  Dry runs are non-mutating.
+- Tests: dry-run add/rename/remove; add with and without a name; fixed/custom rename; reload
+  persistence; fixed/hidden/non-empty rejection; successful removal after moving the item;
+  unknown list, hidden builder, batch, stale revision, unloaded Customize; live add → rename →
+  remove with content fixpoint.
 
 ## 7. Architecture and safety invariants
 
@@ -295,7 +306,8 @@ Each slice is a separate commit with build/unit/contract/live verification and a
   `CONDITION_BATCH_CONFLICT`, `CONDITION_VALUE_INVALID`, `TARGET_WAYPOINT_NOT_FOUND`,
   `PRIORITY_INVALID`, `CUSTOM_RULE_EXISTS`, `CUSTOM_RULE_NAME_INVALID`, `SECTION_NOT_FOUND`,
   `SECTION_NOT_EMPTY`, `SECTION_EDIT_UNSUPPORTED`, `TIER_NOT_EMPTY`,
-  `TIER_HIDDEN_NOT_DELETABLE`, `TIER_STRUCTURE_UNSUPPORTED`, `NO_CHANGES`, plus the existing
+  `TIER_HIDDEN_NOT_DELETABLE`, `TIER_STRUCTURE_UNSUPPORTED`, `STRUCTURE_BATCH_UNSUPPORTED`,
+  `NO_CHANGES`, plus the existing
   `STATE_CHANGED`/`POSTCONDITION_FAILED`/`EDIT_FAILED`/`ROLLBACK_FAILED`.
 - Do not write `state/current` or a post-snapshot when the bridge returns a pre-apply error.
 
@@ -318,7 +330,8 @@ Each slice is a separate commit with build/unit/contract/live verification and a
     verify the effective values, then restore the exact content fixpoint;
   - create/clone/remove a test custom rule and restore;
   - rename/move/reorder a section and, if supported, create/delete a test section;
-  - add/delete a tier and restore;
+  - add, rename, and remove an empty tier entry and restore; verify fixed/hidden and non-empty
+    guards in the contract suite;
   - no open operations and the pre-existing content fixpoint is restored.
 - Docs: README implemented/not-implemented scope, skill workflow and errors, gap report Stage D
   status, plan file, bridge version note.
@@ -334,7 +347,8 @@ Each slice is a separate commit with build/unit/contract/live verification and a
 - Custom-rule add/clone/remove leaves no orphan conditional or tier changes.
 - Sections can be listed and, at minimum, renamed/moved/reordered; create/delete works if the app
   supports it and is explicitly unsupported otherwise.
-- Tiers can be added/deleted with lock/membership preservation; rename/reorder works if supported.
+- Tier entries can be added, renamed, and removed when empty, with lock/membership preservation;
+  fixed tier levels, tier reorder, and non-empty removal in one call are explicitly unsupported.
 - Build, unit, contract, and live tests pass; docs and tool counts are consistent; the working tree
   is clean and each slice is reviewed before commit.
 

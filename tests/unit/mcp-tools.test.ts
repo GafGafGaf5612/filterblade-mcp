@@ -11,6 +11,7 @@ const expectedTools = [
   "fb_edit_custom_rule",
   "fb_edit_rules",
   "fb_edit_tier_list",
+  "fb_edit_tier_structure",
   "fb_export_all",
   "fb_get_entry",
   "fb_get_custom_rule",
@@ -379,6 +380,43 @@ test("fb_edit_tier_list forwards tierListId, ops, dryRun, and idempotency key", 
       {op: "move", items: ["Ring"], targetEntryId: 357},
       {op: "add", items: ["Mageblood"], targetTier: "t2"},
       {op: "lock", items: ["Diamond"], locked: false},
+    ]);
+  });
+});
+
+test("fb_edit_tier_structure forwards tierListId, ops, dryRun, and idempotency key", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_edit_tier_structure",
+      arguments: {
+        expectedRevision: "sha256:test",
+        tierListId: 1000016,
+        idempotencyKey: "tier-structure-key-1",
+        dryRun: true,
+        ops: [
+          {op: "addTier", name: "New Tier", builderName: "?UniquesNewTier"},
+          {op: "renameTier", entryId: 355, name: "Renamed Tier"},
+          {op: "removeTier", entryId: "?UniquesNewTierabc123"},
+        ],
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    const input = calls.find((call) => call.method === "editTierStructure")?.args[0] as {
+      expectedRevision?: string;
+      tierListId?: string | number;
+      idempotencyKey?: string;
+      dryRun?: boolean;
+      ops?: unknown[];
+    };
+    assert.equal(input.expectedRevision, "sha256:test");
+    assert.equal(input.tierListId, 1000016);
+    assert.equal(input.idempotencyKey, "tier-structure-key-1");
+    assert.equal(input.dryRun, true);
+    assert.deepEqual(input.ops, [
+      {op: "addTier", name: "New Tier", builderName: "?UniquesNewTier"},
+      {op: "renameTier", entryId: 355, name: "Renamed Tier"},
+      {op: "removeTier", entryId: "?UniquesNewTierabc123"},
     ]);
   });
 });

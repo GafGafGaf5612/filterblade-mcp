@@ -475,6 +475,161 @@
     1000001: makeTierList(1000001, [goldPile], {}),
     1000094: makeTierList(1000094, [customTier, customTier], {})
   };
+  const tierEntries = [];
+
+  function tierBuilderDictionary() {
+    return window.gFilterBlade && window.gFilterBlade.commandManager
+      ? window.gFilterBlade.commandManager.entryBuilderDictionary
+      : {};
+  }
+
+  function detachTierEntry(entry) {
+    const id = String(entry.entryId);
+    for (const collection of [customEntries, tierEntries, window.gFilterBlade.filterData.filterEntries]) {
+      const index = collection.indexOf(entry);
+      if (index >= 0) collection.splice(index, 1);
+    }
+    for (const list of Object.values(tierLists)) {
+      const index = list.filterEntries.indexOf(entry);
+      if (index >= 0) list.filterEntries.splice(index, 1);
+    }
+    const builder = entry.parentEntryBuilder;
+    if (builder) {
+      if (builder.entryCollection) delete builder.entryCollection[id];
+      if (builder.integrationData) delete builder.integrationData[id];
+      if (builder.accessCluster && builder.accessCluster.default) {
+        builder.accessCluster.default.entryList = builder.accessCluster.default.entryList.filter((candidate) => candidate !== entry);
+      }
+      const adder = builder.elementAdder;
+      if (adder) {
+        const index = adder.currentEntries.indexOf(entry);
+        if (index >= 0) {
+          adder.currentEntries.splice(index, 1);
+          adder.childElements.splice(index, 1);
+        }
+      }
+    }
+  }
+
+  function removeTierEntryEverywhere(entry) {
+    const id = String(entry.entryId);
+    const groupId = entry.parentEntryBuilder ? entry.parentEntryBuilder.tierListGroup : null;
+    detachTierEntry(entry);
+    const content = JSON.parse(saveState.saveStateContent);
+    for (const group of content.changeGroups || []) {
+      group.groupChanges = (group.groupChanges || []).filter((change) => {
+        const value = change.changeValue || {};
+        return String(value.entryId) !== id;
+      });
+    }
+    saveState.saveStateContent = JSON.stringify(content);
+    saveState.meta_json_string.changeCount = (content.changeGroups || []).reduce(
+      (sum, group) => sum + (group.groupChanges ? group.groupChanges.length : 0),
+      0
+    );
+    syncTierGroupFor(groupId);
+  }
+
+  function syncTierGroupFor(tierListId) {
+    if (tierListId == null || !tierLists[String(tierListId)] || !tierGroupManager) return;
+    syncTierGroup(tierGroupManager.groups[String(tierListId)], tierLists[String(tierListId)]);
+  }
+
+  function attachTierEntry(entry, builder, list) {
+    const id = String(entry.entryId);
+    builder.entryCollection[id] = entry;
+    builder.integrationData[id] = {integrated: true};
+    builder.accessCluster.default.addEntry(entry);
+    builder.elementAdder.currentEntries.push(entry);
+    builder.elementAdder.childElements.push({content: [entry], entry});
+    customEntries.push(entry);
+    tierEntries.push(entry);
+    window.gFilterBlade.filterData.filterEntries.push(entry);
+    list.filterEntries.push(entry);
+  }
+
+  function makeTierBuilder(name, tierListGroup, hidden) {
+    const builder = {
+      name,
+      tierListGroup,
+      skipInitialEntry: true,
+      entryCollection: {},
+      integrationData: {},
+      accessCluster: {
+        default: {
+          entryList: [],
+          addEntry(entry) { this.entryList.push(entry); },
+          removeEntry(entryId) { this.entryList = this.entryList.filter((entry) => String(entry.entryId) !== String(entryId)); }
+        }
+      },
+      elementAdder: {
+        isHidden: hidden,
+        currentEntries: [],
+        childElements: [],
+        getIndexOfEntry(entry) { return this.currentEntries.indexOf(entry); },
+        async addTier() {
+          if (hidden) throw new Error("hidden tier builder");
+          const id = name + randomName(8);
+          const entry = makeEntry({
+            entryId: id,
+            name: "Unnamed Custom Rule",
+            conditional: true,
+            showHide: "Show",
+            parentEntryBuilder: builder,
+            metaData: {CustomUserEntryDisplayName: "Unnamed Custom Rule"},
+            conditions: [],
+            raw: ""
+          });
+          const list = tierLists[String(tierListGroup)];
+          entry.getTierList = () => list;
+          attachTierEntry(entry, builder, list);
+          syncTierGroupFor(tierListGroup);
+          window.gFilterBlade.changeStorage.addChange(
+            "tier",
+            window.TierChange.createChangeValue(name, "add", id)
+          );
+          return entry;
+        },
+        async removeTier(index) {
+          const entry = this.currentEntries[index];
+          if (!entry) return;
+          removeTierEntryEverywhere(entry);
+        }
+      },
+      reset() {
+        this.entryCollection = {};
+        this.integrationData = {};
+      }
+    };
+    return builder;
+  }
+
+  function materializeTierEntriesFromSave() {
+    const content = JSON.parse(saveState.saveStateContent);
+    for (const group of content.changeGroups || []) {
+      for (const change of group.groupChanges || []) {
+        if (change.changeType !== "tier" || !change.changeValue || change.changeValue.operation !== "add") continue;
+        const entryId = String(change.changeValue.entryId);
+        if (window.gFilterBlade.filterData.filterEntries.some((entry) => String(entry.entryId) === entryId)) continue;
+        const builder = tierBuilderDictionary()[String(change.changeValue.entryBuilderName)];
+        if (!builder || !builder.elementAdder) continue;
+        const list = tierLists[String(builder.tierListGroup)];
+        if (!list) continue;
+        const entry = makeEntry({
+          entryId,
+          name: "Unnamed Custom Rule",
+          conditional: true,
+          showHide: "Show",
+          parentEntryBuilder: builder,
+          metaData: {CustomUserEntryDisplayName: "Unnamed Custom Rule"},
+          conditions: [],
+          raw: ""
+        });
+        entry.getTierList = () => list;
+        attachTierEntry(entry, builder, list);
+      }
+    }
+  }
 
   function upsertTierChange(entry, ident, newValue) {
     const content = JSON.parse(saveState.saveStateContent);
@@ -626,18 +781,29 @@
         await this.moveValue_AndFilter(items, targetId);
       }
     };
+    syncTierGroup(group, list);
+    return group;
+  }
+
+  function syncTierGroup(group, list) {
+    group.panels = {};
+    group.dedicatedHiddenPanelId = null;
     list.filterEntries.forEach((entry, index) => {
       const panel = makeTierPanel(group, list, entry, index);
       group.panels[String(panel.id)] = panel;
       if (panel.settings.isTheDedicatedHiddenPanel) group.dedicatedHiddenPanelId = panel.id;
     });
-    return group;
   }
 
+  let tierGroupManager = null;
   function CustomSetGetGlobalSetGroupManager() {
-    const groups = {};
-    for (const id of Object.keys(tierLists)) groups[id] = makeTierGroup(id, tierLists[id]);
-    return {groups};
+    if (!tierGroupManager) {
+      tierGroupManager = {groups: {}};
+      for (const id of Object.keys(tierLists)) tierGroupManager.groups[id] = makeTierGroup(id, tierLists[id]);
+      return tierGroupManager;
+    }
+    for (const id of Object.keys(tierLists)) syncTierGroup(tierGroupManager.groups[id], tierLists[id]);
+    return tierGroupManager;
   }
   function CustomSet() {
     throw new Error("CustomSet is not constructed directly in the fake app");
@@ -822,6 +988,7 @@
   }
 
   function resetEntries() {
+    for (const entry of tierEntries.slice()) detachTierEntry(entry);
     for (const entry of window.__testState.createdEntries || []) {
       const customIndex = customEntries.indexOf(entry);
       if (customIndex >= 0) customEntries.splice(customIndex, 1);
@@ -859,6 +1026,7 @@
       entry.reset();
       if (entry.parentEntryBuilder && typeof entry.parentEntryBuilder.reset === "function") entry.parentEntryBuilder.reset();
     }
+    materializeTierEntriesFromSave();
     for (const entry of btmEntries) entry.reset();
   }
 
@@ -1207,6 +1375,13 @@
   };
   window.BaseTypeMatrixData = FakeBaseTypeMatrixData;
 
+  const uniquesTierBuilder = makeTierBuilder("?UniquesNewTier", 1000016, false);
+  const uniquesHiddenTierBuilder = makeTierBuilder("?UniquesNewTiersHidden", 1000016, true);
+  const goldTierBuilder = makeTierBuilder("?GoldNewTier", 1000001, false);
+  const universalTierBuilder = makeTierBuilder("?CUniversalCustomRuleD", 1000094, false);
+  universalTierBuilder.skipInitialEntry = false;
+  hiddenTier.parentEntryBuilder = uniquesHiddenTierBuilder;
+
   window.gFilterBlade = {
     isLoaded: true,
     aversion: "test-1",
@@ -1255,10 +1430,10 @@
     commandManager: {
       entryBuilderDictionary: {
         "?CCustomRule": fakeCustomBuilder,
-        "?UniquesNewTier": {tierListGroup: 1000016},
-        "?UniquesNewTiersHidden": {tierListGroup: 1000016},
-        "?GoldNewTier": {tierListGroup: 1000001},
-        "?CUniversalCustomRuleD": {tierListGroup: 1000094}
+        "?UniquesNewTier": uniquesTierBuilder,
+        "?UniquesNewTiersHidden": uniquesHiddenTierBuilder,
+        "?GoldNewTier": goldTierBuilder,
+        "?CUniversalCustomRuleD": universalTierBuilder
       }
     },
     optionData: {inputFile: {raw: btmOptionText}},

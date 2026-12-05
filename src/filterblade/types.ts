@@ -227,6 +227,35 @@ export type CustomRuleEditResult = {
   operationId: string;
 };
 
+export type TierStructureOp =
+  | {op: "addTier"; name?: string; builderName?: string}
+  | {op: "renameTier"; entryId: string | number; name: string}
+  | {op: "removeTier"; entryId: string | number};
+
+export type TierStructureChange = {
+  entryId: string;
+  property: "addTier" | "renameTier" | "removeTier";
+  from: unknown;
+  to: unknown;
+};
+
+export type TierStructureEditInput = {
+  tierListId: string | number;
+  expectedRevision: string;
+  dryRun?: boolean;
+  idempotencyKey?: string;
+  ops: TierStructureOp[];
+};
+
+export type TierStructureEditResult = {
+  revision: string;
+  changes: TierStructureChange[];
+  createdEntryId?: string | null;
+  snapshot: string;
+  dryRun: boolean;
+  operationId: string;
+};
+
 export type CustomRulesResult = {
   revision: string;
   rules: CustomRuleSummary[];

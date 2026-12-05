@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 50;
-export const BRIDGE_GLOBAL = "__fbBridge_v50";
+export const BRIDGE_VERSION = 55;
+export const BRIDGE_GLOBAL = "__fbBridge_v55";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -917,6 +917,87 @@ export const BRIDGE_SOURCE = String.raw`
       tier: tierPanelTier(panel),
       locked: !!locked
     };
+  }
+
+  function tierChangesFor(save, entryId) {
+    const wanted = String(entryId);
+    const out = [];
+    const content = parseContent(save);
+    for (const group of content && content.changeGroups ? content.changeGroups : []) {
+      for (const change of group.groupChanges ? group.groupChanges : []) {
+        if (change.changeType !== "tier" || !change.changeValue) continue;
+        if (String(change.changeValue.entryId) === wanted) out.push(change.changeValue);
+      }
+    }
+    return out;
+  }
+
+  function isTierBuilder(builder) {
+    return !!builder && !!builder.elementAdder && builder.skipInitialEntry === true;
+  }
+
+  function isTierStructureEntry(entry) {
+    if (!entry) return false;
+    if (entry.tierTagType != null && String(entry.tierTagType) !== "") return true;
+    if (entry.tierTagTier != null && String(entry.tierTagTier) !== "") return true;
+    const builder = entry.parentEntryBuilder || entry.entryBuilder;
+    return !!(builder && builder.skipInitialEntry === true);
+  }
+
+  function tierBuilderFor(f, tierListId, builderName) {
+    const dictionary = f && f.commandManager ? f.commandManager.entryBuilderDictionary : null;
+    if (!dictionary) return {error: {code: "TIER_LIST_NOT_EDITABLE", details: {reason: "builder dictionary unavailable"}}};
+    if (builderName != null) {
+      const builder = dictionary[String(builderName)];
+      if (!builder || !builder.elementAdder) {
+        return {error: {code: "TIER_TARGET_NOT_FOUND", details: {builderName: String(builderName)}}};
+      }
+      if (Number(builder.tierListGroup) !== Number(tierListId)) {
+        return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "builder belongs to another tier list", builderName: String(builderName)}}};
+      }
+      if (builder.elementAdder.isHidden) {
+        return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "hidden builder", builderName: String(builderName)}}};
+      }
+      if (!isTierBuilder(builder)) {
+        return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "builder is not a tier builder", builderName: String(builderName)}}};
+      }
+      return {builder};
+    }
+    const candidates = Object.values(dictionary).filter((builder) =>
+      isTierBuilder(builder) && Number(builder.tierListGroup) === Number(tierListId) && !builder.elementAdder.isHidden
+    );
+    if (candidates.length === 0) {
+      return {error: {code: "TIER_LIST_NOT_EDITABLE", details: {reason: "no non-hidden tier builder", tierListId: String(tierListId)}}};
+    }
+    if (candidates.length > 1) {
+      return {
+        error: {
+          code: "TIER_TARGET_AMBIGUOUS",
+          details: {reason: "multiple tier builders", tierListId: String(tierListId), builders: candidates.map((builder) => String(builder.name))}
+        }
+      };
+    }
+    return {builder: candidates[0]};
+  }
+
+  function tierGroupFor(f, tierListId) {
+    if (typeof CustomSet === "undefined" || typeof CustomSet.getGlobalSetGroupManager !== "function") {
+      return {error: {code: "TIER_LIST_NOT_EDITABLE", details: {reason: "CustomSet unavailable"}}};
+    }
+    const manager = CustomSet.getGlobalSetGroupManager();
+    const group = manager && manager.groups ? manager.groups[String(tierListId)] : null;
+    if (!group || !group.panels) {
+      return {error: {code: "TIER_LIST_NOT_EDITABLE", details: {tierListId: String(tierListId)}}};
+    }
+    return {group, panels: Object.values(group.panels)};
+  }
+
+  function tierPanelForEntry(panels, entryId) {
+    const wanted = String(entryId);
+    const matches = panels.filter((panel) => tierPanelEntryId(panel) === wanted);
+    if (matches.length === 0) return {error: {code: "TIER_TARGET_NOT_FOUND", details: {entryId: wanted}}};
+    if (matches.length > 1) return {error: {code: "TIER_TARGET_AMBIGUOUS", details: {entryId: wanted, count: matches.length}}};
+    return {panel: matches[0]};
   }
 
   function tierAllowedKeys(group) {
@@ -2581,6 +2662,340 @@ export const BRIDGE_SOURCE = String.raw`
           };
         }
         return {data: {beforeRevision, revision: afterRevision, changes, dryRun: false, saveState: after}};
+      } finally {
+        if (opId) window.__fbOperation = {busy: false, opId};
+      }
+    },
+
+    async applyTierStructureEdits(tierListId, ops, options) {
+      const opId = options && options.opId ? String(options.opId) : null;
+      if (opId) window.__fbOperation = {busy: true, opId};
+      try {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (!options || options.expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        if (!Array.isArray(ops) || ops.length !== 1) {
+          return {error: {code: "STRUCTURE_BATCH_UNSUPPORTED"}};
+        }
+        const op = ops[0];
+        if (!op || typeof op !== "object" || ["addTier", "renameTier", "removeTier"].indexOf(op.op) < 0) {
+          return {error: {code: "OPS_INVALID", details: {op: op && op.op}}};
+        }
+        const groupResult = tierGroupFor(f, tierListId);
+        if (groupResult.error) return groupResult;
+        const group = groupResult.group;
+        const panels = groupResult.panels;
+        let beforePlacements;
+        let beforeLocks;
+        try {
+          beforePlacements = tierPanelPlacements(group);
+          beforeLocks = tierPanelLocks(group);
+        } catch (error) {
+          return {
+            error: {
+              code: "TIER_LIST_NOT_EDITABLE",
+              details: {reason: "lock state unavailable", message: String(error && error.message ? error.message : error)}
+            }
+          };
+        }
+        const applyName = async (entryId, entry, name) => {
+          const identifier = {identifier: "CustomUserEntryDisplayName", mode: "normal", index: 1, version: 3, isReal: false};
+          const changeValue = ConditionalChange.createChangeValue(String(entryId), identifier, {newName: name});
+          await f.changeStorage.addAndApplyChange("conditional", changeValue, entry);
+        };
+        const placementProblems = () => {
+          let afterPlacements;
+          let afterLocks;
+          try {
+            afterPlacements = tierPanelPlacements(group);
+            afterLocks = tierPanelLocks(group);
+          } catch (error) {
+            return [{reason: "postcondition unavailable", message: String(error && error.message ? error.message : error)}];
+          }
+          const problems = [];
+          const bases = new Set([...beforePlacements.keys(), ...afterPlacements.keys()]);
+          for (const baseType of bases) {
+            const beforeSet = beforePlacements.get(baseType) || new Set();
+            const afterSet = afterPlacements.get(baseType) || new Set();
+            if ([...beforeSet].sort().join("|") !== [...afterSet].sort().join("|")) {
+              problems.push({baseType, reason: "placement changed", before: [...beforeSet], after: [...afterSet]});
+            }
+          }
+          const lockBases = new Set([...beforeLocks.keys(), ...afterLocks.keys()]);
+          for (const baseType of lockBases) {
+            if ((beforeLocks.get(baseType) || false) !== (afterLocks.get(baseType) || false)) {
+              problems.push({baseType, reason: "lock changed", before: beforeLocks.get(baseType) || false, after: afterLocks.get(baseType) || false});
+            }
+          }
+          return problems;
+        };
+        const fail = async (code, details) => {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? code : "ROLLBACK_FAILED",
+              details: {...details, rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        };
+
+        if (op.op === "addTier") {
+          const builderResult = tierBuilderFor(f, tierListId, op.builderName);
+          if (builderResult.error) return builderResult;
+          const builder = builderResult.builder;
+          const adder = builder.elementAdder;
+          if (!adder || typeof adder.addTier !== "function") {
+            return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "addTier unavailable", builderName: String(builder.name)}}};
+          }
+          const name = op.name == null ? null : validRuleName(op.name);
+          if (op.name != null && name == null) return {error: {code: "NAME_INVALID", details: {name: op.name}}};
+          if (options.dryRun) {
+            return {
+              data: {
+                beforeRevision,
+                revision: beforeRevision,
+                changes: [{
+                  entryId: "",
+                  property: "addTier",
+                  from: null,
+                  to: {name, tierListId: String(tierListId), builderName: String(builder.name)}
+                }],
+                createdEntryId: null,
+                dryRun: true,
+                saveState: before
+              }
+            };
+          }
+          let entry;
+          try {
+            entry = await adder.addTier();
+            if (!entry || entry.entryId == null) throw new Error("created tier entry missing");
+            if (name != null) await applyName(entry.entryId, entry, name);
+          } catch (error) {
+            const restored = await restoreState(before);
+            return {
+              error: {
+                code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+                message: String(error && error.message ? error.message : error),
+                details: {rolledBack: restored.ok, restoreError: restored.message}
+              }
+            };
+          }
+          const entryId = String(entry.entryId);
+          const after = f.changeStorage.getAutoSave();
+          const afterRevision = await sha256(canonicalJson(after));
+          const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+          const created = entries.find((candidate) => String(candidate.entryId) === entryId) || null;
+          const afterPanels = Object.values(group.panels || {});
+          const panel = afterPanels.find((candidate) => tierPanelEntryId(candidate) === entryId) || null;
+          const index = adder.getIndexOfEntry ? adder.getIndexOfEntry(created) : -1;
+          const child = Array.isArray(adder.childElements) && index >= 0 ? adder.childElements[index] : null;
+          const addChanges = tierChangesFor(after, entryId).filter((value) => value && value.operation === "add" && String(value.entryBuilderName) === String(builder.name));
+          const problems = placementProblems();
+          const ok = !!created && !!panel && index >= 0 && child != null && addChanges.length === 1 &&
+            (name == null || created.getDisplayName() === name) && problems.length === 0;
+          if (!ok) {
+            return await fail("POSTCONDITION_FAILED", {
+              op: op.op,
+              entryId,
+              created: !!created,
+              panel: !!panel,
+              adderIndex: index,
+              child: child != null,
+              addChanges,
+              name: created && typeof created.getDisplayName === "function" ? created.getDisplayName() : null,
+              expectedName: name,
+              problems
+            });
+          }
+          return {
+            data: {
+              beforeRevision,
+              revision: afterRevision,
+              changes: [{
+                entryId,
+                property: "addTier",
+                from: null,
+                to: {
+                  name: typeof created.getDisplayName === "function" ? created.getDisplayName() : null,
+                  tierListId: String(tierListId),
+                  builderName: String(builder.name)
+                }
+              }],
+              createdEntryId: entryId,
+              dryRun: false,
+              saveState: after
+            }
+          };
+        }
+
+        if (op.op === "renameTier") {
+          const panelResult = tierPanelForEntry(panels, op.entryId);
+          if (panelResult.error) return panelResult;
+          const panel = panelResult.panel;
+          const entry = panel.filterEntry;
+          if (!entry) return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "panel entry unavailable", entryId: String(op.entryId)}}};
+          if (panel.settings && panel.settings.isTheDedicatedHiddenPanel) {
+            return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "hidden tier entry", entryId: String(op.entryId)}}};
+          }
+          if (!isTierStructureEntry(entry)) {
+            return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "not a tier entry", entryId: String(op.entryId)}}};
+          }
+          const name = validRuleName(op.name);
+          if (name == null) return {error: {code: "NAME_INVALID", details: {name: op.name}}};
+          const beforeName = typeof entry.getDisplayName === "function" ? entry.getDisplayName() : "";
+          if (options.dryRun) {
+            return {
+              data: {
+                beforeRevision,
+                revision: beforeRevision,
+                changes: [{entryId: String(op.entryId), property: "renameTier", from: beforeName, to: name}],
+                createdEntryId: null,
+                dryRun: true,
+                saveState: before
+              }
+            };
+          }
+          try {
+            await applyName(op.entryId, entry, name);
+          } catch (error) {
+            const restored = await restoreState(before);
+            return {
+              error: {
+                code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+                message: String(error && error.message ? error.message : error),
+                details: {rolledBack: restored.ok, restoreError: restored.message}
+              }
+            };
+          }
+          const after = f.changeStorage.getAutoSave();
+          const actualName = typeof entry.getDisplayName === "function" ? entry.getDisplayName() : "";
+          const problems = placementProblems();
+          if (actualName !== name || problems.length > 0) {
+            return await fail("POSTCONDITION_FAILED", {
+              op: op.op,
+              entryId: String(op.entryId),
+              expectedName: name,
+              actualName,
+              problems
+            });
+          }
+          return {
+            data: {
+              beforeRevision,
+              revision: await sha256(canonicalJson(after)),
+              changes: [{entryId: String(op.entryId), property: "renameTier", from: beforeName, to: name}],
+              createdEntryId: null,
+              dryRun: false,
+              saveState: after
+            }
+          };
+        }
+
+        const panelResult = tierPanelForEntry(panels, op.entryId);
+        if (panelResult.error) return panelResult;
+        const panel = panelResult.panel;
+        const entry = panel.filterEntry;
+        if (!entry) return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "panel entry unavailable", entryId: String(op.entryId)}}};
+        if (panel.settings && panel.settings.isTheDedicatedHiddenPanel) {
+          return {error: {code: "TIER_HIDDEN_NOT_DELETABLE", details: {entryId: String(op.entryId)}}};
+        }
+        if (!isTierStructureEntry(entry)) {
+          return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "not a tier entry", entryId: String(op.entryId)}}};
+        }
+        const builder = entry.parentEntryBuilder || entry.entryBuilder || null;
+        const adder = builder && builder.elementAdder ? builder.elementAdder : null;
+        if (!builder || !adder || typeof adder.getIndexOfEntry !== "function" || typeof adder.removeTier !== "function") {
+          return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "tier element adder unavailable", entryId: String(op.entryId)}}};
+        }
+        const index = adder.getIndexOfEntry(entry);
+        if (index == null || index < 0) {
+          return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "fixed tier entry is not removable", entryId: String(op.entryId)}}};
+        }
+        const panelItems = Array.isArray(panel.value) ? panel.value.slice() : [];
+        const entryItems = safeDynamic(entry, "BaseType");
+        const items = Array.from(new Set([
+          ...panelItems,
+          ...(Array.isArray(entryItems) ? entryItems.map(String) : []),
+        ]));
+        if (items.length > 0) {
+          return {error: {code: "TIER_NOT_EMPTY", details: {entryId: String(op.entryId), items}}};
+        }
+        const beforeName = typeof entry.getDisplayName === "function" ? entry.getDisplayName() : "";
+        if (options.dryRun) {
+          return {
+            data: {
+              beforeRevision,
+              revision: beforeRevision,
+              changes: [{
+                entryId: String(op.entryId),
+                property: "removeTier",
+                from: {name: beforeName, tierListId: String(tierListId), items: []},
+                to: null
+              }],
+              createdEntryId: null,
+              dryRun: true,
+              saveState: before
+            }
+          };
+        }
+        try {
+          await adder.removeTier(index);
+          if (typeof TierChange !== "undefined" && typeof TierChange.removeConditionalChangesByEntryID === "function") {
+            TierChange.removeConditionalChangesByEntryID(
+              TierChange.createChangeValue(builder.name, "remove", String(op.entryId)),
+            );
+          }
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        const after = f.changeStorage.getAutoSave();
+        const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+        const remaining = entries.find((candidate) => String(candidate.entryId) === String(op.entryId)) || null;
+        const remainingPanel = Object.values(group.panels || {}).find((candidate) => tierPanelEntryId(candidate) === String(op.entryId)) || null;
+        const residualTier = tierChangesFor(after, op.entryId);
+        const residualConditional = Array.from(conditionalChangeMap(after).keys()).filter((key) => key.startsWith(String(op.entryId) + "|"));
+        const problems = placementProblems();
+        const ok = !remaining && !remainingPanel && residualTier.length === 0 && residualConditional.length === 0 && problems.length === 0;
+        if (!ok) {
+          return await fail("POSTCONDITION_FAILED", {
+            op: op.op,
+            entryId: String(op.entryId),
+            remaining: !!remaining,
+            panel: !!remainingPanel,
+            residualTier,
+            residualConditional,
+            problems
+          });
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(after)),
+            changes: [{
+              entryId: String(op.entryId),
+              property: "removeTier",
+              from: {name: beforeName, tierListId: String(tierListId), items: []},
+              to: null
+            }],
+            createdEntryId: null,
+            dryRun: false,
+            saveState: after
+          }
+        };
       } finally {
         if (opId) window.__fbOperation = {busy: false, opId};
       }

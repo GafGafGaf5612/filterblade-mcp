@@ -2,7 +2,7 @@ import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
 import {z} from "zod";
 import type {FilterBladeSession} from "../filterblade/session.js";
 import type {MyFiltersSaveInput} from "../filterblade/myfilters.js";
-import type {CustomRuleOp, EditOp, ListEntriesFilter, ListRulesFilter} from "../filterblade/types.js";
+import type {CustomRuleOp, EditOp, ListEntriesFilter, ListRulesFilter, TierStructureOp} from "../filterblade/types.js";
 
 export type ToolHooks = {
   onToolStart?: () => void;
@@ -454,6 +454,51 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           expectedRevision: args.expectedRevision,
           tierListId: args.tierListId,
           ops: args.ops,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_edit_tier_structure",
+    {
+      title: "Edit tier entry structure",
+      description:
+        "Add, rename, or remove a tier entry in one tierListId. addTier creates an empty custom tier entry (optional name/builderName); renameTier works on fixed and custom tier entries; removeTier only removes an empty custom tier entry. Move its items with fb_edit_tier_list first; non-empty removal fails with TIER_NOT_EMPTY. Fixed and hidden tier entries cannot be removed. Requires expectedRevision; use dryRun first.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        tierListId: entryIdInputSchema,
+        idempotencyKey: z.string().min(1).max(200).optional(),
+        dryRun: z.boolean().optional(),
+        ops: z
+          .array(
+            z.discriminatedUnion("op", [
+              z.object({
+                op: z.literal("addTier"),
+                name: z.string().min(1).max(200).optional(),
+                builderName: z.string().min(1).max(200).optional(),
+              }),
+              z.object({
+                op: z.literal("renameTier"),
+                entryId: entryIdInputSchema,
+                name: z.string().min(1).max(200),
+              }),
+              z.object({
+                op: z.literal("removeTier"),
+                entryId: entryIdInputSchema,
+              }),
+            ]),
+          )
+          .min(1),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.editTierStructure({
+          expectedRevision: args.expectedRevision,
+          tierListId: args.tierListId,
+          ops: args.ops as TierStructureOp[],
           ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
           ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
         }),

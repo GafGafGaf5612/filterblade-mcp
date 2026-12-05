@@ -1,7 +1,7 @@
 # `scibob baza` gap report
 
 Date: 2026-11-30
-Scope: Stage A + B2 + C1 + C2 MCP against a real 1.6 MB user filter. The B1 read model, S0 journal/async work, B2 catalog appearance writes, C1 tier-list/BTM reads, and C2a/C2b tiering writes are implemented; Stage D is not.
+Scope: Stage A + B2 + C1 + C2 + D MCP against a real 1.6 MB user filter. The B1 read model, S0 journal/async work, B2 catalog appearance writes, C1 tier-list/BTM reads, C2a/C2b tiering writes, and D1-D5 custom-rule, section-read, and tier-entry lifecycle work are implemented.
 
 ## 1. Filter shape
 
@@ -394,13 +394,13 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
 - All three reads require `changeStorage.getCurrentlyLoadedSaveState()`; otherwise they return
   `CUSTOMIZER_NOT_LOADED`. `fb_status` exposes `saveLoaded`, `customizerLoaded`,
   `customRuleCount`, and `sectionCount`.
-- At D1 the bridge was `v35` and the server registered 34 tools; D2 raises both to `v39`/35. The fake-app contract covers loaded and
+- At D1 the bridge was `v35` and the server registered 34 tools; D2 raised both to `v39`/35. The fake-app contract covers loaded and
   unloaded states, real waypoint entry objects, comment orphans, frozen/tier exclusion, duplicate
   conditions, and `Continue` actions. The live test covers the unloaded gate; the loaded branch is
   run after the user loads the filter in Customize. A read-only live shape probe found 64 waypoint
   entry objects (zero strings), 49 tagged waypoint sections, and 17 `comment:` orphans; no entry ID
   resolved to `[object Object]`.
-- At D1 custom-rule writes, lifecycle, and section edits remained; D2-D3 now cover custom-rule edits and lifecycle, D4 covers read-only section metadata plus rule placement, and tier structure remains D5.
+- At D1 custom-rule writes, lifecycle, and section edits remained; D2-D3 now cover custom-rule edits and lifecycle, D4 covers read-only section metadata plus rule placement, and D5 covers the tier-entry lifecycle.
 
 ### D2 implemented: existing custom-rule edits
 
@@ -423,7 +423,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   apply/restore, duplicate indexes, list add/remove, invalid values/operators, postcondition
   rollback, and custom appearance. The live unloaded gate passes; the loaded priority/revert
   branch is run after the user loads the filter in Customize.
-- Custom-rule lifecycle is D3; D4 verified that section metadata is read-only and covered rule placement; tier structure remains D5.
+- Custom-rule lifecycle is D3; D4 verified that section metadata is read-only and covered rule placement; D5 now implements the tier-entry lifecycle.
 
 ### D3 implemented and live-verified: custom-rule lifecycle
 
@@ -457,8 +457,34 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   non-mutating, so a target dry run leaves the revision unchanged.
 - A loaded `scibob baza` run moved a custom rule to a different section, verified the new
   `targetWaypoint`/`targetSection`, and restored the original target through the pre-edit snapshot
-  with no pending operation. The bridge is `v50`; the server still registers 35 tools.
-- D5 tier structure remains open.
+  with no pending operation. The bridge was `v50` at D4 completion; D5 raises it to `v55`.
+
+### D5 implemented: tier-entry lifecycle
+
+- FilterBlade's "Add tier" control calls `ElementAdder_Tier.addTier()`, which creates a new tier
+  entry and panel; it does not create a fixed `t1`/`t2` level. Fixed tier levels come from the
+  option file and cannot be created or deleted through save/load.
+- `fb_edit_tier_structure` takes one op per call. `addTier` resolves the non-hidden tier builder,
+  calls `addTier()`, optionally applies `CustomUserEntryDisplayName`, and verifies exactly one tier
+  add change and one panel. `dryRun` returns `createdEntryId: null` without mutating.
+- `addTier` only accepts a true tier builder (`skipInitialEntry === true`), so custom-rule groups
+  such as `1000094` return `TIER_LIST_NOT_EDITABLE`. `renameTier`/`removeTier` only accept fixed
+  tier entries (non-empty tier tags) or entries owned by a tier builder; custom-rule panels return
+  `TIER_STRUCTURE_UNSUPPORTED`.
+- `renameTier` works on fixed and custom tier entries through a `CustomUserEntryDisplayName`
+  conditional change. It does not move items, change tier tags, or change locks. This was verified
+  live on a fixed tier before the final API shape was fixed.
+- `removeTier` resolves the entry through the non-hidden element adder, refuses fixed tiers
+  (`TIER_STRUCTURE_UNSUPPORTED`), the dedicated hidden panel (`TIER_HIDDEN_NOT_DELETABLE`), and
+  non-empty panels (`TIER_NOT_EMPTY` with the item list). The caller moves items with
+  `fb_edit_tier_list` first; `moveEntriesTo` is deferred. Removal calls `removeTier(index)` plus
+  `TierChange.removeConditionalChangesByEntryID`, and the postcondition checks the entry, panel,
+  tier changes, conditional keys, placements, and locks.
+- A loaded `scibob baza` run dry-ran and added an empty custom tier, renamed it, dry-ran and removed
+  it, verified byte-identical save content, and left no pending operation. Contract coverage adds
+  fixed/hidden rejection, non-empty rejection and recovery after moving the item, stale revision,
+  unloaded Customize, hidden builder, batch rejection, and reload persistence.
+- The bridge is `v55`; the server registers 36 tools. No test tier entry remains in the live filter.
 
 
 ## 7. Cross-cutting requirements
@@ -498,7 +524,8 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
    - D2 existing custom-rule edits: implemented; loaded priority/revert passed.
    - D3 custom-rule lifecycle: implemented and live-verified.
    - D4 read-only section metadata and rule placement: implemented and live-verified.
-   - D5 tier structure: proposed.
+   - D5 tier-entry lifecycle: implemented and live-verified; fixed tier-level create/delete, tier
+     reorder, and non-empty removal disposition remain deferred.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud
    iteration 0 state after the test.
 

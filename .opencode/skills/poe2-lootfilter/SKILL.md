@@ -1,6 +1,6 @@
 ---
 name: poe2-lootfilter
-description: Edit Path of Exile 2 loot filters through a live FilterBlade session with the filterblade MCP server. Use for reading the full entry catalog, tier lists, base-tier mapping, rule colors, font sizes, Show/Hide, sounds, effects, minimap icons, DisableDropSound, style combos, BTM and tier-list writes, diffs, snapshots, revert, exporting all strictnesses, and explicit My Filters cloud saves.
+description: Edit Path of Exile 2 loot filters through a live FilterBlade session with the filterblade MCP server. Use for reading the full entry catalog, tier lists, base-tier mapping, rule colors, font sizes, Show/Hide, sounds, effects, minimap icons, DisableDropSound, style combos, BTM and tier-list writes, tier-entry structure, diffs, snapshots, revert, exporting all strictnesses, and explicit My Filters cloud saves.
 ---
 
 # PoE2 loot filter through FilterBlade
@@ -11,13 +11,13 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 
 - In OpenCode Code Mode, tools are grouped under the server name: `tools.filterblade.fb_status(...)`, `tools.filterblade.fb_edit_rules(...)`, and so on.
 - In clients without Code Mode, call the same tools directly by name: `fb_status`, `fb_edit_rules`, and so on.
-- The server registers 35 tools: `fb_status`, `fb_open`, `fb_list_entries`, `fb_get_entry`, `fb_list_custom_rules`, `fb_get_custom_rule`, `fb_list_sections`, `fb_resolve_entry`, `fb_list_appearance_options`, `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`, `fb_edit_btm`, `fb_edit_tier_list`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_edit_custom_rule`, `fb_recover_operation`, `fb_list_operations`, `fb_get_operation`, `fb_wait_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
+- The server registers 36 tools: `fb_status`, `fb_open`, `fb_list_entries`, `fb_get_entry`, `fb_list_custom_rules`, `fb_get_custom_rule`, `fb_list_sections`, `fb_resolve_entry`, `fb_list_appearance_options`, `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`, `fb_edit_btm`, `fb_edit_tier_list`, `fb_edit_tier_structure`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_edit_custom_rule`, `fb_recover_operation`, `fb_list_operations`, `fb_get_operation`, `fb_wait_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
 - Catalog reads: `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`. They cover catalog, custom, tier, section, filler, and comment entries by stable `entryId`, including conditions, style combos, sound, effect, minimap, and `DisableDropSound`. `fb_get_entry` conditions carry `lineIndex`, `identIndex`, and `kind`, so duplicate idents stay distinguishable.
 - Custom-rule reads: `fb_list_custom_rules`, `fb_get_custom_rule`. They require the filter to be loaded in Customize (`saveLoaded`/`customizerLoaded` in `fb_status`); otherwise they return `CUSTOMIZER_NOT_LOADED`. Conditions preserve duplicate idents with `lineIndex` and `identIndex`; `Continue` is under `actions`, and `conditionCount` counts structural conditions only.
 - Section reads: `fb_list_sections` returns waypoint sections and orphan section comments. It also requires the loaded Customize state. `FilterWaypoint.entry` may be an entry object or an ID; orphans are resolved through `isSectionEntry()` tags, including `comment:` section entries. Sections and orphans expose `capabilities: ["read"]`; section metadata is not persisted by FilterBlade and must not be mutated.
-- Tier and BTM reads: `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`. Tier-list writes use `fb_edit_tier_list`; BTM writes use `fb_edit_btm`.
+- Tier and BTM reads: `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`. Tier-list item writes use `fb_edit_tier_list`; tier-entry add/rename/empty-remove uses `fb_edit_tier_structure`; BTM writes use `fb_edit_btm`.
 - Custom-rule edits: `fb_edit_custom_rule`. Requires the loaded Customize state and `expectedRevision`; supports `dryRun`. It can add from a template, clone an existing rule, remove a rule, rename, set target/priority, and set/remove scalar or list conditions by stable `entryId`; duplicate idents use `identIndex`. Lifecycle ops are one per call. Lifecycle IDs are deterministic and include the template builder name; lifecycle dry runs validate preconditions without mutating the filter. Use `setTarget`/`setPriority` to move or reorder a custom rule across existing sections. Frozen templates, tier entries, sections, fillers, and comments are not editable. Appearance and visibility for custom rules use `fb_edit_rules` with the custom `entryId`.
-- Editable now: text color, border color, background color, font size, Show/Hide, sound, effect, minimap icon, `DisableDropSound`, and style-combo set/detach, on catalog rules by `id`/stable `entryId` and on editable custom rules by `entryId`; custom-rule add/clone/remove, rename/target/priority, and conditions; BTM tier and lock changes for base types already represented in the BTM tier entries; and tier-list move/add/remove/lock changes. Section metadata is not persisted by FilterBlade, so it is read-only; tier structure remains D5. Do not claim section rename/reorder/create/delete or tier structure works or fake them with direct file edits.
+- Editable now: text color, border color, background color, font size, Show/Hide, sound, effect, minimap icon, `DisableDropSound`, and style-combo set/detach, on catalog rules by `id`/stable `entryId` and on editable custom rules by `entryId`; custom-rule add/clone/remove, rename/target/priority, and conditions; BTM tier and lock changes for base types already represented in the BTM tier entries; tier-list move/add/remove/lock changes; and tier-entry add, rename, and empty remove. Section metadata is not persisted by FilterBlade, so it is read-only. Do not claim section rename/reorder/create/delete, fixed tier-level create/delete, tier reorder, or non-empty tier removal works or fake them with direct file edits.
 
 ## Mandatory workflow
 
@@ -90,6 +90,14 @@ Tier-list writes and BTM writes are implemented. Use the read tools to choose th
 - Start with `dryRun: true`. The returned change shows the source and destination entry/tier and lock state; `null` means the item is no longer assigned.
 - Duplicate items in one batch return `DUPLICATE_TARGET`; a no-op returns `NO_CHANGES`. A failed or no-op attempt still records a pre-snapshot and a failed journal entry, but does not change the filter or write a post-snapshot.
 
+## Tier-entry structure
+
+- `fb_edit_tier_structure` takes `expectedRevision`, one `tierListId`, and exactly one op: `addTier` (`name?`, `builderName?`), `renameTier` (`entryId`, `name`), or `removeTier` (`entryId`). It requires the loaded Customize state and supports `dryRun`.
+- `addTier` creates a new empty custom tier entry and panel; it does not create a fixed `t1`/`t2` level. The ID starts with the tier builder name and is returned as `createdEntryId`. Omit `builderName` when the list has one non-hidden builder; a hidden builder returns `TIER_STRUCTURE_UNSUPPORTED`.
+- `renameTier` works on fixed and custom tier entries and writes only `CustomUserEntryDisplayName`. It does not move items, change tier tags, or change locks.
+- `removeTier` only removes an empty custom tier entry. A non-empty entry returns `TIER_NOT_EMPTY` with its `items`; move them with `fb_edit_tier_list` and retry. Fixed tiers return `TIER_STRUCTURE_UNSUPPORTED`, and the dedicated hidden panel returns `TIER_HIDDEN_NOT_DELETABLE`.
+- Start with `dryRun: true`; dry runs do not change the revision or panel set. Reordering tiers is UI-only and is not exposed. The save content, not the immediate UI panel list, is the postcondition source for deletion.
+
 ## Errors and stop conditions
 
 - `STATE_CHANGED`: someone edited the page. Re-read `fb_status` and `fb_diff`; do not repeat the old call.
@@ -122,6 +130,10 @@ Tier-list writes and BTM writes are implemented. Use the read tools to choose th
 - `BASE_TYPE_NOT_IN_TIER_LIST`: a `move`, `remove`, or `lock` item is not currently in that tier list. Re-read the list before editing.
 - `BASE_TYPE_ALREADY_IN_TIER_LIST`: `add` was given an item that is already in the list. Use `move` instead.
 - `BASE_TYPE_ALREADY_HIDDEN`: `remove` was given an item already in the hidden tier. Do not repeat it; choose an explicit different operation.
+- `TIER_NOT_EMPTY`: `fb_edit_tier_structure.removeTier` targeted a tier entry that still contains base types. The error details list `items`; move them with `fb_edit_tier_list` before removing the tier.
+- `TIER_HIDDEN_NOT_DELETABLE`: the dedicated hidden tier panel cannot be removed. Target a custom tier entry instead.
+- `TIER_STRUCTURE_UNSUPPORTED`: the target is a fixed tier entry, the builder/element adder is unavailable, a hidden builder was requested, or the app does not expose the required path. Do not force it with raw save edits.
+- `STRUCTURE_BATCH_UNSUPPORTED`: `fb_edit_tier_structure` accepts exactly one lifecycle op per call. Split the request.
 - `RULE_NOT_EDITABLE`: the `entryId` is not editable by `fb_edit_rules`; tier, section, filler, and comment entries are read-only. Custom-rule appearance is enabled for editable custom conditional entries by `entryId`. Use `fb_edit_custom_rule` for custom-rule structural edits and `fb_list_custom_rules`/`fb_get_custom_rule` for reads.
 - `CUSTOM_RULE_NOT_FOUND`: the `entryId` is not present in the loaded custom-rule set. Re-read `fb_list_custom_rules`.
 - `CUSTOM_RULE_NOT_EDITABLE`: the target is a frozen template, tier entry, section, filler, or comment, not an editable custom rule. Re-read the custom-rule list.
@@ -183,7 +195,8 @@ My Filters is a separate cloud store and is never synced automatically.
 - "Hide Tier 3 uniques": same flow with `visibility: "Hide"`.
 - "Increase the font size to 40": dry run, inspect, apply, diff, save.
 - "Which tier is Pyrophyte Staff in?": `fb_list_btm` → `fb_get_btm({btmName: "MasterBtmGear"})`, then read the tier containing that base type.
-- "What is in the Uniques tier list?": `fb_list_tier_lists` → `fb_get_tier_list({tierListId: 1000016})`; report entries and locks, and do not edit them yet.
+- "What is in the Uniques tier list?": `fb_list_tier_lists` → `fb_get_tier_list({tierListId: 1000016})`; report entries and locks. Use `fb_edit_tier_structure` for tier entries and `fb_edit_tier_list` for items.
+- "Add and rename an empty tier in Uniques": `fb_edit_tier_structure({dryRun: true, tierListId: 1000016, ops: [{op: "addTier", name: "My Tier"}]})` → apply → `renameTier` with the returned `createdEntryId` → `fb_diff` → `fb_save_state`.
 - "Show what changed": `fb_diff`.
 - "Undo that": `fb_list_snapshots` → `fb_revert({snapshotId, expectedRevision})`.
 - "Export every strictness": `fb_export_all`; report `outDir`, `baseName`, and the seven file names.

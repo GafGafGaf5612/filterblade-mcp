@@ -1,6 +1,6 @@
 import {z} from "zod";
 import type {Bridge} from "./bridge.js";
-import type {BtmEditChange, BtmEditInput, TierListEditChange, TierListEditInput} from "./types.js";
+import type {BtmEditChange, BtmEditInput, TierListEditChange, TierListEditInput, TierStructureChange, TierStructureEditInput} from "./types.js";
 
 const revisionSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 
@@ -41,6 +41,24 @@ export const tierListEditPayloadSchema = z.object({
 });
 
 export type TierListEditPayload = z.infer<typeof tierListEditPayloadSchema> & {saveState: unknown};
+
+const tierStructureChangeSchema = z.object({
+  entryId: z.string(),
+  property: z.enum(["addTier", "renameTier", "removeTier"]),
+  from: z.any(),
+  to: z.any(),
+});
+
+export const tierStructureEditPayloadSchema = z.object({
+  beforeRevision: revisionSchema,
+  revision: revisionSchema,
+  changes: z.array(tierStructureChangeSchema),
+  createdEntryId: z.string().nullable(),
+  dryRun: z.boolean(),
+  saveState: z.unknown(),
+});
+
+export type TierStructureEditPayload = z.infer<typeof tierStructureEditPayloadSchema> & {saveState: unknown};
 
 type BridgeError = {error: {code: string; message?: string; details?: unknown}};
 
@@ -117,5 +135,30 @@ export class TieringEditor {
       throw new Error("STATE_INVALID: tier-list edit returned no saveState");
     }
     return {...data, changes: data.changes as TierListEditChange[], saveState: data.saveState} as TierListEditPayload;
+  }
+
+  async editTierStructure(input: TierStructureEditInput, opId: string): Promise<TierStructureEditPayload> {
+    const raw = await this.bridge.call<unknown>(
+      "applyTierStructureEdits",
+      [
+        String(input.tierListId),
+        input.ops,
+        {
+          expectedRevision: input.expectedRevision,
+          dryRun: input.dryRun ?? false,
+          opId,
+        },
+      ],
+      120_000,
+    );
+    const value = unwrap(raw);
+    const payload = value != null && typeof value === "object" && "data" in value
+      ? (value as {data: unknown}).data
+      : value;
+    const data = tierStructureEditPayloadSchema.parse(payload);
+    if (data.saveState == null || typeof data.saveState !== "object") {
+      throw new Error("STATE_INVALID: tier-structure edit returned no saveState");
+    }
+    return {...data, changes: data.changes as TierStructureChange[], saveState: data.saveState} as TierStructureEditPayload;
   }
 }
