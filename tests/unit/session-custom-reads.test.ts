@@ -60,7 +60,7 @@ test("custom-rule reads validate bridge payloads and keep condition indexes", as
         if (method === "listSections") {
           return {
             revision,
-            sections: [{id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entryId: "c4.gear", tags: ["Gear", "c4", "ge"]}],
+            sections: [{id: "c4.gear", name: "Gear", shortName: "Gear", internalOrder: 2, entryId: "c4.gear", tags: ["Gear", "c4", "ge"], capabilities: ["read"]}],
             orphans: [],
           } as T;
         }

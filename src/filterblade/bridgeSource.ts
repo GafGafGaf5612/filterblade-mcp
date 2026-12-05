@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 49;
-export const BRIDGE_GLOBAL = "__fbBridge_v49";
+export const BRIDGE_VERSION = 50;
+export const BRIDGE_GLOBAL = "__fbBridge_v50";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -2423,6 +2423,29 @@ export const BRIDGE_SOURCE = String.raw`
           } else if (item.op.op === "setPriority") {
             state.priority = item.change.value;
           }
+        }
+        if (options.dryRun && ordered.every((item) => !item.condition)) {
+          const changes = ordered.map((item) => {
+            const entryId = String(item.entry.entryId);
+            const beforeState = beforeStates.get(entryId);
+            const afterState = expectedStates.get(entryId);
+            if (item.op.op === "rename") {
+              return {entryId, property: "name", from: beforeState ? beforeState.name : null, to: afterState ? afterState.name : null};
+            }
+            if (item.op.op === "setTarget") {
+              return {entryId, property: "target", from: beforeState ? beforeState.targetWaypoint : null, to: afterState ? afterState.targetWaypoint : null};
+            }
+            return {entryId, property: "priority", from: beforeState ? beforeState.priority : null, to: afterState ? afterState.priority : null};
+          });
+          return {
+            data: {
+              beforeRevision,
+              revision: beforeRevision,
+              changes,
+              dryRun: true,
+              saveState: before
+            }
+          };
         }
         try {
           for (const item of ordered) {

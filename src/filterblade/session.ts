@@ -155,6 +155,7 @@ const sectionSummarySchema = z.object({
   internalOrder: z.number().nullable(),
   entryId: z.string().nullable(),
   tags: z.array(z.string()).nullable(),
+  capabilities: z.array(z.literal("read")),
 });
 
 const sectionsResultSchema = z.object({

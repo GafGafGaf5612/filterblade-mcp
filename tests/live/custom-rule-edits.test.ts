@@ -38,7 +38,7 @@ test("live custom rule edits", {skip: !live}, async () => {
     });
     assert.equal(dry.dryRun, true);
     assert.equal((await session.status()).revision, status.revision);
-    assert.equal((await session.getCustomRule(rule.entryId)).priority, beforePriority);
+    assert.equal(Number((await session.getCustomRule(rule.entryId)).priority), beforePriority);
 
     const applied = await session.editCustomRule({
       expectedRevision: status.revision,
@@ -50,7 +50,7 @@ test("live custom rule edits", {skip: !live}, async () => {
     );
     try {
       assert.equal(applied.changes[0]?.property, "priority");
-      assert.equal((await session.getCustomRule(rule.entryId)).priority, nextPriority);
+      assert.equal(Number((await session.getCustomRule(rule.entryId)).priority), nextPriority);
       assert.ok(pre, "pre-edit snapshot should exist");
     } finally {
       if (pre) {
@@ -61,7 +61,7 @@ test("live custom rule edits", {skip: !live}, async () => {
           ops: [{entryId: rule.entryId, op: "setPriority", priority: beforePriority}],
         });
       }
-      assert.equal((await session.getCustomRule(rule.entryId)).priority, beforePriority);
+      assert.equal(Number((await session.getCustomRule(rule.entryId)).priority), beforePriority);
       assert.equal((await session.status()).pendingOperation, null);
     }
   } finally {
