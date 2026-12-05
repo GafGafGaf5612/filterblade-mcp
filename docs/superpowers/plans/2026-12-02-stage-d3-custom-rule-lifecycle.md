@@ -1,12 +1,12 @@
 # Stage D3 — Custom-Rule Lifecycle Implementation Plan
 
-> **Status (2026-12-02): contract fix applied; loaded live pending.** The fix pass now writes a `TierChange`, applies name/target/priority as conditional changes, calls `checkForNewTiers`, and enables the entry. Loaded live add/clone/remove/reload acceptance is still required; do not claim D3 production-ready yet.
+> **Status (2026-12-05): loaded live acceptance passed; D3 production-ready.** The bridge is `v48`, global `__fbBridge_v48`. Loaded `scibob baza` add → read → clone → read → dry-run remove → remove → full page reload and cloud reload passed with no test rules left behind. Contract 144/144, unit 109/109. Condition/style overrides on `add`/`clone` remain deferred to the D2 tools after creation.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add safe create/clone/remove operations for loaded custom rules, with deterministic IDs, revision binding, dry-run/rollback, snapshots, journal, and orphan-change cleanup.
 
-**Architecture:** `fb_edit_custom_rule` grows `add`, `clone`, and `remove` ops. Add uses an `EntryBuilder` selected by `templateBuilderName` or by a frozen template `templateEntryId`, calls `builder.addAdditionalEntry(null, newId)`, sets a deterministic `?D<base36(requestHash)>` ID, and calls `builder.integrate`. Clone uses the source entry's builder and the app's `FilterEntry.clone()`; remove uses the builder's `elementAdder.removeTier(index)` and `TierChange.removeConditionalChangesByEntryID`. The session reuses the D2 `editCustomRule` journal/snapshot/postcondition path.
+**Architecture:** `fb_edit_custom_rule` grows `add`, `clone`, and `remove` ops. Add uses an `EntryBuilder` selected by `templateBuilderName` or by a frozen template `templateEntryId`, calls `builder.addAdditionalEntry(null, newId)`, derives a deterministic `${builder.name}D<base36(idHash)>` ID, applies a `Target` change for the default/requested target, enables the entry, and calls `elementAdder.checkForNewTiers` so `currentEntries`/`childElements` stay aligned. Clone uses the source entry's builder and the app's `FilterEntry.clone()`; remove uses the builder's `elementAdder.removeTier(index)` and `TierChange.removeConditionalChangesByEntryID` with a full `TierChange` value. The session reuses the D2 `editCustomRule` journal/snapshot/postcondition path; lifecycle dry runs validate preconditions without mutating the filter.
 
 **Tech Stack:** TypeScript, Node test runner, Zod, CDP, FilterBlade (`EntryBuilder`, `ElementAdder_Tier`, `TierChange`, `FilterEntry.clone`).
 
@@ -22,7 +22,7 @@
 - `add` requires `templateBuilderName` or `templateEntryId`; a blank rule is unsupported unless the app exposes a blank pattern.
 - `clone` copies conditions/style/target/priority, requires a new name, and resets GUI order.
 - `remove` removes every conditional change and tier-list membership for the entry; a missing builder/element adder returns `CUSTOM_RULE_NOT_EDITABLE`.
-- Bridge version increments for every bridge-source commit: `v41` Task 1, `v42` Task 2, `v45` Task 4 (Task 3 deferred).
+- Bridge version increments for every bridge-source commit: `v41` Task 1, `v42` Task 2, `v48` after the live fix pass (Task 3 deferred).
 - Tool count stays 35. Update README, both SKILL copies, stdio tests, and docs in the same task as each visible change.
 
 ## Review Focus
@@ -31,7 +31,7 @@
 - Add/clone leaves the new rule materialized, integrated, target/priority/style/conditions correct, and tier-list membership consistent.
 - Clone copies all conditions (including duplicate idents), style, target, priority, and display name override without touching the source.
 - Remove deletes the entry, all conditional changes, and tier-list membership; no orphan changes remain for the removed `entryId`.
-- Dry-run and every failure path restore the exact pre-call save revision; frozen/tier/section/unloaded targets are rejected before mutation.
+- Dry-run and every failure path leave the revision/state unchanged: lifecycle dry runs validate preconditions without mutating, and failure paths restore the exact pre-call save revision; frozen/tier/section/unloaded targets are rejected before mutation.
 
 ---
 
@@ -62,8 +62,8 @@
 ```
 
 - Bridge `add` result adds `createdEntryId` to `CustomRuleEditResult`.
-- Bridge `applyCustomRuleEdits` receives `options.requestHash` from the session; the deterministic ID is `?D` + `base36(requestHash)`.
-- Produces helper `customRuleNewId(requestHash)` and `resolveTemplateBuilder(f, op)`.
+- Bridge `applyCustomRuleEdits` receives `options.requestHash` from the session; the deterministic ID is `${builder.name}D` + `base36(requestHash)`.
+- Produces helper `customRuleNewId(requestHash, builderName)` and `resolveTemplateBuilder(f, op)`.
 
 - [x] **Step 1: Write failing add tests**
 
@@ -80,7 +80,7 @@ await t.test("dry runs adding a rule from a template with a deterministic id", a
   const first = await session.editCustomRule(input);
   const second = await session.editCustomRule(input);
   assert.equal(first.dryRun, true);
-  assert.match(first.createdEntryId, /^\?D[a-z0-9]+$/);
+  assert.match(first.createdEntryId, /^\?CCustomRuleD[a-z0-9]+$/);
   assert.equal(second.createdEntryId, first.createdEntryId);
   assert.equal((await session.status()).revision, before.revision);
   assert.equal((await session.listCustomRules()).rules.some((rule) => rule.entryId === first.createdEntryId), false);
@@ -92,7 +92,7 @@ await t.test("adds a rule from a template and applies metadata", async () => {
     expectedRevision: before.revision,
     ops: [{op: "add", templateBuilderName: "?CCustomRule", name: "New A", targetWaypoint: "c4.gear", priority: 4200}],
   });
-  assert.match(result.createdEntryId, /^\?D/);
+  assert.match(result.createdEntryId, /^\?CCustomRuleD/);
   const rule = await session.getCustomRule(result.createdEntryId);
   assert.equal(rule.name, "New A");
   assert.equal(rule.targetWaypoint, "c4.gear");
@@ -113,19 +113,19 @@ await t.test("rejects missing templates and duplicate ids", async () => {
   );
   const created = await session.editCustomRule({
     expectedRevision: current.revision,
-    ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?Dduplicate"}],
+    ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?CCustomRuleDduplicate"}],
   });
   await assert.rejects(
     () => session.editCustomRule({
       expectedRevision: created.revision,
-      ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?Dduplicate"}],
+      ops: [{op: "add", templateBuilderName: "?CCustomRule", newEntryId: "?CCustomRuleDduplicate"}],
     }),
     /CUSTOM_RULE_EXISTS/,
   );
 });
 ```
 
-Also cover `templateEntryId` resolving a frozen template; missing `name` leaves the template display name; `lineIndex`/condition overrides are deferred to Task 3; unloaded gate; unknown waypoint/priority invalid; dry-run rollback; stale revision.
+Also cover `templateEntryId` resolving a frozen template; missing `name` leaves the template display name; `lineIndex`/condition overrides are deferred to Task 3; unloaded gate; unknown waypoint/priority invalid; non-mutating dry-run; stale revision.
 
 - [x] **Step 2: Run the test to verify it fails**
 
@@ -136,16 +136,16 @@ Expected: FAIL with `OPS_INVALID`/unsupported `add`.
 
 1. Extend `CustomRuleOp` and `CustomRuleEditResult` (`createdEntryId?: string | null`).
 2. Add `requestHash` to bridge options in the session call.
-3. `customRuleNewId(requestHash)`:
+3. `customRuleNewId(requestHash, builderName)`:
    - stable 32-bit string hash of `requestHash`, `hash >>> 0`, `.toString(36)`;
-   - return `?D` + base36.
+   - return `${builder.name}D` + base36. The ID must contain the builder name for `VisualEntryDropDownSelector.setEntry`; reject explicit IDs that do not with `CUSTOM_RULE_ID_INVALID`.
 4. `resolveTemplateBuilder(f, op)`:
    - `templateBuilderName`: look up `f.commandManager.entryBuilderDictionary[name]`; must be an `EntryBuilder`; otherwise `TEMPLATE_NOT_FOUND`.
    - `templateEntryId`: find a frozen custom template entry; use `entry.parentEntryBuilder`; otherwise `TEMPLATE_NOT_FOUND`.
    - neither → `TEMPLATE_REQUIRED`.
 5. Add planning: one `add` op per call (`ADD_BATCH_UNSUPPORTED` if mixed with other ops). Validate `name`/target/priority with existing helpers.
 6. Create:
-   - `const id = op.newEntryId ? String(op.newEntryId) : customRuleNewId(options.requestHash)`;
+   - `const id = op.newEntryId ? String(op.newEntryId) : customRuleNewId(options.requestHash, builder.name)`;
    - reject if `builder.entryCollection[id]` or `f.filterData.filterEntries` contains it → `CUSTOM_RULE_EXISTS`;
    - `builder.addAdditionalEntry(null, id)`;
    - set name/target/priority before integrate using `entry.setMeta`, `builder.updateCustomRuleTarget`, `entry.setPriorityIndex`;
@@ -203,7 +203,7 @@ await t.test("clones conditions, style, target, and priority", async () => {
     expectedRevision: before.revision,
     ops: [{entryId: "?CustomRuleA", op: "clone", name: "Clone A"}],
   });
-  assert.match(result.createdEntryId, /^\?D/);
+  assert.match(result.createdEntryId, /^\?CCustomRuleD/);
   const clone = await session.getCustomRule(result.createdEntryId);
   assert.equal(clone.name, "Clone A");
   assert.equal(clone.targetWaypoint, source.targetWaypoint);
@@ -226,7 +226,7 @@ await t.test("requires a new name and a deterministic id", async () => {
 });
 ```
 
-Also cover duplicate IDs, frozen/section/tier sources, and dry-run restore.
+Also cover duplicate IDs, frozen/section/tier sources, and non-mutating dry-run validation.
 
 - [x] **Step 2: Implement clone**
 
@@ -294,7 +294,7 @@ Add the optional condition/style fields to the `add`/`clone` union members; upda
 
 **Interfaces:**
 - Extends `CustomRuleOp` with `{entryId: string | number; op: "remove"}`.
-- Uses `builder.elementAdder.getIndexOfEntry(entry)` and `await builder.elementAdder.removeTier(index)`, then `TierChange.removeConditionalChangesByEntryID({entryId})`.
+- Uses `builder.elementAdder.getIndexOfEntry(entry)` and `await builder.elementAdder.removeTier(index)`, then `TierChange.removeConditionalChangesByEntryID(TierChange.createChangeValue(builder.name, "remove", entryId))`.
 - If the element adder is missing or the index is `-1`, return `CUSTOM_RULE_NOT_EDITABLE`.
 
 - [x] **Step 1: Write failing remove tests**
@@ -320,18 +320,18 @@ await t.test("removes a custom rule and all its conditional changes", async () =
 await t.test("rejects removing frozen, tier, and section entries", async () => { ... /CUSTOM_RULE_NOT_EDITABLE/ });
 ```
 
-Also cover dry-run restore, missing element adder, and postcondition failure rollback.
+Also cover non-mutating dry-run validation, missing element adder, and postcondition failure rollback.
 
 - [x] **Step 2: Implement remove**
 
 - Resolve the rule + builder.
 - Find index via `builder.elementAdder.getIndexOfEntry(entry)`; `-1` → `CUSTOM_RULE_NOT_EDITABLE`.
 - `await builder.elementAdder.removeTier(index)`.
-- Call `TierChange.removeConditionalChangesByEntryID({entryId})` to remove any residual conditional changes.
+- Call `TierChange.removeConditionalChangesByEntryID(TierChange.createChangeValue(builder.name, "remove", entryId))` to remove any residual conditional changes; a bare `{entryId}` is rejected by `migrateTierChangeValue`.
 - `changes` entry `{entryId, property: "remove", from: summary, to: null}`.
-- Postcondition: `getCustomRule(entryId)` returns `CUSTOM_RULE_NOT_FOUND`; no conditional changes for the entry; tier membership absent.
-- Dry-run/rollback restore.
-- Bump bridge to `v45`.
+- Postcondition: `getCustomRule(entryId)` returns `CUSTOM_RULE_NOT_FOUND`; no conditional changes for the entry; tier membership absent; the element adder no longer lists the entry and its child slot is cleared.
+- Dry-run validates the entry/adder/child preconditions without mutating; actual failure paths restore.
+- Bump bridge to `v48`.
 
 - [x] **Step 3: Extend the fake app**
 
@@ -358,11 +358,11 @@ Run build, custom-rule contract, editor contract, unit. Commit: `git commit -m "
 
 - Unloaded branch: `add` returns `CUSTOMIZER_NOT_LOADED`; no mutation.
 - Loaded branch: add a temporary rule from a template with a deterministic ID; assert it appears; remove it in `finally`; assert it is gone and no conditional changes remain. If add is unsupported live, return `CUSTOM_RULE_LIFECYCLE_UNSUPPORTED` and record it; do not leave a test rule behind.
-- Add a clone/remove dry run and a remove apply/restore.
+- Add a clone/remove dry run and an actual remove.
 
 - [x] **Step 2: Update docs**
 
-- README: add lifecycle ops, tool count stays 35, bridge `v45`/`v45`, errors `TEMPLATE_REQUIRED`, `TEMPLATE_NOT_FOUND`, `CUSTOM_RULE_EXISTS`, `NAME_REQUIRED`, `CUSTOM_RULE_LIFECYCLE_UNSUPPORTED`.
+- README: add lifecycle ops, tool count stays 35, bridge `v48`/`v48`, errors `TEMPLATE_REQUIRED`, `TEMPLATE_NOT_FOUND`, `CUSTOM_RULE_EXISTS`, `CUSTOM_RULE_ID_INVALID`, `NAME_REQUIRED`, `CUSTOM_RULE_LIFECYCLE_UNSUPPORTED`.
 - Both SKILL copies: add/clone/remove workflow, deterministic ID, cleanup guarantee.
 - Gap report: mark D3 implemented; note live lifecycle support and any unsupported sub-path.
 
@@ -390,11 +390,24 @@ git commit -m "docs: record stage d3 custom rule lifecycle"
 
 ## Self-Review Checklist
 
-- [x] Add uses only builder/pattern/integrate APIs and returns a deterministic `?D...` ID.
+- [x] Add uses only builder/pattern/integrate APIs and returns a deterministic `${builder.name}D...` ID.
 - [x] Clone copies conditions, style, target, priority, and resets GUI order.
 - [x] Remove clears the entry, all conditional changes, and tier-list membership.
-- [x] Every failure path restores the exact pre-call revision; dry-run leaves no entry.
+- [x] Every failure path restores the exact pre-call revision; lifecycle dry-run leaves no entry and does not mutate.
 - [x] Duplicate IDs, missing templates, frozen/tier/section targets, and missing element adders fail closed.
 - [x] Contract tests cover add, clone, remove, duplicate ID, idempotency, orphan cleanup, dry-run, rollback.
 - [x] Live test leaves no temporary rule behind.
 - [x] Tool count stays 35; bridge version and docs are current.
+
+## Loaded live acceptance (2026-12-05)
+
+- Loaded `scibob baza` (5668 changes) in a visible Chrome profile and ran the lane:
+  `add → read → clone → read → dry-run remove → remove clone → remove source → full page reload → cloud reload`.
+- The created IDs contained the builder name (`?CUniversalCustomRuleDD...`); add wrote the default
+  `Target`, enabled the entry, and kept `currentEntries`/`childElements` aligned. Clone copied
+  conditions/style/target/priority. Remove cleared the tier entry, conditional changes, element-adder
+  slot, and left the save content byte-identical to the pre-test content.
+- Full page reload plus a fresh cloud load of `scibob baza` showed no test rules and 5668 changes.
+- Verification after the fix pass: build clean, unit 109/109, contract 144/144, loaded live
+  add/clone/remove/reload pass. Bridge is `v48`, global `__fbBridge_v48`, 35 tools.
+- Deferred: condition/style overrides on `add`/`clone` use the D2 tools after creation.

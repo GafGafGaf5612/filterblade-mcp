@@ -134,12 +134,20 @@ These are builder calls; they are included so the plan can proceed without re-li
   `allowInactive: true`, mirroring B2. This prevents editing templates or rules the app will
   discard on reload.
 - **Deterministic lifecycle IDs.** `add`/`clone` accept an optional `newEntryId`; if omitted, the
-  bridge derives `?D<base36(requestHash)>` and returns it in the dry-run result. Apply with the
-  same ops/idempotency key uses the same ID. A conflicting ID returns `CUSTOM_RULE_EXISTS`;
-  display names may duplicate. `clone` copies conditions, style, target, and priority, requires a
-  new `name` (or appends " copy"), and resets GUI order/meta. `add` uses a `templateBuilderName`
-  or `templateEntryId` from the live builder dictionary; a blank rule is not supported unless the
-  app exposes a blank pattern.
+  bridge derives `${builder.name}D<base36(idHash|requestHash)>` and returns it in the dry-run result.
+  FilterBlade's element-adder UI requires the ID to contain the builder name
+  (`VisualEntryDropDownSelector.setEntry`); an explicit ID without it returns
+  `CUSTOM_RULE_ID_INVALID`. Apply with the same ops/idempotency key uses the same ID. A conflicting
+  ID returns `CUSTOM_RULE_EXISTS`; display names may duplicate. `add` always writes a `Target`
+  conditional change for the effective/default target and calls `elementAdder.checkForNewTiers`
+  after enable so `currentEntries` and `childElements` stay aligned. `clone` copies conditions,
+  style, target, and priority, requires a new `name` (or appends " copy"), and resets GUI order/meta.
+  `add` uses a `templateBuilderName` or `templateEntryId` from the live builder dictionary; a blank
+  rule is not supported unless the app exposes a blank pattern.
+- **Lifecycle dry runs.** `add`/`clone`/`remove` dry runs validate template/ID/name/target/priority,
+  duplicate-ID, and element-adder preconditions without mutating the loaded filter; they return the
+  would-be ID/change and the unchanged revision. Actual failure paths still restore the pre-edit
+  snapshot. D2 edit dry runs keep the apply-and-restore behavior.
 - **Grouping and GUI order.** A custom rule belongs to the `EntryBuilder` selected by its
   template/ID prefix; `EntryBuilder.tierListGroup` and `TierListContainer` define its tier-list
   membership. `CustomRuleGuiOrders` is UI order, not filter precedence; it is excluded from the
@@ -216,16 +224,18 @@ Each slice is a separate commit with build/unit/contract/live verification and a
 - `add` requires a `templateBuilderName` or `templateEntryId`; optional overrides for name, target,
   priority, conditions, and style. `clone` copies conditions/style/target/priority, requires a new
   name, and resets GUI order. Both accept an optional `newEntryId`; otherwise the bridge derives
-  `?D<base36(requestHash)>` and returns it in the dry-run result. Duplicate IDs return
-  `CUSTOM_RULE_EXISTS`; duplicate display names are allowed.
+  `${builder.name}D<base36(idHash|requestHash)>` and returns it in the dry-run result. An explicit
+  ID that does not contain the builder name returns `CUSTOM_RULE_ID_INVALID`. Duplicate IDs return
+  `CUSTOM_RULE_EXISTS`; duplicate display names are allowed. Lifecycle dry runs validate
+  preconditions without mutating the loaded filter.
 - `remove` uses the builder's `ElementAdder_Tier.removeTier(index)` (`EntryBuilder.removeEntry`
-  plus the tier-change cleanup); `TierChange.removeConditionalChangesByEntryID` or the equivalent
-  `ChangeGroup.deleteRelatedChanges` path must remove every associated conditional key. If no
+  plus the tier-change cleanup); `TierChange.removeConditionalChangesByEntryID` receives a full
+  `TierChange` value (not a bare `{entryId}`) and removes every associated conditional key. If no
   builder/element adder exists, return `CUSTOM_RULE_NOT_EDITABLE`.
 - Postcondition: the entry exists/does not exist, all conditions/target/priority/style match,
   tier-list membership is consistent, and changed keys are limited to the expected entry.
 - Tests: add from template, clone, remove, deterministic dry-run ID, idempotency, duplicate entry
-  IDs, orphan-change check, dry run/rollback.
+  IDs, orphan-change check, dry run/rollback, and loaded live add → read → clone → remove → reload.
 
 ### D4 — Sections and ordering
 

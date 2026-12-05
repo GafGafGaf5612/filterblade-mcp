@@ -423,16 +423,25 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   apply/restore, duplicate indexes, list add/remove, invalid values/operators, postcondition
   rollback, and custom appearance. The live unloaded gate passes; the loaded priority/revert
   branch is run after the user loads the filter in Customize.
-- Custom-rule lifecycle, section edits/ordering, and tier structure remain D3-D5.
+- Custom-rule lifecycle is D3; section edits/ordering and tier structure remain D4-D5.
 
-### D3 contract fix applied, loaded live pending
+### D3 implemented and live-verified: custom-rule lifecycle
 
 - `fb_edit_custom_rule` exposes `add`, `clone`, and `remove`; contract tests cover template add,
   clone, remove, duplicate IDs, deterministic IDs, dry-run, and rollback.
-- **Do not treat D3 as production-ready.** The fix pass now writes a `TierChange`, applies
-  name/target/priority as conditional changes, calls `elementAdder.checkForNewTiers`, and enables
-  the entry after integrate. A loaded live add → read → clone → remove → reload round-trip is
-  still required; until then D3 is not production-ready.
+- Deterministic IDs include the template builder name (`${builder.name}D<base36(idHash)>`), because
+  FilterBlade's `VisualEntryDropDownSelector.setEntry` requires it. An explicit `newEntryId` without
+  the builder name returns `CUSTOM_RULE_ID_INVALID`. The bridge applies a `Target` conditional change
+  for the effective/default target, enables the entry, and calls `elementAdder.checkForNewTiers` so
+  `currentEntries` and `childElements` stay aligned.
+- Remove calls `elementAdder.removeTier(index)` and passes a full `TierChange` value to
+  `TierChange.removeConditionalChangesByEntryID`; the postcondition also checks the element-adder
+  slot. Lifecycle dry runs validate preconditions without mutating; actual failures restore the
+  pre-edit snapshot.
+- **D3 is production-ready.** A loaded `scibob baza` run passed
+  add → read → clone → read → dry-run remove → remove clone → remove source, left the save content
+  byte-identical to the pre-test content, and a full page reload plus cloud reload showed no test
+  rules. The bridge is `v48` and the server registers 35 tools.
 - Condition/style overrides on add/clone are deferred; use the D2 edit tools after creation.
 
 
@@ -472,7 +481,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
      branch pending a loaded Customize.
    - D2 existing custom-rule edits: implemented and contract-verified; live unloaded gate passed,
      loaded priority/revert branch pending a loaded Customize.
-   - D3-D5 custom-rule lifecycle, sections/ordering, tier structure: proposed.
+   - D3 custom-rule lifecycle: implemented and live-verified. D4-D5 sections/ordering/tier structure: proposed.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud
    iteration 0 state after the test.
 

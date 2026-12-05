@@ -12,9 +12,9 @@ The agent edits the same working state you can open and tune by hand in FilterBl
 
 ## Implemented scope
 
-Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, and a D3 custom-rule lifecycle contract fix. That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes with `dryRun` and rollback, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, custom-rule appearance through `fb_edit_rules`, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 35 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, and D3 loaded custom-rule lifecycle (live verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes with `dryRun` and rollback, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, custom-rule appearance through `fb_edit_rules`, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. The server registers 35 tools.
 
-Not implemented / not production-ready: D3 loaded live add/clone/remove/reload acceptance; D4–D5 section ordering and tier structure; create/delete tier is also deferred. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only. Do not claim those stages work.
+Not implemented / not production-ready: D4–D5 section ordering and tier structure; create/delete tier is also deferred. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only. Do not claim those stages work.
 
 ## Verified live (2026-11-30)
 
@@ -41,7 +41,7 @@ Known limitations:
 - My Filters is explicit cloud storage; it never syncs automatically and needs a manual login.
 - BTM writes are limited to base types currently represented by the BTM tier entries; layer-only base types return `BASE_TYPE_NOT_APPLICABLE`. A target tier with no entry clusters returns `TIER_EMPTY` before writing. Catchall-tier writes are deferred and return `TIER_OUT_OF_RANGE`.
 - Tier-list writes do not create or delete tiers. A tier with multiple sortable entries requires `targetEntryId` (`TIER_TARGET_AMBIGUOUS` otherwise). `add` requires an item not already in the list; `remove` moves it to the hidden tier when one exists, and a repeated remove of a hidden item returns `BASE_TYPE_ALREADY_HIDDEN`. Without a hidden tier, `remove` deletes and unlocks it.
-- Stage D is split into D1 read-only custom rules/sections, D2 custom-rule edits (implemented), and D3-D5 lifecycle/sections/ordering/tier structure (separate plans).
+- Stage D is split into D1 read-only custom rules/sections, D2 custom-rule edits, D3 custom-rule lifecycle (all implemented), and D4-D5 sections/ordering/tier structure (separate plans).
 
 ## Requirements
 
@@ -149,7 +149,9 @@ The server registers 35 tools.
 | `fb_list_rules` | Search and page through catalog rules with activity and style |
 | `fb_get_rule` | Conditions, effective style, delta flag, raw entry for a catalog rule |
 | `fb_edit_rules` | Batch colors, font size, visibility, sound, effect, minimap, `DisableDropSound`, and style combo; target a catalog rule by `id`/`entryId` or an editable custom rule by `entryId`; one edit per rule; `null` clears; supports `dryRun` |
-| `fb_edit_custom_rule` | Edit loaded custom rules by `entryId`: add from a template, clone, remove, rename, set target waypoint, set priority, or set/remove a condition (scalar and list idents, duplicate `identIndex`); supports `dryRun` |
+| `fb_edit_custom_rule` | Edit loaded custom rules by `entryId`: add from a template, clone, remove, rename, set target waypoint, set priority, or set/remove a condition (scalar and list idents, duplicate `identIndex`); lifecycle IDs are deterministic and builder-scoped; lifecycle `dryRun` validates without mutating |
+
+Lifecycle `add`/`clone` derive an ID that contains the template builder name, because FilterBlade's element-adder UI resolves custom rules by that prefix. An explicit `newEntryId` that omits the builder name fails with `CUSTOM_RULE_ID_INVALID`. Lifecycle `dryRun` checks template/target/priority/duplicate preconditions without changing the loaded filter; a real failure path still restores the pre-edit snapshot.
 | `fb_diff` | Structured and text diff against the last mutation base or a snapshot |
 | `fb_save_state` | Write and verify the local checkpoint |
 | `fb_load_state` | Load a local save file with revision and base-version checks; `async: true` returns an operation id |
@@ -206,6 +208,7 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 - `CUSTOM_RULE_INACTIVE`: the rule is inactive at the current strictness; pass `allowInactive: true` only when the user accepts the reload risk.
 - `TEMPLATE_REQUIRED` / `TEMPLATE_NOT_FOUND`: `add` needs `templateBuilderName` or a frozen `templateEntryId` that exposes an `EntryBuilder`.
 - `CUSTOM_RULE_EXISTS`: the requested `newEntryId` already exists.
+- `CUSTOM_RULE_ID_INVALID`: an explicit `newEntryId` does not contain the template builder name. Use the deterministic ID returned by the dry run instead.
 - `NAME_REQUIRED`: `clone` requires a new display name.
 - `ADD_BATCH_UNSUPPORTED` / `CLONE_BATCH_UNSUPPORTED` / `REMOVE_BATCH_UNSUPPORTED`: lifecycle ops are one per call; combine edits in separate calls.
 - `CONDITION_INDEX_REQUIRED`: a duplicate ident needs `identIndex` (and optionally the matching `lineIndex`). `CONDITION_NOT_FOUND` / `CONDITION_INDEX_INVALID` mean the requested occurrence does not exist or its line index is stale.
