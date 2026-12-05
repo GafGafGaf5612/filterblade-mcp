@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 48;
-export const BRIDGE_GLOBAL = "__fbBridge_v48";
+export const BRIDGE_VERSION = 49;
+export const BRIDGE_GLOBAL = "__fbBridge_v49";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -3054,7 +3054,8 @@ export const BRIDGE_SOURCE = String.raw`
           shortName: String(waypoint.shortName ?? ""),
           internalOrder: waypoint.internalOrder == null ? null : Number(waypoint.internalOrder),
           entryId,
-          tags: sectionTagsOf(entry)
+          tags: sectionTagsOf(entry),
+          capabilities: ["read"]
         };
       });
       const orphans = f.filterData.filterEntries
@@ -3070,7 +3071,8 @@ export const BRIDGE_SOURCE = String.raw`
             shortName: "",
             internalOrder: null,
             entryId: String(entry.entryId),
-            tags
+            tags,
+            capabilities: ["read"]
           };
         });
       return {revision, sections, orphans};

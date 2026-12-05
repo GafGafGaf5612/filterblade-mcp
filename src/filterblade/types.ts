@@ -239,6 +239,7 @@ export type SectionSummary = {
   internalOrder: number | null;
   entryId: string | null;
   tags: string[] | null;
+  capabilities: Array<"read">;
 };
 
 export type SectionsResult = {

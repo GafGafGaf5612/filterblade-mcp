@@ -128,7 +128,8 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
         shortName: "Start",
         internalOrder: 1,
         entryId: "c0.start",
-        tags: ["Start", "c0", "st"]
+        tags: ["Start", "c0", "st"],
+        capabilities: ["read"]
       });
       const gear = result.sections.find((section: any) => section.id === "c4.gear");
       assert.deepEqual(gear, {
@@ -137,7 +138,8 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
         shortName: "Gear",
         internalOrder: 2,
         entryId: "c4.gear",
-        tags: ["Gear", "c4", "ge"]
+        tags: ["Gear", "c4", "ge"],
+        capabilities: ["read"]
       });
       const comment = result.sections.find((section: any) => section.id === "c6.comment");
       assert.deepEqual(comment, {
@@ -146,7 +148,8 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
         shortName: "Comment",
         internalOrder: 3,
         entryId: "comment:0",
-        tags: ["Comment Section", "c6", "co"]
+        tags: ["Comment Section", "c6", "co"],
+        capabilities: ["read"]
       });
       assert.deepEqual(result.orphans, []);
 
@@ -161,7 +164,8 @@ test("custom rule read contract", {skip: !enabled}, async (t) => {
           shortName: "",
           internalOrder: null,
           entryId: "comment:orphan",
-          tags: ["Orphan", "c9", "or"]
+          tags: ["Orphan", "c9", "or"],
+          capabilities: ["read"]
         });
         assert.ok(!withOrphan.sections.some((section: any) => section.id === "comment:orphan"));
       } finally {
