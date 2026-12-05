@@ -1,6 +1,6 @@
 # Stage D3 — Custom-Rule Lifecycle Implementation Plan
 
-> **Status (2026-12-05): loaded live acceptance passed; D3 production-ready.** The bridge is `v48`, global `__fbBridge_v48`. Loaded `scibob baza` add → read → clone → read → dry-run remove → remove → full page reload and cloud reload passed with no test rules left behind. Contract 144/144, unit 109/109. Condition/style overrides on `add`/`clone` remain deferred to the D2 tools after creation.
+> **Status (2026-12-05): loaded live acceptance passed; D3 production-ready.** The D3 slice shipped at bridge `v48` (current after D4: `v50`). Loaded `scibob baza` add → read → clone → read → dry-run remove → remove → full page reload and cloud reload passed with no test rules left behind. Contract 144/144, unit 109/109. Condition/style overrides on `add`/`clone` remain deferred to the D2 tools after creation.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 

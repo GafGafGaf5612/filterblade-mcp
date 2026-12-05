@@ -154,19 +154,19 @@ These are builder calls; they are included so the plan can proceed without re-li
   content postcondition unless the app persists it in save metadata, in which case only the target
   builder's key is allowed. No separate user-facing group is introduced.
 - **Ordering ownership.** `fb_edit_custom_rule.setTarget`/`setPriority` own rule placement and
-  precedence; `fb_edit_section` does not move rules. `setPriority` takes an absolute integer
+  precedence; there is no section-metadata mutation tool. `setPriority` takes an absolute integer
   (`>= 0` and within the app's safe range); duplicates are allowed, higher values apply first,
   and the app's insertion order breaks ties. Postcondition checks the target priority and that no
   other rule's priority changed.
-- **Section canonical.** `FilterWaypoint` is canonical: `{id, name, shortName, internalOrder,
-  entry}`. The section `Comment` entry is its persisted representation; 64 waypoints and 66
-  section comments mean two comments are orphan/read-only and are reported separately. `setTarget`
-  requires a waypoint ID. Section rename updates the waypoint name/shortName and the comment tags
-  if the app persists the comment; both are checked. Section operations are allowed only if they
-  change `saveStateContent` and can be restored; otherwise `SECTION_EDIT_UNSUPPORTED`.
-- **Section delete.** Delete is refused while any rule targets the section (`SECTION_NOT_EMPTY`);
-  an explicit `moveRulesTo` disposition moves those rules first. If the app has no persistent
-  section-delete path, return `SECTION_EDIT_UNSUPPORTED`.
+- **Section canonical, read-only.** `FilterWaypoint` is canonical: `{id, name, shortName,
+  internalOrder, entry}`. The section `Comment` entry is its persisted representation; 64 waypoints
+  and 66 section comments mean two comments are orphan/read-only and are reported separately.
+  `setTarget` requires a waypoint ID. Section rename/reorder/create/delete are not exposed because
+  FilterBlade does not persist comment/section changes; its Structure screen explicitly says those
+  changes are session/download-only. `fb_list_sections` reports `capabilities: ["read"]`.
+- **Section delete.** Not supported for the same persistence reason; `SECTION_NOT_EMPTY` and
+  `SECTION_EDIT_UNSUPPORTED` remain reserved if a future app version exposes a persisted path.
+  Moving rules out of a section is done with `fb_edit_custom_rule.setTarget`.
 - **Tier add/delete.** `addTier` creates an empty tier at the app's default position and returns
   the new tier/entry ID and label; the ID/label are app-generated unless the verified API allows
   an override. `removeTier` refuses a non-empty tier (`TIER_NOT_EMPTY`) unless
@@ -184,7 +184,8 @@ These are builder calls; they are included so the plan can proceed without re-li
   - `fb_list_custom_rules`, `fb_get_custom_rule`
   - `fb_edit_custom_rule` (conditions, rename, target, priority, lifecycle add/clone/remove)
   - `fb_list_sections`
-  - `fb_edit_section` (rename, move, reorder, create/delete if supported)
+  - `fb_edit_section` — not added; section metadata is read-only because the app does not persist
+    comment/section changes. Use `fb_edit_custom_rule.setTarget`/`setPriority` for rule placement.
   - `fb_edit_tier_structure` (add/delete/rename/reorder tiers if supported)
   - `fb_status` gains `customizerLoaded`, `saveLoaded`, `customRuleCount`, `sectionCount`.
 - **Tool count** will rise from 31; update README, skill, and stdio tests in the same slice that
@@ -237,22 +238,23 @@ Each slice is a separate commit with build/unit/contract/live verification and a
 - Tests: add from template, clone, remove, deterministic dry-run ID, idempotency, duplicate entry
   IDs, orphan-change check, dry run/rollback, and loaded live add → read → clone → remove → reload.
 
-### D4 — Sections and ordering
+### D4 — Sections and ordering (verified: read-only section metadata)
 
-- Add `fb_edit_section` ops: `rename`, `move`, `reorder`, and `create`/`remove` if the verified
-  app path supports them.
-- Move rules between sections through `Target.waypointId`; reorder through
-  `ConditionalEntryPriorityIndex`; section order through the waypoint/comment order. Rule
-  placement stays in `fb_edit_custom_rule`; `fb_edit_section` only owns section metadata/order.
-- Section canonical is the `FilterWaypoint`; orphan section comments without a waypoint are
-  reported read-only. Rename updates the waypoint name/shortName and the comment tags if the app
-  persists them. Delete is refused while rules target the section (`SECTION_NOT_EMPTY`) unless
-  `moveRulesTo` is supplied.
-- Postcondition: waypoint list and section tags match, target/priority placements are correct,
-  and no unrelated rule changes. Every section mutation must change `saveStateContent` and be
-  restorable; otherwise return `SECTION_EDIT_UNSUPPORTED`.
-- Tests: rename, move rule, reorder rule, orphan comments, reorder section, create/delete if
-  supported, missing waypoint, non-empty section, unsupported path, rollback.
+- **Verified 2026-12-05:** FilterBlade's own Structure screen states that its changes are not saved
+  by the save/load system, and the loaded 4100-change save contains only `normal`, `tier`,
+  `conditional`, and `dynamic` change types — there is no comment/section change class. Section
+  rename, section reorder, create, and delete therefore cannot satisfy the persisted-content and
+  restore gates. No `fb_edit_section` tool is added; `fb_list_sections` exposes
+  `capabilities: ["read"]` for sections and orphan comments, and orphan section comments stay
+  read-only.
+- Rule placement stays in `fb_edit_custom_rule`: `setTarget` moves a custom rule between existing
+  sections through `Target.waypointId`, and `setPriority` reorders it through
+  `ConditionalEntryPriorityIndex`. These paths are persisted and covered by contract and loaded
+  live tests. `SECTION_EDIT_UNSUPPORTED` remains a reserved error if a future app version exposes
+  a persisted section-metadata path.
+- Tests: section capabilities read model; cross-section rule move; rule priority reorder; orphan
+  comments; missing waypoint; rollback. Session-only Structure-screen edits are explicitly out of
+  scope and must not be exposed as saved mutations.
 
 ### D5 — Tier structure
 
@@ -341,8 +343,10 @@ Each slice is a separate commit with build/unit/contract/live verification and a
 - D2/D3: prove the `EntryBuilder`/`ElementAdder_Tier` path persists add/remove and that
   `TierChange.removeConditionalChangesByEntryID` (or `ChangeGroup.deleteRelatedChanges`) removes
   every conditional key for the entry.
-- D4: prove section rename/order/delete changes `saveStateContent` and is restorable; if not, ship
-  `fb_list_sections` plus rule target/priority only and return `SECTION_EDIT_UNSUPPORTED`.
+- D4 completed: no section rename/order/delete path changes `saveStateContent`; FilterBlade marks
+  Structure-screen changes as not saved by save/load. Ship `fb_list_sections` with
+  `capabilities: ["read"]` plus rule target/priority only; reserve `SECTION_EDIT_UNSUPPORTED` for
+  a future persisted path.
 - D5: prove tier add/remove/rename/order changes persisted content; non-empty delete must use the
   explicit move disposition.
 - The final condition value schema comes from the app's `AbstractChange`/`FilterLine` sanitizers;

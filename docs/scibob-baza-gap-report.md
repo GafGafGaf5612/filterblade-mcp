@@ -400,7 +400,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   run after the user loads the filter in Customize. A read-only live shape probe found 64 waypoint
   entry objects (zero strings), 49 tagged waypoint sections, and 17 `comment:` orphans; no entry ID
   resolved to `[object Object]`.
-- Custom-rule writes, lifecycle, section edits, ordering, and tier structure remain D2-D5.
+- At D1 custom-rule writes, lifecycle, and section edits remained; D2-D3 now cover custom-rule edits and lifecycle, D4 covers read-only section metadata plus rule placement, and tier structure remains D5.
 
 ### D2 implemented: existing custom-rule edits
 
@@ -423,7 +423,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   apply/restore, duplicate indexes, list add/remove, invalid values/operators, postcondition
   rollback, and custom appearance. The live unloaded gate passes; the loaded priority/revert
   branch is run after the user loads the filter in Customize.
-- Custom-rule lifecycle is D3; section edits/ordering and tier structure remain D4-D5.
+- Custom-rule lifecycle is D3; D4 verified that section metadata is read-only and covered rule placement; tier structure remains D5.
 
 ### D3 implemented and live-verified: custom-rule lifecycle
 
@@ -441,8 +441,24 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
 - **D3 is production-ready.** A loaded `scibob baza` run passed
   add → read → clone → read → dry-run remove → remove clone → remove source, left the save content
   byte-identical to the pre-test content, and a full page reload plus cloud reload showed no test
-  rules. The bridge is `v48` and the server registers 35 tools.
+  rules. The bridge is `v50` and the server registers 35 tools.
 - Condition/style overrides on add/clone are deferred; use the D2 edit tools after creation.
+
+### D4 implemented: read-only section metadata and live rule placement
+
+- FilterBlade's Structure screen states that its changes are not saved by the save/load system, and
+  the loaded `scibob baza` save contains only `normal`, `tier`, `conditional`, and `dynamic`
+  change types. There is no comment/section change class, so section rename, section reorder,
+  create, and delete cannot be persisted or restored. No `fb_edit_section` tool was added.
+- `fb_list_sections` now returns `capabilities: ["read"]` for sections and orphan comments. Orphans
+  stay read-only.
+- Rule placement across existing sections is covered by `fb_edit_custom_rule.setTarget`
+  (`Target.waypointId`) and `setPriority` (`ConditionalEntryPriorityIndex`). Metadata dry runs are
+  non-mutating, so a target dry run leaves the revision unchanged.
+- A loaded `scibob baza` run moved a custom rule to a different section, verified the new
+  `targetWaypoint`/`targetSection`, and restored the original target through the pre-edit snapshot
+  with no pending operation. The bridge is `v50`; the server still registers 35 tools.
+- D5 tier structure remains open.
 
 
 ## 7. Cross-cutting requirements
@@ -479,9 +495,10 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
 3. Stage D custom rules, conditions, sections, and ordering.
    - D1 loaded custom-rule and section reads: implemented and contract-verified; live loaded
      branch pending a loaded Customize.
-   - D2 existing custom-rule edits: implemented and contract-verified; live unloaded gate passed,
-     loaded priority/revert branch pending a loaded Customize.
-   - D3 custom-rule lifecycle: implemented and live-verified. D4-D5 sections/ordering/tier structure: proposed.
+   - D2 existing custom-rule edits: implemented; loaded priority/revert passed.
+   - D3 custom-rule lifecycle: implemented and live-verified.
+   - D4 read-only section metadata and rule placement: implemented and live-verified.
+   - D5 tier structure: proposed.
 4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud
    iteration 0 state after the test.
 
