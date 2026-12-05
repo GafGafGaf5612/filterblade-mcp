@@ -457,7 +457,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   non-mutating, so a target dry run leaves the revision unchanged.
 - A loaded `scibob baza` run moved a custom rule to a different section, verified the new
   `targetWaypoint`/`targetSection`, and restored the original target through the pre-edit snapshot
-  with no pending operation. The bridge was `v50` at D4 completion; D5 raises it to `v55`.
+  with no pending operation. The bridge was `v50` at D4 completion; D5 raises it to `v58`.
 
 ### D5 implemented: tier-entry lifecycle
 
@@ -466,25 +466,31 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   option file and cannot be created or deleted through save/load.
 - `fb_edit_tier_structure` takes one op per call. `addTier` resolves the non-hidden tier builder,
   calls `addTier()`, optionally applies `CustomUserEntryDisplayName`, and verifies exactly one tier
-  add change and one panel. `dryRun` returns `createdEntryId: null` without mutating.
+  add change and one new panel, no unrelated conditional/non-conditional changes, and the raw
+  (unescaped) display name. `dryRun` returns `createdEntryId: null` without mutating.
 - `addTier` only accepts a true tier builder (`skipInitialEntry === true`), so custom-rule groups
   such as `1000094` return `TIER_LIST_NOT_EDITABLE`. `renameTier`/`removeTier` only accept fixed
   tier entries (non-empty tier tags) or entries owned by a tier builder; custom-rule panels return
   `TIER_STRUCTURE_UNSUPPORTED`.
 - `renameTier` works on fixed and custom tier entries through a `CustomUserEntryDisplayName`
-  conditional change. It does not move items, change tier tags, or change locks. This was verified
-  live on a fixed tier before the final API shape was fixed.
+  conditional change. It does not move items, change tier tags, or change locks. A direct live probe
+  on fixed tier `355` verified the persisted change before the final API shape; the final contract
+  suite covers fixed and custom renames, and the final live test renames a custom tier entry.
 - `removeTier` resolves the entry through the non-hidden element adder, refuses fixed tiers
   (`TIER_STRUCTURE_UNSUPPORTED`), the dedicated hidden panel (`TIER_HIDDEN_NOT_DELETABLE`), and
   non-empty panels (`TIER_NOT_EMPTY` with the item list). The caller moves items with
   `fb_edit_tier_list` first; `moveEntriesTo` is deferred. Removal calls `removeTier(index)` plus
-  `TierChange.removeConditionalChangesByEntryID`, and the postcondition checks the entry, panel,
-  tier changes, conditional keys, placements, and locks.
-- A loaded `scibob baza` run dry-ran and added an empty custom tier, renamed it, dry-ran and removed
-  it, verified byte-identical save content, and left no pending operation. Contract coverage adds
-  fixed/hidden rejection, non-empty rejection and recovery after moving the item, stale revision,
-  unloaded Customize, hidden builder, batch rejection, and reload persistence.
-- The bridge is `v55`; the server registers 36 tools. No test tier entry remains in the live filter.
+  `TierChange.removeConditionalChangesByEntryID`, and the postcondition checks the entry, panel
+  count, tier changes, conditional/non-conditional changes, builder/adder cleanup, placements, and
+  locks. The immediate `tierListData` UI list can stay stale until reload; the save content is the
+  source of truth.
+- A loaded `scibob baza` run on app `1.1.7051` dry-ran and added an empty custom tier, renamed it,
+  dry-ran and removed it, verified the canonical save content matched the pre-test content, and left
+  no pending operation. Contract coverage adds fixed/hidden rejection with a fixed entry present in
+  the adder, non-empty rejection and recovery after moving the item, HTML-special names, stale
+  revision, unloaded Customize, hidden builder, batch rejection, rollback/throw failures,
+  snapshot revert, panel disappearance, placement/lock preservation, and reload change counts.
+- The bridge is `v58`; the server registers 36 tools. No test tier entry remains in the live filter.
 
 
 ## 7. Cross-cutting requirements

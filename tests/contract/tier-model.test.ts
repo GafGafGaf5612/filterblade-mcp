@@ -197,7 +197,7 @@ test("tier and btm read model contract", {skip: !enabled}, async (t) => {
         const missingTierData = await bridge.call<any>("listTierLists");
         assert.equal(missingTierData.error.code, "FILTERBLADE_NOT_LOADED");
       } finally {
-        await cdp!.evaluate("gFilterBlade.filterData.tierListData = window.__savedTierListData");
+        await cdp!.evaluate("(gFilterBlade.filterData.tierListData = window.__savedTierListData, true)");
       }
 
       await cdp!.evaluate(

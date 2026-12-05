@@ -3,7 +3,16 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], changeValues: [], createdEntries: [], strictness: "Semi-Strict", saveLoaded: true, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, failCustomPostcondition: false, failCustomStylePostcondition: false, throwCustomPostcondition: false, inactiveCustomRule: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false};
+  window.__testState = {jumps: [], calls: [], changes: [], changeValues: [], createdEntries: [], strictness: "Semi-Strict", saveLoaded: true, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, failCustomPostcondition: false, failCustomStylePostcondition: false, throwCustomPostcondition: false, inactiveCustomRule: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false, failTierStructurePostcondition: false, throwTierStructureAfterApply: false};
+
+  function htmlify(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
 
   function makeEntry(config) {
     const values = {
@@ -38,7 +47,8 @@
       metaData: config.metaData ?? {},
       strictnessGroup: config.strictnessGroup ?? null,
       __styleCombo: config.styleCombo ?? null,
-      getDisplayName: () => String((config.metaData && config.metaData.CustomUserEntryDisplayName) ?? config.name ?? ""),
+      getDisplayName: () => htmlify((config.metaData && config.metaData.CustomUserEntryDisplayName) ?? config.name ?? ""),
+      getMeta: (ident) => config.metaData && config.metaData[ident] != null ? config.metaData[ident] : null,
       getEntryId: () => config.entryId,
       getPriorityIndex: () => config.priority ?? 0,
       setPriorityIndex: function (builder, value) { this.priorityIndex = value; config.priority = value; },
@@ -588,12 +598,17 @@
             "tier",
             window.TierChange.createChangeValue(name, "add", id)
           );
+          injectTierStructureNoise();
+          if (window.__testState.throwTierStructureAfterApply) {
+            throw new Error("tier structure boom");
+          }
           return entry;
         },
         async removeTier(index) {
           const entry = this.currentEntries[index];
           if (!entry) return;
           removeTierEntryEverywhere(entry);
+          injectTierStructureNoise();
         }
       },
       reset() {
@@ -612,7 +627,7 @@
         const entryId = String(change.changeValue.entryId);
         if (window.gFilterBlade.filterData.filterEntries.some((entry) => String(entry.entryId) === entryId)) continue;
         const builder = tierBuilderDictionary()[String(change.changeValue.entryBuilderName)];
-        if (!builder || !builder.elementAdder) continue;
+        if (!builder || !builder.elementAdder || builder.skipInitialEntry !== true) continue;
         const list = tierLists[String(builder.tierListGroup)];
         if (!list) continue;
         const entry = makeEntry({
@@ -985,6 +1000,16 @@
     else group.groupChanges.push(change);
     saveState.saveStateContent = JSON.stringify(content);
     saveState.meta_json_string.changeCount = group.groupChanges.length;
+  }
+
+  function injectTierStructureNoise() {
+    if (!window.__testState.failTierStructurePostcondition) return;
+    upsertConditionalChange({
+      version: 3,
+      entryId: "?CustomRuleB",
+      identifier: {identifier: "CustomUserEntryDisplayName", mode: "normal", index: 1, version: 3, isReal: false},
+      newValue: {newName: "Tier structure noise"}
+    });
   }
 
   function resetEntries() {
@@ -1381,6 +1406,13 @@
   const universalTierBuilder = makeTierBuilder("?CUniversalCustomRuleD", 1000094, false);
   universalTierBuilder.skipInitialEntry = false;
   hiddenTier.parentEntryBuilder = uniquesHiddenTierBuilder;
+  // A fixed tier with an adder owner proves the explicit fixed-tier guard, not just a missing builder.
+  uniquesTierOne.parentEntryBuilder = uniquesTierBuilder;
+  uniquesTierBuilder.elementAdder.currentEntries.push(uniquesTierOne, uniquesTierThree);
+  uniquesTierBuilder.elementAdder.childElements.push(
+    {content: [uniquesTierOne], entry: uniquesTierOne},
+    {content: [uniquesTierThree], entry: uniquesTierThree},
+  );
 
   window.gFilterBlade = {
     isLoaded: true,
@@ -1523,9 +1555,11 @@
         } else if (ident === "CustomUserEntryDisplayName") {
           entry.setMeta(ident, changeValue.newValue.newName);
         } else if (entry.applyConditionChange) {
+
           entry.applyConditionChange(changeValue);
         }
         upsertConditionalChange(changeValue);
+        if (ident === "CustomUserEntryDisplayName") injectTierStructureNoise();
         if (window.__testState.failCustomPostcondition && String(changeValue.entryId) !== "?CustomRuleB") {
           const other = customEntries.find((candidate) => String(candidate.entryId) === "?CustomRuleB");
           if (other) other.setMeta("CustomUserEntryDisplayName", "Broken B");

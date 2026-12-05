@@ -1,6 +1,6 @@
 # Stage D5 — Tier-Entry Lifecycle Implementation Plan
 
-> **Status (2026-12-05): implemented and live-verified. Add/rename/remove tier entries; non-empty removal requires moving items with `fb_edit_tier_list` first.** FilterBlade's "Add tier" button calls `ElementAdder_Tier.addTier()`, creating a new tier entry/panel, not a new fixed `t1/t2` level. Fixed tier panels can be renamed through `CustomUserEntryDisplayName` (verified live); fixed tiers cannot be deleted. New tier entries persist as a `tier` add change. Non-empty removal is refused because `CustomSetManager.deletePanel` drops the panel's items; the caller must move them first. `moveEntriesTo` is deferred; `reorderTier` is UI-only and not exposed. Bridge `v55`, 36 tools. Live `scibob baza` add → rename → remove passed with byte-identical content and no open operation; contract, unit, and full contract suites pass.
+> **Status (2026-12-05): implemented and live-verified. Add/rename/remove tier entries; non-empty removal requires moving items with `fb_edit_tier_list` first.** FilterBlade's "Add tier" button calls `ElementAdder_Tier.addTier()`, creating a new tier entry/panel, not a new fixed `t1/t2` level. Fixed tier panels can be renamed through `CustomUserEntryDisplayName` (verified live); fixed tiers cannot be deleted. New tier entries persist as a `tier` add change. Non-empty removal is refused because `CustomSetManager.deletePanel` drops the panel's items; the caller must move them first. `moveEntriesTo` is deferred; `reorderTier` is UI-only and not exposed. Bridge `v58`, 36 tools. Live `scibob baza` add → rename → remove passed with matching canonical save content and no open operation; contract, unit, and full contract suites pass.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
@@ -96,7 +96,7 @@ Add a fake non-hidden tier builder for tier list `1000016` with an `ElementAdder
 
 - [x] **Step 4: Implement types, session, bridge, tool**
 
-Add the types above. Add `FilterBladeSession.editTierStructure` using the existing journal/snapshot/mutation-lock path and `TierStructureEditResult`. Add bridge `applyTierStructureEdits` with `addTier` first: resolve the non-hidden builder (`tierListId` and optional `builderName`), validate `name`, call `adder.addTier()`, apply `CustomUserEntryDisplayName` if provided, verify the entry/panel/tier change, and return. Dry-run validates and returns `createdEntryId: null` without mutation. Raise the bridge (final: `v55` / `__fbBridge_v55`); add the MCP tool; tool count becomes 36.
+Add the types above. Add `FilterBladeSession.editTierStructure` using the existing journal/snapshot/mutation-lock path and `TierStructureEditResult`. Add bridge `applyTierStructureEdits` with `addTier` first: resolve the non-hidden builder (`tierListId` and optional `builderName`), validate `name`, call `adder.addTier()`, apply `CustomUserEntryDisplayName` if provided, verify the entry/panel/tier change, and return. Dry-run validates and returns `createdEntryId: null` without mutation. Raise the bridge (final: `v58` / `__fbBridge_v58`); add the MCP tool; tool count becomes 36.
 
 - [x] **Step 5: Run contract and unit tests**
 
@@ -193,7 +193,7 @@ git commit -m "feat: remove empty tier entries"
 
 - [x] **Step 1: Update docs**
 
-Record: tier entries/panels are addable; fixed tiers are renameable but not deletable; non-empty removal requires `fb_edit_tier_list` first; `moveEntriesTo` and `reorderTier` are deferred; `reorderTier` is UI-only; bridge `v55`; 36 tools.
+Record: tier entries/panels are addable; fixed tiers are renameable but not deletable; non-empty removal requires `fb_edit_tier_list` first; `moveEntriesTo` and `reorderTier` are deferred; `reorderTier` is UI-only; bridge `v58`; 36 tools.
 
 - [x] **Step 2: Full verification**
 
@@ -225,12 +225,21 @@ git commit -m "docs: record d5 tier entry lifecycle"
 ## Completion record (2026-12-05)
 
 - Implementation landed together because the live recon and direct bridge probe exercised all three
-  ops before the contract fake app existed. `applyTierStructureEdits` uses `v55`; the original plan
+  ops before the contract fake app existed. `applyTierStructureEdits` uses `v58`; the original plan
   said `v51`/`v52`, and the final bump includes the `CUSTOMIZER_NOT_LOADED` gate.
-- Contract: `tests/contract/tier-structure.test.ts` covers dry-run add, add, unknown list, hidden
-  builder, batch rejection, fixed/custom rename, reload persistence, fixed/hidden rejection,
-  non-empty rejection and recovery, stale revision, unloaded Customize, and no open operations.
-- Unit: 110/110; full contract: 152/152; live `tests/live/tier-structure.test.ts` passes.
-- Live evidence: add/rename/remove restored byte-identical `saveStateContent`; no test tier entry
-  remained. Fixed-tier rename was independently verified live.
-- The fake app now materializes tier add changes on reload so contract rollback/reload stays honest.
+- Contract: `tests/contract/tier-structure.test.ts` covers dry-run add, add, HTML-special names,
+  unknown list, hidden builder, batch rejection, fixed/custom rename, reload persistence and change
+  counts, fixed/hidden rejection with a fixed entry present in the adder, non-empty rejection and
+  recovery, postcondition/throw rollback, snapshot revert, panel disappearance, placement/lock
+  preservation, stale revision, unloaded Customize, `NAME_INVALID` without an open operation, and
+  no open operations.
+- Unit: 110/110; full contract: 156/156; live `tests/live/tier-structure.test.ts` passes on app
+  `1.1.7051`.
+- Safety: add accepts only `skipInitialEntry === true` tier builders; rename/remove accept only fixed tier tags
+  or tier-builder-owned entries, so custom-rule groups cannot be mutated through this tool. The
+  bridge compares raw display names and rejects unrelated conditional/non-conditional changes.
+- Live evidence: add/rename/remove restored the canonical save content; no test tier entry remained.
+  Fixed-tier rename was verified by a direct live probe during recon; the final live test renames a
+  custom tier entry.
+- The fake app now htmlifies display names like the real app, materializes tier add changes on reload,
+  and injects postcondition/throw faults so rollback paths are exercised.

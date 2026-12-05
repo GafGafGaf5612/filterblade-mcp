@@ -1,7 +1,7 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 55;
-export const BRIDGE_GLOBAL = "__fbBridge_v55";
+export const BRIDGE_VERSION = 58;
+export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
 (() => {
@@ -98,6 +98,20 @@ export const BRIDGE_SOURCE = String.raw`
       return String(entry.getDisplayName() || "");
     }
     return "";
+  }
+
+  function rawDisplayNameOf(entry) {
+    if (!entry) return "";
+    try {
+      if (typeof entry.getMeta === "function") {
+        const meta = entry.getMeta("CustomUserEntryDisplayName");
+        if (meta != null && String(meta) !== "") return String(meta);
+      }
+    } catch (error) {
+      // Fall back to the entry metadata and display name.
+    }
+    const metadata = entry.metaData && entry.metaData.CustomUserEntryDisplayName;
+    return metadata != null && String(metadata) !== "" ? String(metadata) : displayNameOf(entry);
   }
 
   function isFrozen(entry) {
@@ -950,7 +964,7 @@ export const BRIDGE_SOURCE = String.raw`
     if (builderName != null) {
       const builder = dictionary[String(builderName)];
       if (!builder || !builder.elementAdder) {
-        return {error: {code: "TIER_TARGET_NOT_FOUND", details: {builderName: String(builderName)}}};
+        return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "tier builder not found", builderName: String(builderName)}}};
       }
       if (Number(builder.tierListGroup) !== Number(tierListId)) {
         return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "builder belongs to another tier list", builderName: String(builderName)}}};
@@ -1326,7 +1340,7 @@ export const BRIDGE_SOURCE = String.raw`
     return map;
   }
 
-  function nonConditionalChangeSignature(save) {
+  function nonConditionalChangeList(save) {
     const content = parseContent(save);
     const changes = [];
     for (const group of content && content.changeGroups ? content.changeGroups : []) {
@@ -1334,7 +1348,18 @@ export const BRIDGE_SOURCE = String.raw`
         if (change.changeType !== "conditional") changes.push(change);
       }
     }
-    return JSON.stringify(changes);
+    return changes;
+  }
+
+  function nonConditionalChangeSignature(save) {
+    return JSON.stringify(nonConditionalChangeList(save));
+  }
+
+  function changedConditionalKeys(before, after) {
+    const beforeMap = conditionalChangeMap(before);
+    const afterMap = conditionalChangeMap(after);
+    const keys = new Set([...beforeMap.keys(), ...afterMap.keys()]);
+    return [...keys].filter((key) => !sameJson(beforeMap.get(key), afterMap.get(key)));
   }
 
   function validRuleName(value) {
@@ -2793,24 +2818,42 @@ export const BRIDGE_SOURCE = String.raw`
           const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
           const created = entries.find((candidate) => String(candidate.entryId) === entryId) || null;
           const afterPanels = Object.values(group.panels || {});
-          const panel = afterPanels.find((candidate) => tierPanelEntryId(candidate) === entryId) || null;
+          const createdPanels = afterPanels.filter((candidate) => tierPanelEntryId(candidate) === entryId);
+          const panel = createdPanels.length === 1 ? createdPanels[0] : null;
           const index = adder.getIndexOfEntry ? adder.getIndexOfEntry(created) : -1;
           const child = Array.isArray(adder.childElements) && index >= 0 ? adder.childElements[index] : null;
           const addChanges = tierChangesFor(after, entryId).filter((value) => value && value.operation === "add" && String(value.entryBuilderName) === String(builder.name));
+          const unexpectedConditional = changedConditionalKeys(before, after)
+            .filter((key) => !key.startsWith(entryId + "|"));
+          const expectedAdd = (change) => change && change.changeType === "tier" &&
+            change.changeValue && String(change.changeValue.entryId) === entryId &&
+            change.changeValue.operation === "add" &&
+            String(change.changeValue.entryBuilderName) === String(builder.name);
+          const beforeNonConditional = JSON.stringify(nonConditionalChangeList(before));
+          const afterNonConditional = JSON.stringify(nonConditionalChangeList(after).filter((change) => !expectedAdd(change)));
+          const actualName = created ? rawDisplayNameOf(created) : "";
           const problems = placementProblems();
-          const ok = !!created && !!panel && index >= 0 && child != null && addChanges.length === 1 &&
-            (name == null || created.getDisplayName() === name) && problems.length === 0;
+          const ok = !!created && !!panel && afterPanels.length === panels.length + 1 &&
+            index >= 0 && child != null && addChanges.length === 1 &&
+            (name == null || actualName === name) &&
+            unexpectedConditional.length === 0 &&
+            beforeNonConditional === afterNonConditional &&
+            problems.length === 0;
           if (!ok) {
             return await fail("POSTCONDITION_FAILED", {
               op: op.op,
               entryId,
               created: !!created,
               panel: !!panel,
+              panelCount: afterPanels.length,
+              expectedPanelCount: panels.length + 1,
               adderIndex: index,
               child: child != null,
               addChanges,
-              name: created && typeof created.getDisplayName === "function" ? created.getDisplayName() : null,
+              name: actualName,
               expectedName: name,
+              unexpectedConditional,
+              nonConditionalChanged: beforeNonConditional !== afterNonConditional,
               problems
             });
           }
@@ -2823,7 +2866,7 @@ export const BRIDGE_SOURCE = String.raw`
                 property: "addTier",
                 from: null,
                 to: {
-                  name: typeof created.getDisplayName === "function" ? created.getDisplayName() : null,
+                  name: actualName,
                   tierListId: String(tierListId),
                   builderName: String(builder.name)
                 }
@@ -2849,7 +2892,7 @@ export const BRIDGE_SOURCE = String.raw`
           }
           const name = validRuleName(op.name);
           if (name == null) return {error: {code: "NAME_INVALID", details: {name: op.name}}};
-          const beforeName = typeof entry.getDisplayName === "function" ? entry.getDisplayName() : "";
+          const beforeName = rawDisplayNameOf(entry);
           if (options.dryRun) {
             return {
               data: {
@@ -2875,14 +2918,24 @@ export const BRIDGE_SOURCE = String.raw`
             };
           }
           const after = f.changeStorage.getAutoSave();
-          const actualName = typeof entry.getDisplayName === "function" ? entry.getDisplayName() : "";
+          const actualName = rawDisplayNameOf(entry);
+          const allowedKey = String(op.entryId) + "|CustomUserEntryDisplayName|1";
+          const unexpectedConditional = changedConditionalKeys(before, after)
+            .filter((key) => key !== allowedKey);
+          const panelIds = (items) => items.map((panel) => String(panel.id)).sort().join("|");
+          const unexpectedPanel = panelIds(Object.values(group.panels || {})) !== panelIds(panels);
           const problems = placementProblems();
-          if (actualName !== name || problems.length > 0) {
+          if (actualName !== name || unexpectedConditional.length > 0 ||
+              nonConditionalChangeSignature(before) !== nonConditionalChangeSignature(after) ||
+              unexpectedPanel || problems.length > 0) {
             return await fail("POSTCONDITION_FAILED", {
               op: op.op,
               entryId: String(op.entryId),
               expectedName: name,
               actualName,
+              unexpectedConditional,
+              unexpectedPanel,
+              nonConditionalChanged: nonConditionalChangeSignature(before) !== nonConditionalChangeSignature(after),
               problems
             });
           }
@@ -2909,6 +2962,11 @@ export const BRIDGE_SOURCE = String.raw`
         if (!isTierStructureEntry(entry)) {
           return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "not a tier entry", entryId: String(op.entryId)}}};
         }
+        const fixedTier = (entry.tierTagType != null && String(entry.tierTagType) !== "") ||
+          (entry.tierTagTier != null && String(entry.tierTagTier) !== "");
+        if (fixedTier) {
+          return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "fixed tier entry is not removable", entryId: String(op.entryId)}}};
+        }
         const builder = entry.parentEntryBuilder || entry.entryBuilder || null;
         const adder = builder && builder.elementAdder ? builder.elementAdder : null;
         if (!builder || !adder || typeof adder.getIndexOfEntry !== "function" || typeof adder.removeTier !== "function") {
@@ -2916,7 +2974,7 @@ export const BRIDGE_SOURCE = String.raw`
         }
         const index = adder.getIndexOfEntry(entry);
         if (index == null || index < 0) {
-          return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "fixed tier entry is not removable", entryId: String(op.entryId)}}};
+          return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "entry is not removable by its adder", entryId: String(op.entryId)}}};
         }
         const panelItems = Array.isArray(panel.value) ? panel.value.slice() : [];
         const entryItems = safeDynamic(entry, "BaseType");
@@ -2927,7 +2985,7 @@ export const BRIDGE_SOURCE = String.raw`
         if (items.length > 0) {
           return {error: {code: "TIER_NOT_EMPTY", details: {entryId: String(op.entryId), items}}};
         }
-        const beforeName = typeof entry.getDisplayName === "function" ? entry.getDisplayName() : "";
+        const beforeName = rawDisplayNameOf(entry);
         if (options.dryRun) {
           return {
             data: {
@@ -2965,11 +3023,37 @@ export const BRIDGE_SOURCE = String.raw`
         const after = f.changeStorage.getAutoSave();
         const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
         const remaining = entries.find((candidate) => String(candidate.entryId) === String(op.entryId)) || null;
-        const remainingPanel = Object.values(group.panels || {}).find((candidate) => tierPanelEntryId(candidate) === String(op.entryId)) || null;
+        const afterPanels = Object.values(group.panels || {});
+        const remainingPanel = afterPanels.find((candidate) => tierPanelEntryId(candidate) === String(op.entryId)) || null;
         const residualTier = tierChangesFor(after, op.entryId);
         const residualConditional = Array.from(conditionalChangeMap(after).keys()).filter((key) => key.startsWith(String(op.entryId) + "|"));
+        const cleanupProblems = [];
+        if (builder.entryCollection && builder.entryCollection[String(op.entryId)]) cleanupProblems.push("builder.entryCollection");
+        if (builder.accessCluster && builder.accessCluster.default && Array.isArray(builder.accessCluster.default.entryList) &&
+            builder.accessCluster.default.entryList.some((candidate) => String(candidate.entryId) === String(op.entryId))) {
+          cleanupProblems.push("builder.accessCluster");
+        }
+        if (Array.isArray(adder.currentEntries) && adder.currentEntries.some((candidate) => candidate && String(candidate.entryId) === String(op.entryId))) {
+          cleanupProblems.push("adder.currentEntries");
+        }
+        if (Array.isArray(adder.childElements) && adder.childElements.some((child) => {
+          if (!child) return false;
+          if (child.entry && String(child.entry.entryId) === String(op.entryId)) return true;
+          return Array.isArray(child.content) && child.content.some((candidate) => candidate && String(candidate.entryId) === String(op.entryId));
+        })) {
+          cleanupProblems.push("adder.childElements");
+        }
+        if (afterPanels.length !== panels.length - 1) cleanupProblems.push("panel count");
+        const changedConditional = changedConditionalKeys(before, after)
+          .filter((key) => !key.startsWith(String(op.entryId) + "|"));
+        const beforeNonConditional = JSON.stringify(nonConditionalChangeList(before).filter((change) =>
+          !(change.changeValue && String(change.changeValue.entryId) === String(op.entryId))
+        ));
+        const afterNonConditional = JSON.stringify(nonConditionalChangeList(after));
         const problems = placementProblems();
-        const ok = !remaining && !remainingPanel && residualTier.length === 0 && residualConditional.length === 0 && problems.length === 0;
+        const ok = !remaining && !remainingPanel && residualTier.length === 0 && residualConditional.length === 0 &&
+          cleanupProblems.length === 0 && changedConditional.length === 0 &&
+          beforeNonConditional === afterNonConditional && problems.length === 0;
         if (!ok) {
           return await fail("POSTCONDITION_FAILED", {
             op: op.op,
@@ -2978,6 +3062,9 @@ export const BRIDGE_SOURCE = String.raw`
             panel: !!remainingPanel,
             residualTier,
             residualConditional,
+            cleanupProblems,
+            changedConditional,
+            nonConditionalChanged: beforeNonConditional !== afterNonConditional,
             problems
           });
         }

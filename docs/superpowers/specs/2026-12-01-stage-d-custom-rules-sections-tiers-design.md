@@ -189,7 +189,7 @@ These are builder calls; they are included so the plan can proceed without re-li
     comment/section changes. Use `fb_edit_custom_rule.setTarget`/`setPriority` for rule placement.
   - `fb_edit_tier_structure` (add/delete/rename/reorder tiers if supported)
   - `fb_status` gains `customizerLoaded`, `saveLoaded`, `customRuleCount`, `sectionCount`.
-- **Tool count** will rise from 31; update README, skill, and stdio tests in the same slice that
+- **Tool count** rises from 31 to 36; update README, skill, and stdio tests in the same slice that
   adds the tools. Bump the bridge version for every bridge-source change.
 
 ## 6. Sub-slices
@@ -270,14 +270,18 @@ Each slice is a separate commit with build/unit/contract/live verification and a
 - `renameTier` resolves the tier panel by stable entry ID and writes only
   `CustomUserEntryDisplayName`. It works on fixed and custom tier entries and does not move items,
   change tier tags, or change locks. Fixed entries are recognized by non-empty tier tags; custom
-  tier entries by their tier-builder owner. Custom-rule panels are rejected.
+  tier entries by their tier-builder owner. Custom-rule panels are rejected. Postconditions compare
+  the raw metadata name, so names containing `&`, `<`, or `>` are supported even though the app's
+  display name is HTML-escaped, and unrelated conditional/non-conditional changes are rejected.
 - `removeTier` resolves the entry through the non-hidden element adder. Fixed tiers return
   `TIER_STRUCTURE_UNSUPPORTED`; the dedicated hidden panel returns
   `TIER_HIDDEN_NOT_DELETABLE`; a non-empty panel returns `TIER_NOT_EMPTY` with its items. Empty
   removal calls `removeTier(index)` plus `TierChange.removeConditionalChangesByEntryID`.
-- Postcondition: the entry/panel exists or is gone, exactly one tier add change was made, no
-  orphan tier/conditional changes remain, and all unrelated placements and locks are unchanged.
-  Dry runs are non-mutating.
+- Postcondition: the entry/panel exists or is gone, exactly one tier add change was made, the
+  panel set changed by exactly the expected entry, no orphan tier/conditional changes remain, and
+  all unrelated placements/locks and builder/adder collections are unchanged. Dry runs are
+  non-mutating; `NAME_INVALID` and batch/unsupported errors are pre-apply and leave no open
+  operation. Some immediate UI lists can stay stale until reload; save content is authoritative.
 - Tests: dry-run add/rename/remove; add with and without a name; fixed/custom rename; reload
   persistence; fixed/hidden/non-empty rejection; successful removal after moving the item;
   unknown list, hidden builder, batch, stale revision, unloaded Customize; live add → rename →

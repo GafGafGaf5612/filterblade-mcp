@@ -96,7 +96,7 @@ Tier-list writes and BTM writes are implemented. Use the read tools to choose th
 - `addTier` creates a new empty custom tier entry and panel; it does not create a fixed `t1`/`t2` level. The ID starts with the tier builder name and is returned as `createdEntryId`. Omit `builderName` when the list has one non-hidden builder; a hidden builder returns `TIER_STRUCTURE_UNSUPPORTED`.
 - `renameTier` works on fixed and custom tier entries and writes only `CustomUserEntryDisplayName`. It does not move items, change tier tags, or change locks.
 - `removeTier` only removes an empty custom tier entry. A non-empty entry returns `TIER_NOT_EMPTY` with its `items`; move them with `fb_edit_tier_list` and retry. Fixed tiers return `TIER_STRUCTURE_UNSUPPORTED`, and the dedicated hidden panel returns `TIER_HIDDEN_NOT_DELETABLE`.
-- Start with `dryRun: true`; dry runs do not change the revision or panel set. Reordering tiers is UI-only and is not exposed. The save content, not the immediate UI panel list, is the postcondition source for deletion.
+- Start with `dryRun: true`; dry runs do not change the revision or panel set. Reordering tiers is UI-only and is not exposed. The save content is authoritative and the bridge also checks the tier panel set and adder cleanup; immediate UI lists can stay stale until reload.
 
 ## Errors and stop conditions
 
@@ -125,7 +125,7 @@ Tier-list writes and BTM writes are implemented. Use the read tools to choose th
 - `NO_CHANGES`: the requested assignment already matches the effective state. Do not retry; the filter is unchanged, but a failed journal entry and pre-snapshot remain.
 - `TIER_LIST_NOT_EDITABLE`: the tier list has no sortable panels or is missing required panel data. Stay read-only and report it.
 - `TIER_TARGET_REQUIRED` / `TIER_TARGET_NOT_FOUND` / `TIER_NOT_FOUND`: the target tier or stable entry id is missing or wrong. Re-read `fb_get_tier_list`.
-- `TIER_TARGET_AMBIGUOUS`: the target tier has multiple entries, or `targetEntryId` matches multiple panels. Choose one stable entry id; if the list genuinely contains duplicate entry ids, there is no safe target and the call stays rejected.
+- `TIER_TARGET_AMBIGUOUS`: the target tier has multiple entries, `targetEntryId` matches multiple panels, or a tier list has multiple non-hidden tier builders for `addTier`. Choose one stable entry id or the exact `builderName`; if duplicates remain, there is no safe target and the call stays rejected.
 - `TIER_LIST_ITEM_AMBIGUOUS`: the same base type is present in multiple panels. Do not guess; inspect the list and report the conflict.
 - `BASE_TYPE_NOT_IN_TIER_LIST`: a `move`, `remove`, or `lock` item is not currently in that tier list. Re-read the list before editing.
 - `BASE_TYPE_ALREADY_IN_TIER_LIST`: `add` was given an item that is already in the list. Use `move` instead.
@@ -149,7 +149,7 @@ Tier-list writes and BTM writes are implemented. Use the read tools to choose th
 - `CONDITION_INDEX_REQUIRED` / `CONDITION_NOT_FOUND` / `CONDITION_INDEX_INVALID`: duplicate idents need `identIndex`; the requested occurrence or `lineIndex` is stale or missing. Re-read `fb_get_custom_rule`.
 - `CONDITION_NOT_EDITABLE`: `Continue`, style idents, and metadata idents are not structural conditions.
 - `CONDITION_VALUE_INVALID` / `CONDITION_OPERATOR_INVALID`: use the value shape for the ident strategy and a valid operator (or `[operator, count]` for `HasExplicitMod`).
-- `PRIORITY_INVALID` / `NAME_INVALID`: custom-rule priority must be an integer 0..1,000,000; names must be non-empty, at most 200 characters, and free of control characters.
+- `PRIORITY_INVALID` / `NAME_INVALID`: custom-rule priority must be an integer 0..1,000,000; custom-rule and tier-entry names must be non-empty, at most 200 characters, and free of control characters. `NAME_INVALID` is a pre-apply error and does not leave an open operation.
 - `RULE_MISMATCH`: `id` and `entryId` refer to different rules. Re-read the entry and choose one target.
 - `ENTRY_NOT_FOUND`: the `entryId` does not exist in the live filter. Re-read `fb_list_entries` or `fb_resolve_entry`.
 - `EDIT_TARGET_REQUIRED` / `EDIT_EMPTY`: each edit needs `id` or `entryId`, and at least one style field or a visibility value.

@@ -1115,6 +1115,7 @@ export class FilterBladeSession {
 
   async editTierStructure(input: TierStructureEditInput): Promise<TierStructureEditResult> {
     if (!Array.isArray(input.ops) || input.ops.length === 0) throw new Error("OPS_REQUIRED");
+    if (input.ops.length !== 1) throw new Error("STRUCTURE_BATCH_UNSUPPORTED");
     const result = await this.editTiering({
       tool: "fb_edit_tier_structure",
       input,
@@ -1328,6 +1329,7 @@ export class FilterBladeSession {
       "TIER_HIDDEN_NOT_DELETABLE",
       "TIER_NOT_EMPTY",
       "STRUCTURE_BATCH_UNSUPPORTED",
+      "NAME_INVALID",
       "TIER_LIST_ITEM_AMBIGUOUS",
       "BASE_TYPE_NOT_IN_TIER_LIST",
       "BASE_TYPE_ALREADY_IN_TIER_LIST",

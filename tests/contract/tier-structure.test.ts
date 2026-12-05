@@ -115,6 +115,37 @@ test("tier structure contract", {skip: !enabled}, async (t) => {
       assert.deepEqual(panel, {entryId: createdId, value: []});
     });
 
+    await t.test("supports names with HTML-special characters", async () => {
+      const specialName = "Crafting & <Currency>";
+      const special = await session.editTierStructure({
+        expectedRevision: (await session.status()).revision,
+        tierListId: listId,
+        ops: [{op: "addTier", name: specialName}],
+      });
+      const specialId = String(special.createdEntryId);
+      assert.equal(special.changes[0]?.to && (special.changes[0].to as {name?: string}).name, specialName);
+
+      const raw = await cdp!.evaluate(`(() => {
+        const entry = gFilterBlade.filterData.filterEntries.find((candidate) => String(candidate.entryId) === ${JSON.stringify(specialId)});
+        return entry && typeof entry.getMeta === "function" ? entry.getMeta("CustomUserEntryDisplayName") : null;
+      })()`);
+      assert.equal(raw, specialName);
+
+      const content = JSON.parse((await session.getState() as {saveStateContent: string}).saveStateContent);
+      const displayChange = changesOf(content).find((change) =>
+        change.changeType === "conditional" &&
+        String(change.changeValue?.entryId) === specialId &&
+        (change.changeValue?.identifier as {identifier?: string} | undefined)?.identifier === "CustomUserEntryDisplayName"
+      );
+      assert.deepEqual(displayChange?.changeValue?.newValue, {newName: specialName});
+
+      await session.editTierStructure({
+        expectedRevision: (await session.status()).revision,
+        tierListId: listId,
+        ops: [{op: "removeTier", entryId: specialId}],
+      });
+    });
+
     await t.test("rejects unknown lists, hidden builders, and multi-op calls before mutation", async () => {
       const before = await session.status();
       const beforeSave = (await session.getState() as {saveStateContent: string}).saveStateContent;
@@ -153,8 +184,20 @@ test("tier structure contract", {skip: !enabled}, async (t) => {
         }),
         /STRUCTURE_BATCH_UNSUPPORTED/,
       );
+      await assert.rejects(
+        () => session.editTierStructure({
+          expectedRevision: before.revision,
+          tierListId: listId,
+          ops: [{op: "addTier", name: "   "}],
+        }),
+        /NAME_INVALID/,
+      );
       assert.equal((await session.status()).revision, before.revision);
       assert.equal((await session.getState() as {saveStateContent: string}).saveStateContent, beforeSave);
+      const openAfterInvalidName = (await session.listOperations(50)).filter(
+        (operation) => !["committed", "failed", "rolled_back"].includes(operation.phase),
+      );
+      assert.deepEqual(openAfterInvalidName, []);
     });
 
     await t.test("rename updates fixed and custom tier entries without moving items", async () => {
@@ -225,10 +268,27 @@ test("tier structure contract", {skip: !enabled}, async (t) => {
       assert.equal(matches.length, 1);
       assert.equal(matches[0]?.name, "D5 Renamed Custom");
       assert.equal(list.entries.find((entry) => entry.entryId === String(fixedTier))?.name, "D5 Renamed Fixed");
+
+      const content = JSON.parse((await session.getState() as {saveStateContent: string}).saveStateContent);
+      const entryChanges = changesOf(content).filter((change) =>
+        change.changeValue && String(change.changeValue.entryId) === createdId
+      );
+      assert.equal(entryChanges.filter((change) => change.changeType === "tier" && change.changeValue?.operation === "add").length, 1);
+      assert.equal(entryChanges.filter((change) =>
+        change.changeType === "conditional" &&
+        (change.changeValue?.identifier as {identifier?: string} | undefined)?.identifier === "CustomUserEntryDisplayName"
+      ).length, 1);
     });
 
     await t.test("remove rejects fixed and hidden tier entries before mutation", async () => {
       const before = await session.status();
+      const beforeSave = (await session.getState() as {saveStateContent: string}).saveStateContent;
+      const fixedAdderIndex = await cdp!.evaluate(`(() => {
+        const builder = gFilterBlade.commandManager.entryBuilderDictionary["?UniquesNewTier"];
+        const entry = gFilterBlade.filterData.filterEntries.find((candidate) => String(candidate.entryId) === "${String(fixedTier)}");
+        return builder && entry ? builder.elementAdder.getIndexOfEntry(entry) : -1;
+      })()`);
+      assert.ok(Number(fixedAdderIndex) >= 0, "fixed entry must be in the adder to prove the explicit guard");
       await assert.rejects(
         () => session.editTierStructure({
           expectedRevision: before.revision,
@@ -246,6 +306,7 @@ test("tier structure contract", {skip: !enabled}, async (t) => {
         /TIER_HIDDEN_NOT_DELETABLE/,
       );
       assert.equal((await session.status()).revision, before.revision);
+      assert.equal((await session.getState() as {saveStateContent: string}).saveStateContent, beforeSave);
       assert.equal((await session.getTierList(listId)).entries.length, 4);
     });
 
@@ -278,6 +339,15 @@ test("tier structure contract", {skip: !enabled}, async (t) => {
         ops: [{op: "move", items: ["Ring"], targetEntryId: fixedTier}],
       });
 
+      const beforeRemoval = await session.getTierList(listId);
+      const otherPlacements = beforeRemoval.entries
+        .filter((entry) => entry.entryId !== createdId)
+        .map((entry) => ({
+          entryId: entry.entryId,
+          baseTypes: entry.baseTypes,
+          lockedBaseTypes: entry.lockedBaseTypes,
+        }));
+
       const dry = await session.editTierStructure({
         expectedRevision: (await session.status()).revision,
         tierListId: listId,
@@ -301,8 +371,161 @@ test("tier structure contract", {skip: !enabled}, async (t) => {
 
       const list = await session.getTierList(listId);
       assert.equal(list.entries.some((entry) => entry.entryId === createdId), false);
+      assert.deepEqual(
+        list.entries.map((entry) => ({
+          entryId: entry.entryId,
+          baseTypes: entry.baseTypes,
+          lockedBaseTypes: entry.lockedBaseTypes,
+        })),
+        otherPlacements,
+      );
+      const panelCount = await cdp!.evaluate(`(() => {
+        const group = CustomSet.getGlobalSetGroupManager().groups["${listId}"];
+        return Object.values(group.panels).filter((panel) =>
+          panel.filterEntry && String(panel.filterEntry.entryId) === ${JSON.stringify(createdId)}
+        ).length;
+      })()`);
+      assert.equal(panelCount, 0);
       const content = JSON.parse((await session.getState() as {saveStateContent: string}).saveStateContent);
       assert.equal(changesOf(content).some((change) => String(change.changeValue?.entryId) === createdId), false);
+    });
+
+    await t.test("postcondition and throw failures roll back without leaving an open operation", async () => {
+      const beforeAdd = await session.status();
+      const beforeAddSave = (await session.getState() as {saveStateContent: string}).saveStateContent;
+      await cdp!.evaluate("window.__testState.failTierStructurePostcondition = true");
+      try {
+        await assert.rejects(
+          () => session.editTierStructure({
+            expectedRevision: beforeAdd.revision,
+            tierListId: listId,
+            ops: [{op: "addTier", name: "D5 Rollback Add"}],
+          }),
+          (error: Error & {code?: string; details?: {rolledBack?: boolean}}) => {
+            assert.equal(error.code, "POSTCONDITION_FAILED");
+            assert.equal(error.details?.rolledBack, true);
+            return true;
+          },
+        );
+      } finally {
+        await cdp!.evaluate("window.__testState.failTierStructurePostcondition = false");
+      }
+      assert.equal((await session.status()).revision, beforeAdd.revision);
+      assert.equal((await session.getState() as {saveStateContent: string}).saveStateContent, beforeAddSave);
+
+      const beforeRename = await session.status();
+      const beforeRenameSave = (await session.getState() as {saveStateContent: string}).saveStateContent;
+      const nameBefore = (await session.getTierList(listId)).entries.find((entry) => entry.entryId === String(fixedTier))?.name;
+      await cdp!.evaluate("window.__testState.failTierStructurePostcondition = true");
+      try {
+        await assert.rejects(
+          () => session.editTierStructure({
+            expectedRevision: beforeRename.revision,
+            tierListId: listId,
+            ops: [{op: "renameTier", entryId: fixedTier, name: "D5 Rollback Rename"}],
+          }),
+          (error: Error & {code?: string; details?: {rolledBack?: boolean}}) => {
+            assert.equal(error.code, "POSTCONDITION_FAILED");
+            assert.equal(error.details?.rolledBack, true);
+            return true;
+          },
+        );
+      } finally {
+        await cdp!.evaluate("window.__testState.failTierStructurePostcondition = false");
+      }
+      assert.equal((await session.status()).revision, beforeRename.revision);
+      assert.equal((await session.getState() as {saveStateContent: string}).saveStateContent, beforeRenameSave);
+      assert.equal(
+        (await session.getTierList(listId)).entries.find((entry) => entry.entryId === String(fixedTier))?.name,
+        nameBefore,
+      );
+
+      const throwAdd = await session.editTierStructure({
+        expectedRevision: (await session.status()).revision,
+        tierListId: listId,
+        ops: [{op: "addTier", name: "D5 Throw Remove"}],
+      });
+      const throwId = String(throwAdd.createdEntryId);
+      const beforeRemove = await session.status();
+      const beforeRemoveSave = (await session.getState() as {saveStateContent: string}).saveStateContent;
+      await cdp!.evaluate("window.__testState.failTierStructurePostcondition = true");
+      try {
+        await assert.rejects(
+          () => session.editTierStructure({
+            expectedRevision: beforeRemove.revision,
+            tierListId: listId,
+            ops: [{op: "removeTier", entryId: throwId}],
+          }),
+          (error: Error & {code?: string; details?: {rolledBack?: boolean}}) => {
+            assert.equal(error.code, "POSTCONDITION_FAILED");
+            assert.equal(error.details?.rolledBack, true);
+            return true;
+          },
+        );
+      } finally {
+        await cdp!.evaluate("window.__testState.failTierStructurePostcondition = false");
+      }
+      assert.equal((await session.status()).revision, beforeRemove.revision);
+      assert.equal((await session.getState() as {saveStateContent: string}).saveStateContent, beforeRemoveSave);
+      assert.ok((await session.getTierList(listId)).entries.some((entry) => entry.entryId === throwId));
+
+      const beforeThrow = await session.status();
+      const beforeThrowSave = (await session.getState() as {saveStateContent: string}).saveStateContent;
+      await cdp!.evaluate("window.__testState.throwTierStructureAfterApply = true");
+      try {
+        await assert.rejects(
+          () => session.editTierStructure({
+            expectedRevision: beforeThrow.revision,
+            tierListId: listId,
+            ops: [{op: "addTier", name: "D5 Throw Add"}],
+          }),
+          (error: Error & {code?: string; details?: {rolledBack?: boolean}}) => {
+            assert.equal(error.code, "EDIT_FAILED");
+            assert.equal(error.details?.rolledBack, true);
+            return true;
+          },
+        );
+      } finally {
+        await cdp!.evaluate("window.__testState.throwTierStructureAfterApply = false");
+      }
+      assert.equal((await session.status()).revision, beforeThrow.revision);
+      assert.equal((await session.getState() as {saveStateContent: string}).saveStateContent, beforeThrowSave);
+
+      await session.editTierStructure({
+        expectedRevision: (await session.status()).revision,
+        tierListId: listId,
+        ops: [{op: "removeTier", entryId: throwId}],
+      });
+
+      const open = (await session.listOperations(50)).filter(
+        (operation) => !["committed", "failed", "rolled_back"].includes(operation.phase),
+      );
+      assert.deepEqual(open, []);
+    });
+
+    await t.test("revert restores a renamed tier entry", async () => {
+      const before = await session.status();
+      const beforeSave = (await session.getState() as {saveStateContent: string}).saveStateContent;
+      const nameBefore = (await session.getTierList(listId)).entries.find((entry) => entry.entryId === String(fixedTier))?.name;
+      await session.editTierStructure({
+        expectedRevision: before.revision,
+        tierListId: listId,
+        ops: [{op: "renameTier", entryId: fixedTier, name: "D5 Revert Probe"}],
+      });
+      const snapshots = await session.listSnapshots(200);
+      const target = snapshots.find(
+        (snapshot) => snapshot.label === "pre-fb_edit_tier_structure" && snapshot.revision === before.revision,
+      )?.id;
+      assert.ok(target, "no pre-rename tier-structure snapshot");
+      await session.revert(target, (await session.status()).revision, `tier-structure-revert-${Date.now()}`);
+      assert.equal(
+        (await session.getTierList(listId)).entries.find((entry) => entry.entryId === String(fixedTier))?.name,
+        nameBefore,
+      );
+      assert.deepEqual(
+        JSON.parse((await session.getState() as {saveStateContent: string}).saveStateContent),
+        JSON.parse(beforeSave),
+      );
     });
 
     await t.test("rejects stale revisions and an unloaded customizer before mutation", async () => {
