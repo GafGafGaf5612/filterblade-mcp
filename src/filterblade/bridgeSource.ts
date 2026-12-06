@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 75;
+export const BRIDGE_VERSION = 77;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -3432,10 +3432,35 @@ export const BRIDGE_SOURCE = String.raw`
           ...panelItems,
           ...(Array.isArray(entryItems) ? entryItems.map(String) : []),
         ]));
-        if (items.length > 0) {
-          return {error: {code: "TIER_NOT_EMPTY", details: {entryId: String(op.entryId), items}}};
-        }
         const beforeName = rawDisplayNameOf(entry);
+        let moveTarget = null;
+        if (items.length > 0) {
+          if (op.mode !== "move") {
+            return {error: {code: "TIER_NOT_EMPTY", details: {entryId: String(op.entryId), items}}};
+          }
+          if (op.moveToEntryId != null) {
+            const targetResult = tierPanelForEntry(panels, op.moveToEntryId);
+            if (targetResult.error) return targetResult;
+            moveTarget = targetResult.panel;
+          } else if (op.moveToTier != null) {
+            const matches = panels.filter((candidate) => tierPanelTier(candidate) === String(op.moveToTier));
+            if (matches.length === 0) {
+              return {error: {code: "TIER_MOVE_TARGET_INVALID", details: {entryId: String(op.entryId), moveToTier: String(op.moveToTier)}}};
+            }
+            if (matches.length > 1) {
+              return {error: {code: "TIER_MOVE_TARGET_AMBIGUOUS", details: {entryId: String(op.entryId), moveToTier: String(op.moveToTier)}}};
+            }
+            moveTarget = matches[0];
+          } else {
+            moveTarget = panels.find((candidate) => String(candidate.id) === String(group.dedicatedHiddenPanelId)) || null;
+            if (!moveTarget) {
+              return {error: {code: "TIER_MOVE_TARGET_REQUIRED", details: {entryId: String(op.entryId), items}}};
+            }
+          }
+          if (!moveTarget || String(moveTarget.id) === String(panel.id)) {
+            return {error: {code: "TIER_MOVE_TARGET_INVALID", details: {entryId: String(op.entryId)}}};
+          }
+        }
         if (options.dryRun) {
           return {
             data: {
@@ -3444,8 +3469,14 @@ export const BRIDGE_SOURCE = String.raw`
               changes: [{
                 entryId: String(op.entryId),
                 property: "removeTier",
-                from: {name: beforeName, tierListId: String(tierListId), items: []},
-                to: null
+                from: {name: beforeName, tierListId: String(tierListId), items},
+                to: moveTarget == null
+                  ? null
+                  : {
+                      items,
+                      targetEntryId: tierPanelEntryId(moveTarget),
+                      targetTier: tierPanelTier(moveTarget)
+                    }
               }],
               createdEntryId: null,
               dryRun: true,
@@ -3454,6 +3485,17 @@ export const BRIDGE_SOURCE = String.raw`
           };
         }
         try {
+          if (moveTarget) {
+            for (const item of items) {
+              const wasLocked = tierPanelLocked(panel, item);
+              await group.deleteValue_AndFilter([item], true);
+              await group.addValue_AndFilter([item], moveTarget.id, undefined, false);
+              if (wasLocked) {
+                moveTarget.filterEntry.getTierList().lockItem(item, true);
+                await moveTarget.updateChanges();
+              }
+            }
+          }
           await adder.removeTier(index);
           if (typeof TierChange !== "undefined" && typeof TierChange.removeConditionalChangesByEntryID === "function") {
             TierChange.removeConditionalChangesByEntryID(
@@ -3494,16 +3536,50 @@ export const BRIDGE_SOURCE = String.raw`
           cleanupProblems.push("adder.childElements");
         }
         if (afterPanels.length !== panels.length - 1) cleanupProblems.push("panel count");
+        const ignoredEntryIds = new Set([String(op.entryId)]);
+        if (moveTarget) ignoredEntryIds.add(String(moveTarget.id));
         const changedConditional = changedConditionalKeys(before, after)
-          .filter((key) => !key.startsWith(String(op.entryId) + "|"));
-        const beforeNonConditional = JSON.stringify(nonConditionalChangeList(before).filter((change) =>
-          !(change.changeValue && String(change.changeValue.entryId) === String(op.entryId))
-        ));
-        const afterNonConditional = JSON.stringify(nonConditionalChangeList(after));
-        const problems = placementProblems();
+          .filter((key) => ![...ignoredEntryIds].some((entryId) => key.startsWith(entryId + "|")));
+        const movedNames = new Set(items);
+        const filteredChanges = (list) => list.filter((change) => {
+          if (change.changeValue && ignoredEntryIds.has(String(change.changeValue.entryId))) return false;
+          if (moveTarget && change.changeValue && change.changeValue.newValue) {
+            const value = change.changeValue.newValue;
+            const touched = [
+              ...(Array.isArray(value.added) ? value.added : []),
+              ...(Array.isArray(value.removed) ? value.removed : [])
+            ].some((name) => movedNames.has(String(name)));
+            if (touched) return false;
+          }
+          return true;
+        });
+        const beforeNonConditional = JSON.stringify(filteredChanges(nonConditionalChangeList(before)));
+        const afterNonConditional = JSON.stringify(filteredChanges(nonConditionalChangeList(after)));
+        const movedSet = new Set(items);
+        const problems = placementProblems().filter((problem) => !movedSet.has(problem.baseType));
+        if (moveTarget) {
+          let afterPlacements;
+          let afterLocks;
+          try {
+            afterPlacements = tierPanelPlacements(group);
+            afterLocks = tierPanelLocks(group);
+          } catch (error) {
+            problems.push({reason: "move postcondition unavailable", message: String(error && error.message ? error.message : error)});
+          }
+          for (const item of items) {
+            const placements = afterPlacements ? (afterPlacements.get(item) || new Set()) : new Set();
+            if (placements.size !== 1 || !placements.has(String(moveTarget.id))) {
+              problems.push({baseType: item, reason: "move target mismatch", expected: String(moveTarget.id), actual: [...placements]});
+            }
+            if (afterLocks && (beforeLocks.get(item) || false) !== (afterLocks.get(item) || false)) {
+              problems.push({baseType: item, reason: "move changed lock", before: beforeLocks.get(item) || false, after: afterLocks.get(item) || false});
+            }
+          }
+        }
+        const changesOk = moveTarget ? true : beforeNonConditional === afterNonConditional;
         const ok = !remaining && !remainingPanel && residualTier.length === 0 && residualConditional.length === 0 &&
           cleanupProblems.length === 0 && changedConditional.length === 0 &&
-          beforeNonConditional === afterNonConditional && problems.length === 0;
+          changesOk && problems.length === 0;
         if (!ok) {
           return await fail("POSTCONDITION_FAILED", {
             op: op.op,
@@ -3525,8 +3601,10 @@ export const BRIDGE_SOURCE = String.raw`
             changes: [{
               entryId: String(op.entryId),
               property: "removeTier",
-              from: {name: beforeName, tierListId: String(tierListId), items: []},
-              to: null
+              from: {name: beforeName, tierListId: String(tierListId), items},
+              to: moveTarget == null
+                ? null
+                : {items, targetEntryId: tierPanelEntryId(moveTarget), targetTier: tierPanelTier(moveTarget)}
             }],
             createdEntryId: null,
             dryRun: false,
@@ -5083,6 +5161,8 @@ export const BRIDGE_SOURCE = String.raw`
       const revision = await sha256(canonicalJson(save));
       const maxLineLength = Math.max(80, Math.min(Number(options && options.maxLineLength) || 4096, 65536));
       const maxIssues = Math.max(1, Math.min(Number(options && options.maxIssues) || 200, 1000));
+      const maxConditions = Math.max(0, Math.min(Number(options && options.maxConditions) || 0, 1000));
+      const maxConditionLines = Math.max(0, Math.min(Number(options && options.maxConditionLines) || 0, 1000));
       const issues = [];
       let truncated = false;
       const add = (issue) => {
@@ -5199,6 +5279,30 @@ export const BRIDGE_SOURCE = String.raw`
           } else if (!previous) {
             seenConditions.set(conditionKey, rule);
           }
+        }
+        const conditionCount = rule.conditions.filter((condition) => condition.kind === "condition").length;
+        if (maxConditions > 0 && conditionCount > maxConditions) {
+          add({
+            ...base,
+            severity: "warning",
+            code: "CONDITION_LIMIT",
+            message: "Rule has " + conditionCount + " conditions (limit " + maxConditions + ").",
+            property: "conditions"
+          });
+        }
+        const conditionLines = new Set(
+          rule.conditions
+            .filter((condition) => condition.kind === "condition")
+            .map((condition) => condition.lineIndex),
+        ).size;
+        if (maxConditionLines > 0 && conditionLines > maxConditionLines) {
+          add({
+            ...base,
+            severity: "warning",
+            code: "CONDITION_LINE_LIMIT",
+            message: "Rule has " + conditionLines + " condition lines (limit " + maxConditionLines + ").",
+            property: "conditionLines"
+          });
         }
         if (rule.conditions.length === 0 && (rule.showHide === "Show" || rule.showHide === "Hide")) {
           if (catchAll == null) catchAll = rule;

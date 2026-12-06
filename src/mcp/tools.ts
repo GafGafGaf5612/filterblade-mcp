@@ -665,7 +665,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Edit tier entry structure",
       description:
-        "Add, rename, remove, or reorder tier entries in one tierListId. addTier creates an empty custom tier entry; renameTier works on fixed and custom tier entries; removeTier only removes an empty custom tier entry (move items with fb_edit_tier_list first); reorderTiers changes the persisted display order of custom tiers only and does not change the compiled filter order. Fixed tier levels cannot be created, deleted, or reordered. Requires expectedRevision; use dryRun first.",
+        "Add, rename, remove, or reorder tier entries in one tierListId. addTier creates an empty custom tier entry; renameTier works on fixed and custom tier entries; removeTier removes an empty custom tier entry, or with mode: move moves its items to moveToEntryId/moveToTier (defaulting to the hidden panel) before removal; reorderTiers changes the persisted display order of custom tiers only and does not change the compiled filter order. Fixed tier levels cannot be created, deleted, or reordered. Requires expectedRevision; use dryRun first.",
       inputSchema: {
         expectedRevision: z.string().min(1),
         tierListId: entryIdInputSchema,
@@ -687,6 +687,9 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
               z.object({
                 op: z.literal("removeTier"),
                 entryId: entryIdInputSchema,
+                mode: z.enum(["reject", "move"]).optional(),
+                moveToEntryId: entryIdInputSchema.optional(),
+                moveToTier: z.string().min(1).max(100).optional(),
               }),
               z.object({
                 op: z.literal("reorderTiers"),
@@ -825,10 +828,12 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Lint filter",
       description:
-        "Read-only analysis of the active rules in the loaded filter: duplicate rules, duplicate conditions, rules shadowed by identical conditions with a different action, rules unreachable after a catch-all, and lines over maxLineLength (default 4096). Inactive and frozen rules are skipped because they are not emitted. Returns structured issues with rule names, entryIds, and filter order.",
+        "Read-only analysis of the active rules in the loaded filter: duplicate rules, duplicate conditions, rules shadowed by identical conditions with a different action, rules unreachable after a catch-all, condition count/line limits, and lines over maxLineLength (default 4096). Inactive and frozen rules are skipped because they are not emitted. Returns structured issues with rule names, entryIds, and filter order.",
       inputSchema: {
         maxLineLength: z.number().int().min(80).max(65536).optional(),
         maxIssues: z.number().int().min(1).max(1000).optional(),
+        maxConditions: z.number().int().min(1).max(1000).optional(),
+        maxConditionLines: z.number().int().min(1).max(1000).optional(),
       },
       annotations: {readOnlyHint: true},
     },
@@ -837,6 +842,8 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         session.lintFilter({
           ...(args.maxLineLength == null ? {} : {maxLineLength: args.maxLineLength}),
           ...(args.maxIssues == null ? {} : {maxIssues: args.maxIssues}),
+          ...(args.maxConditions == null ? {} : {maxConditions: args.maxConditions}),
+          ...(args.maxConditionLines == null ? {} : {maxConditionLines: args.maxConditionLines}),
         }),
       ),
   );
@@ -990,6 +997,29 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_export_strictness",
+    {
+      title: "Export one strictness",
+      description:
+        "Generate a .filter file for one named strictness, write a manifest, and leave the working strictness unchanged. Use fb_export_all for every level.",
+      inputSchema: {
+        strictness: z.string().min(1),
+        outDir: z.string().min(1).optional(),
+        name: z.string().min(1).optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) => {
+      const input = {
+        strictness: args.strictness,
+        ...(args.outDir == null ? {} : {outDir: args.outDir}),
+        ...(args.name == null ? {} : {name: args.name}),
+      };
+      return handle(() => session.exportStrictness(input, args.idempotencyKey));
+    },
+  );
+
+  server.registerTool(
     "fb_list_snapshots",
     {
       title: "List snapshots",
@@ -1013,6 +1043,21 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       handle(() =>
         session.diff(args.fromSnapshotId == null ? {} : {fromSnapshotId: args.fromSnapshotId}),
       ),
+  );
+
+  server.registerTool(
+    "fb_diff_files",
+    {
+      title: "Diff two save files",
+      description:
+        "Compare two local .filterBladeSaveFile files inside the project without loading them into the page. Returns revisions, structured changes, and a text diff.",
+      inputSchema: {
+        left: z.string().min(1),
+        right: z.string().min(1),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.diffFiles({left: args.left, right: args.right})),
   );
 
   server.registerTool(

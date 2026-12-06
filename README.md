@@ -42,7 +42,7 @@ The server launches a dedicated visible Chrome profile, so you log in to FilterB
 
 ## Implemented scope
 
-Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (D1-D4 and the D5 main path live verified; fixed/hidden/non-empty D5 guards contract-verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, bulk style/visibility and bulk custom-rule condition edits across a tier, type, section, query, or `entryIds` set, read-only filter linting (duplicate rules/conditions, shadowed/unreachable rules, over-long lines), theme listing/switching, base-filter listing and clean filter creation, cloud rename/duplicate, BTM additions/removals and layer reset/lock management, persisted custom-tier display order, read-only loot simulation, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Edit mutations support `dryRun`, rollback, and journaling; save/load/revert/strictness/export have no dry run. The server registers 47 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (D1-D4 and the D5 main path live verified; fixed/hidden/non-empty D5 guards contract-verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, bulk style/visibility and bulk custom-rule condition edits across a tier, type, section, query, or `entryIds` set, read-only filter linting (duplicate rules/conditions, shadowed/unreachable rules, over-long lines), theme listing/switching, base-filter listing and clean filter creation, cloud rename/duplicate, BTM additions/removals and layer reset/lock management, persisted custom-tier display order, read-only loot simulation, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Edit mutations support `dryRun`, rollback, and journaling; save/load/revert/strictness/export have no dry run. The server registers 49 tools.
 
 Not implemented / unsupported by the app: creating or deleting fixed tier levels (`t1`, `t2`, ...) and reordering fixed tier panels. Fixed tiers are base-filter comment metadata, not save-state structures; `fb_edit_tier_structure` can rename them and move items in/out. Custom tier display order is persistable through `reorderTiers`, but it does not change compiled filter order. Non-empty custom tier removal still requires moving the items first. Section metadata is read-only by app design: FilterBlade does not persist Structure-screen comment/section changes, so there is no `fb_edit_section` tool. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only for appearance/condition edits. BTM additions are limited to accepted but unassigned base types from `fb_get_btm.unassignedBaseTypes`; base types outside the BTM's accepted set are not persistable. Do not claim unsupported paths work.
 
@@ -175,7 +175,7 @@ The server does not install files into the game folder automatically.
 
 ## MCP tools
 
-The server registers 47 tools.
+The server registers 49 tools.
 
 | Tool | Purpose |
 |---|---|
@@ -206,12 +206,13 @@ The server registers 47 tools.
 | `fb_edit_custom_rule` | Edit loaded custom rules by `entryId`: add from a template, clone, remove, rename, set target waypoint, set priority, or set/remove a condition (scalar and list idents, duplicate `identIndex`); lifecycle IDs are deterministic and builder-scoped; lifecycle `dryRun` validates without mutating |
 | `fb_bulk_edit_rules` | Apply one style/visibility change to every rule matching a tier, type, query, custom-rule section, or explicit `entryIds`; `detachStyleCombos` clears active combos; `dryRun`; default limit 100, cap 500 |
 | `fb_bulk_edit_custom_rules` | Apply one set/remove condition operation to every matching loaded custom rule in a section/query/entryIds set; `dryRun`; default limit 100, cap 500 |
-| `fb_lint_filter` | Read-only lint: duplicate rules/conditions, shadowed rules, unreachable rules after a catch-all, and over-long lines |
+| `fb_lint_filter` | Read-only lint: duplicate rules/conditions, shadowed/unreachable rules, condition count/line limits, and over-long lines |
 | `fb_simulate` | Read-only virtual drops with winning rule, visibility, and style; optional seed, area level, sections, and item limit |
 
 Lifecycle `add`/`clone` derive an ID that contains the template builder name, because FilterBlade's element-adder UI resolves custom rules by that prefix. An explicit `newEntryId` that omits the builder name fails with `CUSTOM_RULE_ID_INVALID`. Lifecycle `dryRun` checks template/target/priority/duplicate preconditions without changing the loaded filter; a real failure path still restores the pre-edit snapshot.
 
 | `fb_diff` | Structured and text diff against the last mutation base or a snapshot |
+| `fb_diff_files` | Compare two local save files inside the project without loading them |
 | `fb_save_state` | Write and verify the local checkpoint |
 | `fb_load_state` | Load a local save file with revision and base-version checks; `async: true` returns an operation id |
 | `fb_list_snapshots` | List local history |
@@ -222,6 +223,7 @@ Lifecycle `add`/`clone` derive an ID that contains the template builder name, be
 | `fb_wait_operation` | Poll an operation until terminal or timeout; reads the journal only |
 | `fb_set_strictness` | Switch the working strictness level; requires `expectedRevision` |
 | `fb_export_all` | Export every strictness with a manifest and restore the original level; supports `async: true` |
+| `fb_export_strictness` | Export one named strictness with a manifest without changing the working level |
 | `fb_self_test` | Golden export, hash comparison, fingerprint recording |
 | `fb_my_filters_list` | List cloud-saved filters |
 | `fb_my_filters_load` | Load a cloud filter with revision and base checks; supports `async: true` |
@@ -230,7 +232,7 @@ Lifecycle `add`/`clone` derive an ID that contains the template builder name, be
 | `fb_my_filters_duplicate` | Copy the current or a named cloud filter into a new cloud entry; `confirm: DUPLICATE` |
 | `fb_my_filters_delete` | Delete with `confirm: "DELETE"` and a local backup |
 
-A dry run on the edit tools applies the probe edit to the live page, records the diff, and restores the pre-edit save state. The pre snapshot and the `dryRun` flag are written to the operation journal. If the process dies before the restore finishes, the next startup loads that snapshot back before accepting mutations; if the page is unavailable, the operation stays open and `fb_status` reports `RECOVERY_REQUIRED`. `fb_save_state`, `fb_load_state`, `fb_revert`, `fb_set_strictness`, and `fb_export_all` do not have a `dryRun`.
+A dry run on the edit tools applies the probe edit to the live page, records the diff, and restores the pre-edit save state. The pre snapshot and the `dryRun` flag are written to the operation journal. If the process dies before the restore finishes, the next startup loads that snapshot back before accepting mutations; if the page is unavailable, the operation stays open and `fb_status` reports `RECOVERY_REQUIRED`. `fb_save_state`, `fb_load_state`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, and `fb_export_strictness` do not have a `dryRun`.
 
 In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`, `tools.filterblade.fb_edit_rules(...)`, and so on.
 

@@ -390,6 +390,40 @@ test("tier structure contract", {skip: !enabled}, async (t) => {
       assert.equal(changesOf(content).some((change) => String(change.changeValue?.entryId) === createdId), false);
     });
 
+    await t.test("removeTier move mode moves items before removing the tier", async () => {
+      const added = await session.editTierStructure({
+        expectedRevision: (await session.status()).revision,
+        tierListId: listId,
+        ops: [{op: "addTier", name: "D5 Move Mode Tier"}],
+      });
+      const movingId = String(added.createdEntryId);
+      await session.editTierList({
+        expectedRevision: added.revision,
+        tierListId: listId,
+        ops: [{op: "move", items: ["Ring"], targetEntryId: movingId}],
+      });
+      const revision = (await session.status()).revision;
+      const dry = await session.editTierStructure({
+        expectedRevision: revision,
+        tierListId: listId,
+        dryRun: true,
+        ops: [{op: "removeTier", entryId: movingId, mode: "move", moveToEntryId: fixedTier}],
+      });
+      assert.equal(dry.changes[0]?.property, "removeTier");
+      assert.deepEqual(dry.changes[0]?.to, {items: ["Ring"], targetEntryId: String(fixedTier), targetTier: "t1"});
+
+      const removed = await session.editTierStructure({
+        expectedRevision: dry.revision,
+        tierListId: listId,
+        ops: [{op: "removeTier", entryId: movingId, mode: "move", moveToEntryId: fixedTier}],
+      });
+      assert.equal(removed.changes[0]?.property, "removeTier");
+      const list = await session.getTierList(listId);
+      assert.equal(list.entries.some((entry) => entry.entryId === movingId), false);
+      const ring = list.entries.find((entry) => entry.baseTypes.includes("Ring"));
+      assert.equal(ring?.entryId, String(fixedTier));
+    });
+
     await t.test("postcondition and throw failures roll back without leaving an open operation", async () => {
       const beforeAdd = await session.status();
       const beforeAddSave = (await session.getState() as {saveStateContent: string}).saveStateContent;

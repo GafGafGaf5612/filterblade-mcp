@@ -27,6 +27,7 @@ type FakeOptions = {
   createFilter?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   myFiltersRename?: (args: unknown[]) => Promise<unknown>;
   myFiltersDuplicate?: (args: unknown[]) => Promise<unknown>;
+  exportVariants?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   operationState?: () => {busy: boolean; opId: string | null};
 };
 
@@ -125,6 +126,9 @@ async function withSession(
         }
         if (method === "createFilter") {
           return options.createFilter ? options.createFilter(args, {state, revision}) : {error: {code: "SHOULD_NOT_BE_CALLED"}};
+        }
+        if (method === "exportVariants") {
+          return options.exportVariants ? options.exportVariants(args, {state, revision}) : {error: {code: "SHOULD_NOT_BE_CALLED"}};
         }
         if (method === "listRules") {
           return options.listRules ? options.listRules(args, {state, revision}) : {rules: [], nextCursor: null};
@@ -363,6 +367,42 @@ test("myFiltersRename and duplicate forward cloud operations", async () => {
       confirm: "DUPLICATE",
     });
     assert.equal(duplicated.saveStateName, "copy");
+  });
+});
+
+test("exportStrictness exports exactly one level without touching the page", async () => {
+  await withSession(async (session, state) => {
+    const result = await session.exportStrictness({
+      strictness: "Strict",
+      outDir: "filters-single",
+    });
+    assert.equal(result.files.length, 1);
+    assert.equal(result.files[0]?.strictness, "Strict");
+    assert.equal(result.files[0]?.index, 1);
+    assert.ok(result.files[0]?.path.endsWith("_1_Strict.filter"));
+  }, {
+    exportVariants: async (_args, context) => ({
+      files: [
+        {index: 0, strictness: "Soft", text: "Show\n"},
+        {index: 1, strictness: "Strict", text: "Hide\n"},
+      ],
+      saveState: context.state,
+      branchName: "NeverSink",
+      versions: {app: "test", filter: "test", optionFile: "test"},
+    }),
+  });
+});
+
+test("diffFiles compares two save files and rejects paths outside the project", async () => {
+  await withSession(async (session, _state, _calls, savePath) => {
+    const same = await session.diffFiles({left: savePath, right: savePath});
+    assert.equal(same.changes.length, 0);
+    assert.equal(same.leftRevision, same.rightRevision);
+    assert.equal(same.textDiff, "no changes");
+    await assert.rejects(
+      () => session.diffFiles({left: "../outside.filterBladeSaveFile", right: savePath}),
+      /PATH_OUTSIDE_PROJECT/,
+    );
   });
 });
 

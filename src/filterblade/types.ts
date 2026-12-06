@@ -745,6 +745,8 @@ export type LintIssue = {
     | "SHADOWED_RULE"
     | "DUPLICATE_RULE"
     | "DUPLICATE_CONDITION"
+    | "CONDITION_LIMIT"
+    | "CONDITION_LINE_LIMIT"
     | "LINE_TOO_LONG";
   message: string;
   entryId: string | number;

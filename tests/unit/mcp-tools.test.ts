@@ -10,6 +10,7 @@ const expectedTools = [
   "fb_bulk_edit_rules",
   "fb_create_filter",
   "fb_diff",
+  "fb_diff_files",
   "fb_edit_btm",
   "fb_edit_btm_layer",
   "fb_edit_custom_rule",
@@ -17,6 +18,7 @@ const expectedTools = [
   "fb_edit_tier_list",
   "fb_edit_tier_structure",
   "fb_export_all",
+  "fb_export_strictness",
   "fb_get_entry",
   "fb_get_custom_rule",
   "fb_get_operation",
@@ -575,6 +577,29 @@ test("fb_lint_filter forwards options", async () => {
     assert.deepEqual(calls.find((entry) => entry.method === "lintFilter")?.args[0], {
       maxLineLength: 300,
       maxIssues: 50,
+    });
+  });
+});
+
+test("strictness export and file diff forward their arguments", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    await client.callTool({
+      name: "fb_export_strictness",
+      arguments: {strictness: "Strict", outDir: "exports", name: "Demo"},
+    });
+    await client.callTool({
+      name: "fb_diff_files",
+      arguments: {left: "state/a", right: "state/b"},
+    });
+    assert.deepEqual(calls.find((call) => call.method === "exportStrictness")?.args[0], {
+      strictness: "Strict",
+      outDir: "exports",
+      name: "Demo",
+    });
+    assert.deepEqual(calls.find((call) => call.method === "diffFiles")?.args[0], {
+      left: "state/a",
+      right: "state/b",
     });
   });
 });

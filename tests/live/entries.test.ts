@@ -98,6 +98,12 @@ test("live entry read model", {skip: !live}, async (t) => {
       assert.equal(plan.previous.baseFilter, bases.baseFilter);
     });
 
+    await t.test("lint reports condition count and line limits", async () => {
+      const lint = await session.lintFilter({maxIssues: 200, maxConditions: 1, maxConditionLines: 1});
+      assert.ok(lint.issues.some((issue) => issue.code === "CONDITION_LIMIT"));
+      assert.ok(lint.issues.some((issue) => issue.code === "CONDITION_LINE_LIMIT"));
+    });
+
     await t.test("simulates drops without changing the revision", async () => {
       const before = await session.status();
       if (!before.saveLoaded) {

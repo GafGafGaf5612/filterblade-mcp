@@ -148,6 +148,8 @@ const lintIssueSchema = z.object({
     "SHADOWED_RULE",
     "DUPLICATE_RULE",
     "DUPLICATE_CONDITION",
+    "CONDITION_LIMIT",
+    "CONDITION_LINE_LIMIT",
     "LINE_TOO_LONG",
   ]),
   message: z.string(),
@@ -1223,7 +1225,12 @@ export class FilterBladeSession {
     return {...result, matched: targets.length, targets: sorted};
   }
 
-  async lintFilter(options: {maxLineLength?: number; maxIssues?: number} = {}): Promise<LintResult> {
+  async lintFilter(options: {
+    maxLineLength?: number;
+    maxIssues?: number;
+    maxConditions?: number;
+    maxConditionLines?: number;
+  } = {}): Promise<LintResult> {
     const raw = await this.bridge.call<LintResult | {error: {code: string; message?: string}}>(
       "lintFilter",
       [options],
@@ -1900,6 +1907,9 @@ export class FilterBladeSession {
       "TIER_FIXED_NOT_STRUCTURAL",
       "TIER_REORDER_INVALID",
       "TIER_REORDER_NOT_A_TIER_LIST",
+      "TIER_MOVE_TARGET_REQUIRED",
+      "TIER_MOVE_TARGET_INVALID",
+      "TIER_MOVE_TARGET_AMBIGUOUS",
       "TIER_HIDDEN_NOT_DELETABLE",
       "TIER_NOT_EMPTY",
       "STRUCTURE_BATCH_UNSUPPORTED",
@@ -2095,6 +2105,28 @@ export class FilterBladeSession {
     };
   }
 
+  async diffFiles(input: {left: string; right: string}): Promise<{
+    leftRevision: string;
+    rightRevision: string;
+    changes: ChangeDiff[];
+    textDiff: string;
+  }> {
+    if (!input.left || !input.right) throw new Error("DIFF_FILES_REQUIRED");
+    const leftPath = assertInsideProject(this.store.root, input.left);
+    const rightPath = assertInsideProject(this.store.root, input.right);
+    const [left, right] = await Promise.all([
+      readSaveStateFile(leftPath),
+      readSaveStateFile(rightPath),
+    ]);
+    const changes = diffSaveStates(left.outer, right.outer);
+    return {
+      leftRevision: revisionOf(left.outer),
+      rightRevision: revisionOf(right.outer),
+      changes,
+      textDiff: textDiffOfChanges(changes),
+    };
+  }
+
   private revertSpec(snapshotId: string, expectedRevision: string, idempotencyKey?: string): PageOperationSpec<RevertResult> {
     return {
       input: {
@@ -2221,6 +2253,47 @@ export class FilterBladeSession {
   async exportAll(input: ExportInput = {}, idempotencyKey?: string): Promise<ExportResult> {
     const spec = this.exportAllSpec(input, idempotencyKey);
     return this.runPageOperation(spec.input, spec.run);
+  }
+
+  async exportStrictness(
+    input: ExportInput & {strictness: string},
+    idempotencyKey?: string,
+  ): Promise<ExportResult> {
+    if (!input.strictness) throw new Error("STRICTNESS_REQUIRED");
+    return this.runPageOperation({
+      tool: "fb_export_strictness",
+      requestHash: revisionOf(input),
+      expectedRevision: null,
+      revisionObservable: false,
+      ...(idempotencyKey == null ? {} : {idempotencyKey}),
+    }, async (hooks) => {
+      await this.requireWritable(false, true);
+      await hooks.markSent();
+      const source = variantSourceSchema.parse(
+        await this.unwrapMutation<VariantSource>(
+          await this.bridge.call<VariantSource | BridgeError>("exportVariants", [hooks.opId], 120_000),
+          "fb_export_strictness",
+          "",
+          ["FILTERBLADE_NOT_LOADED"],
+        ),
+      ) as VariantSource;
+      if (!isSaveState(source.saveState)) throw new Error("STATE_INVALID: export returned no saveState");
+      const file = source.files.find((variant) => variant.strictness === input.strictness);
+      if (!file) {
+        throw new KnownNotAppliedError(
+          `STRICTNESS_NOT_FOUND: ${input.strictness}; available: ${source.files.map((variant) => variant.strictness).join(", ")}`,
+        );
+      }
+      const result = await exportVariants(this.store.root, {...source, files: [file]}, input);
+      await hooks.checkpoint(result, revisionOf(source.saveState));
+      await this.store.writeCurrent(source.saveState);
+      await this.store.saveSnapshot(source.saveState, {
+        label: "export",
+        tool: "fb_export_strictness",
+        parentRevision: null,
+      });
+      return result;
+    });
   }
 
   async startExportAll(input: ExportInput = {}, idempotencyKey?: string): Promise<StartedOperation> {
