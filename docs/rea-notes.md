@@ -8,9 +8,9 @@ Node для REA/спайка: `24.22.3`
 ## Что настроено
 
 - REA подключён к OpenCode как MCP-сервер `rea`.
-- REA skill установлен в `C:\Users\usser\.agents\skills\reverse-engineer-anything`.
-- MCP-запись добавлена в `C:\Users\usser\.config\opencode\opencode.json`.
-- Бэкап конфига: `C:\Users\usser\.config\opencode\opencode.json.rea.backup`.
+- REA skill установлен в `%USERPROFILE%\.agents\skills\reverse-engineer-anything`.
+- MCP-запись добавлена в `%USERPROFILE%\.config\opencode\opencode.json`.
+- Бэкап конфига: `%USERPROFILE%\.config\opencode\opencode.json.rea.backup`.
 - Текущая регистрация REA использует Node 24 из временной папки и npx-кэш. Для долгой жизни проекта это надо закрепить в постоянном месте (см. раздел «Стабилизация REA»).
 
 ## Запуск управляемого Chrome
@@ -55,7 +55,7 @@ const ws = new WebSocket(page.webSocketDebuggerUrl);
 // send Runtime.evaluate { expression, awaitPromise: true, returnByValue: true, userGesture: true }
 ```
 
-Пример скрипта: `C:\Users\usser\AppData\Local\Temp\opencode\fb-spike\fb-cdp.js` (временный, не входит в проект).
+Пример скрипта: `%TEMP%\opencode\fb-spike\fb-cdp.js` (временный, не входит в проект).
 
 ## Авторизация
 
@@ -230,13 +230,13 @@ entry.getDynamicValue('SetTextColor'); // ['255','0','0','255']
 
 Сейчас регистрация REA указывает на:
 
-- `C:\Users\usser\AppData\Local\Temp\opencode\node24\node-v24.22.3-win-x64\node.exe`
-- `C:\Users\usser\AppData\Local\npm-cache\_npx\af752b90495482d7\node_modules\rea-agents\scripts\rea.mjs`
+- `%TEMP%\opencode\node24\node-v24.22.3-win-x64\node.exe`
+- `%USERPROFILE%\AppData\Local\npm-cache\_npx\af752b90495482d7\node_modules\rea-agents\scripts\rea.mjs`
 
 Временная папка может быть очищена. Варианты:
 
 1. Установить Node 24 LTS в постоянное место (winget/официальный installer) и перезапустить `npx rea-agents@latest setup --client opencode`.
-2. Оставить Node 24 в `C:\Users\usser\.local\node24` и обновить регистрацию вручную.
+2. Оставить Node 24 в `%USERPROFILE%\.local\node24` и обновить регистрацию вручную.
 3. Не использовать REA в runtime; держать его как dev-инструмент и чинить при необходимости.
 
 Для проекта REA не нужен в runtime. Он нужен, если FilterBlade обновит внутренности и bridge сломается.

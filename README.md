@@ -2,6 +2,11 @@
 
 Local MCP server for agent-assisted editing of Path of Exile 2 loot filters through a live FilterBlade session.
 
+> **Give your agent this repository link:**
+> **https://github.com/GafGafGaf5612/filterblade-mcp**
+>
+> The agent-facing installation and onboarding flow is in [AGENTS.md](AGENTS.md). The agent clones the repo, builds it, registers the MCP server, opens Chrome, asks you to log in to FilterBlade, runs the self-test, and then explains what it can change.
+
 The agent edits the same working state you can open and tune by hand in FilterBlade. The live page is the working copy; `state/current.filterBladeSaveFile` is a checkpoint; exported `.filter` files are artifacts.
 
 - Design: `docs/superpowers/specs/2026-11-29-filterblade-agent-design.md`
@@ -48,44 +53,22 @@ Known limitations:
 - A FilterBlade account. You log in manually in the visible browser; the server never asks for your password.
 - An MCP client. The included `opencode.json` registers the server in OpenCode.
 
-## Setup
+## Install from GitHub
 
-### From npm (after publishing)
-
-```powershell
-npx -y filterblade-mcp
-```
-
-Register it in an MCP client with `npx` instead of a local path:
-
-```json
-{
-  "mcp": {
-    "servers": {
-      "filterblade": {
-        "type": "local",
-        "command": ["npx", "-y", "filterblade-mcp"],
-        "cwd": ".",
-        "protocol": "legacy",
-        "timeout": {"startup": 155000}
-      }
-    }
-  }
-}
-```
-
-The package ships `dist/`, the golden fixtures needed by `fb_self_test`, and the agent skill.
-
-### From this checkout
+The agent instructions are in [AGENTS.md](AGENTS.md). In short:
 
 ```powershell
-npm.cmd install
+$install = Join-Path $env:LOCALAPPDATA 'filterblade-mcp'
+git clone https://github.com/GafGafGaf5612/filterblade-mcp.git $install
+Push-Location $install
+npm.cmd ci
 npm.cmd run build
+Pop-Location
 ```
 
 Use `npm.cmd` in PowerShell if the `npm` shim is blocked by execution policy.
 
-`opencode.json` registers the server as `filterblade`:
+Register the built server in the user's MCP config. In OpenCode this is `opencode.json`; keep `cwd` at the user's project so `state/`, `filters/`, and `.data/` live there:
 
 ```json
 {
@@ -93,7 +76,7 @@ Use `npm.cmd` in PowerShell if the `npm` shim is blocked by execution policy.
     "servers": {
       "filterblade": {
         "type": "local",
-        "command": ["node", "dist/mcp/server.js"],
+        "command": ["node", "C:/Users/me/AppData/Local/filterblade-mcp/dist/mcp/server.js"],
         "cwd": ".",
         "protocol": "legacy",
         "timeout": {"startup": 155000}
@@ -102,6 +85,8 @@ Use `npm.cmd` in PowerShell if the `npm` shim is blocked by execution policy.
   }
 }
 ```
+
+Replace the command path with the real install path. Copy `skill/SKILL.md` into `.opencode/skills/poe2-lootfilter/SKILL.md` in the user's project so the agent has the detailed workflow. Then reload OpenCode or restart it.
 
 `protocol: "legacy"` is required because the bundled MCP SDK supports protocol revisions up to 2025-11-25. Without it, OpenCode probes the newer 2026-07-28 revision by starting an extra server process, which can race for the browser lock. The startup timeout is raised because the first launch may wait for Chrome and the FilterBlade page.
 
@@ -117,7 +102,7 @@ In OpenCode, config changes apply live; use `/reload` if the server does not app
 
 ## First run
 
-1. Start the server through OpenCode, or run `npm.cmd start` in a terminal.
+1. Reload OpenCode so it starts the MCP server, or run `npm.cmd start` in a terminal.
 2. Call `fb_status`. The first call launches a visible Chrome window with a dedicated profile at `%LOCALAPPDATA%\poe2-filter-agent\chrome-profile` and opens `https://www.filterblade.xyz/?game=Poe2`.
 3. Log in with PoE OAuth manually in that window.
 4. Call `fb_self_test` once. It checks the bridge symbols, loads the golden fixture, exports all seven strictnesses, compares hashes, applies a color/border/background/font/visibility edit check, restores the previous state, verifies the restored content, and only then records the app fingerprint in `state/verified-fingerprints.json`. Until verification succeeds, every state-changing operation is blocked with `APP_CHANGED_UNVERIFIED`.
@@ -132,6 +117,18 @@ In OpenCode, config changes apply live; use `/reload` if the server does not app
 7. Ask the agent for edits. Review with `fb_diff`, persist with `fb_save_state`, and generate game files with `fb_export_all`.
 
 The browser is detached and is not killed when the MCP server exits. You can keep editing by hand in the same window.
+
+## What you can ask
+
+- "Make `Uniques Tier 1` gold, then show the diff."
+- "Create a custom rule for valuable uniques and put it in the Gear section."
+- "Move `Ring` from Uniques Tier 1 to Tier 2 and lock it."
+- "Add and rename an empty tier in the Uniques tier list."
+- "Export every strictness and tell me where the files are."
+- "Load my cloud filter and show what changed since the last save."
+- "Undo the last edit and save a checkpoint."
+
+The agent uses `dryRun` first for edits, then applies the change, diffs it, and saves a checkpoint. Cloud save/delete requires an explicit `confirm` token.
 
 ## Using the exported filter in game
 

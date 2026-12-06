@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "Local MCP server for agent-assisted Path of Exile 2 loot-filter editing through a live FilterBlade session.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GafGafGaf5612/filterblade-mcp.git"
+  },
+  "homepage": "https://github.com/GafGafGaf5612/filterblade-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/GafGafGaf5612/filterblade-mcp/issues"
+  },
   "type": "module",
   "bin": {
     "filterblade-mcp": "dist/mcp/server.js"
@@ -23,6 +31,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build",
     "prepack": "npm run build",
     "test": "node --import tsx --test tests/unit/*.test.ts",
     "test:unit": "node --import tsx --test tests/unit/*.test.ts",
