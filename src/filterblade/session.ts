@@ -503,15 +503,44 @@ export class FilterBladeSession {
     };
   }
 
-  async reconcileOperations(): Promise<{reconciled: OperationRecord[]; open: OperationRecord[]}> {
+  async reconcileOperations(): Promise<{
+    reconciled: OperationRecord[];
+    open: OperationRecord[];
+    recoveredDryRuns: string[];
+  }> {
     const busy = await this.bridge
       .call<{busy?: boolean}>("operationState")
       .then((value) => !!(value && value.busy))
       .catch(() => false);
-    if (busy) return {reconciled: [], open: await this.operations.listOpen()};
-    const state = await this.getState();
+    if (busy) {
+      return {reconciled: [], open: await this.operations.listOpen(), recoveredDryRuns: []};
+    }
+    let state = await this.getState();
+    const recoveredDryRuns: string[] = [];
+    for (const record of await this.operations.listOpen()) {
+      if (!record.dryRun || !record.preSnapshotId) continue;
+      // A dry run is expected to leave the page unchanged. If the process died
+      // between applying the probe edit and restoring the pre state, put the
+      // persisted pre snapshot back before any new work is accepted.
+      if (revisionOf(state) === record.preRevision) continue;
+      const snapshot = await this.store.readSnapshot(record.preSnapshotId);
+      const raw = await this.bridge.call<
+        {revision: string; changeCount: number; saveState: unknown} | {error: {code: string; message?: string}}
+      >("loadState", [JSON.stringify(snapshot), revisionOf(state), null], 120_000);
+      if (isBridgeError(raw)) {
+        await this.operations.noteError(record.opId, errorMessage(raw.error)).catch(() => undefined);
+        throw new Error(`DRY_RUN_RESTORE_FAILED: ${errorMessage(raw.error)}`);
+      }
+      const loaded = raw as {revision: string; changeCount: number; saveState: unknown};
+      if (!isSaveState(loaded.saveState)) {
+        await this.operations.noteError(record.opId, "STATE_INVALID: dry-run restore returned no saveState").catch(() => undefined);
+        throw new Error("DRY_RUN_RESTORE_FAILED: STATE_INVALID");
+      }
+      state = loaded.saveState;
+      recoveredDryRuns.push(record.opId);
+    }
     const reconciled = await this.operations.reconcile(revisionOf(state));
-    return {reconciled, open: await this.operations.listOpen()};
+    return {reconciled, open: await this.operations.listOpen(), recoveredDryRuns};
   }
 
   async listOperations(limit = 20): Promise<OperationRecord[]> {
@@ -857,6 +886,7 @@ export class FilterBladeSession {
       idempotencyKey: input.idempotencyKey ?? null,
       expectedRevision: input.expectedRevision,
       preRevision: beforeRevision,
+      dryRun: !!input.dryRun,
     });
     if (started.cachedResult !== undefined) {
       return started.cachedResult as EditResult;
@@ -978,6 +1008,7 @@ export class FilterBladeSession {
         idempotencyKey: input.idempotencyKey ?? null,
         expectedRevision: input.expectedRevision,
         preRevision: beforeRevision,
+        dryRun: !!input.dryRun,
       });
       if (started.cachedResult !== undefined) {
         return started.cachedResult as CustomRuleEditResult;
@@ -1187,6 +1218,7 @@ export class FilterBladeSession {
       idempotencyKey: args.input.idempotencyKey ?? null,
       expectedRevision: args.input.expectedRevision,
       preRevision: beforeRevision,
+      dryRun: !!args.input.dryRun,
     });
     if (started.cachedResult !== undefined) {
       return started.cachedResult as {

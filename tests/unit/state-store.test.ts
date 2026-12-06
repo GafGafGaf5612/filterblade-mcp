@@ -50,6 +50,22 @@ test("skips a truncated index line instead of failing the store", async () => {
   });
 });
 
+test("re-saving an existing revision moves it to the front so retention keeps it", async () => {
+  await withStore(async (store) => {
+    const first = await store.saveSnapshot({i: 0}, {label: "first", tool: "test", parentRevision: null});
+    for (let i = 1; i < 200; i++) {
+      await store.saveSnapshot({i}, {label: `snap-${i}`, tool: "test", parentRevision: null});
+    }
+    // The first snapshot is now the oldest index entry.
+    await store.saveSnapshot({i: 0}, {label: "re-saved", tool: "test", parentRevision: null});
+    assert.equal((await store.listSnapshots())[0]?.id, first.id);
+
+    await store.saveSnapshot({i: 200}, {label: "newest", tool: "test", parentRevision: null});
+    assert.ok((await store.listSnapshots()).some((snapshot) => snapshot.id === first.id));
+    assert.deepEqual(await store.readSnapshot(first.id), {i: 0});
+  });
+});
+
 test("retains at most 200 snapshots", async () => {
   await withStore(async (store) => {
     let firstRevision = "";

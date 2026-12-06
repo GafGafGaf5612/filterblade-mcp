@@ -522,7 +522,13 @@ test("fb_my_filters_save passes create input through", async () => {
   await withClient(session, async (client) => {
     const result = await client.callTool({
       name: "fb_my_filters_save",
-      arguments: {mode: "create", name: "Test", expectedRevision: "sha256:test", idempotencyKey: "save-key"},
+      arguments: {
+        mode: "create",
+        name: "Test",
+        expectedRevision: "sha256:test",
+        confirm: "SAVE",
+        idempotencyKey: "save-key",
+      },
     });
     assert.equal((result as {isError?: boolean}).isError, undefined);
     const parsed = JSON.parse(firstText(result)) as {saveStateName: string; iterationCount: number};
@@ -684,27 +690,117 @@ test("fb_my_filters_save update requires saveStateName", async () => {
   await withClient(session, async (client) => {
     const result = await client.callTool({
       name: "fb_my_filters_save",
-      arguments: {mode: "update", name: "Test", expectedRevision: "sha256:test"},
+      arguments: {mode: "update", name: "Test", expectedRevision: "sha256:test", confirm: "SAVE"},
     });
     assert.equal((result as {isError?: boolean}).isError, true);
     assert.match(firstText(result), /saveStateName/);
   });
 });
 
-test("tool hooks surface DIALOG_BLOCKED after a call", async () => {
+test("tool hooks surface DIALOG_BLOCKED as a warning on a successful call", async () => {
   const {session} = fakeSession();
   await withClient(
     session,
     async (client) => {
       const result = await client.callTool({name: "fb_status", arguments: {}});
-      assert.equal((result as {isError?: boolean}).isError, true);
-      assert.match(firstText(result), /DIALOG_BLOCKED/);
+      assert.equal((result as {isError?: boolean}).isError, undefined);
+      const parsed = JSON.parse(firstText(result)) as {filterName: string; warnings: string[]};
+      assert.equal(parsed.filterName, "Test Filter");
+      assert.match(parsed.warnings.join("\n"), /DIALOG_BLOCKED/);
     },
     {
       onToolStart: () => undefined,
       onToolEnd: () => ({error: "DIALOG_BLOCKED: confirm: delete everything?"}),
     },
   );
+});
+
+test("DIALOG_BLOCKED keeps a committed mutation result and its id", async () => {
+  const {session} = fakeSession();
+  await withClient(
+    session,
+    async (client) => {
+      const result = await client.callTool({
+        name: "fb_edit_rules",
+        arguments: {
+          expectedRevision: "sha256:test",
+          edits: [{id: "Uniques Tier 1", visibility: "Hide"}],
+        },
+      });
+      assert.equal((result as {isError?: boolean}).isError, undefined);
+      const parsed = JSON.parse(firstText(result)) as {ok: boolean; method: string; warnings: string[]};
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.method, "editRules");
+      assert.match(parsed.warnings.join("\n"), /DIALOG_BLOCKED/);
+    },
+    {
+      onToolStart: () => undefined,
+      onToolEnd: () => ({error: "DIALOG_BLOCKED: confirm: delete everything?"}),
+    },
+  );
+});
+
+test("fb_my_filters_save requires the SAVE token", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_my_filters_save",
+      arguments: {mode: "create", name: "Test", expectedRevision: "sha256:test"},
+    });
+    assert.equal((result as {isError?: boolean}).isError, true);
+    assert.match(firstText(result), /confirm/i);
+    assert.equal(calls.some((call) => call.method === "myFiltersSave"), false);
+  });
+});
+
+test("fb_my_filters_save requires PUBLISH for a public save", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const refused = await client.callTool({
+      name: "fb_my_filters_save",
+      arguments: {
+        mode: "create",
+        name: "Test",
+        expectedRevision: "sha256:test",
+        isPublic: true,
+        confirm: "SAVE",
+      },
+    });
+    assert.equal((refused as {isError?: boolean}).isError, true);
+    assert.match(firstText(refused), /CONFIRM_REQUIRED: expected PUBLISH/);
+    assert.equal(calls.some((call) => call.method === "myFiltersSave"), false);
+
+    const accepted = await client.callTool({
+      name: "fb_my_filters_save",
+      arguments: {
+        mode: "create",
+        name: "Test",
+        expectedRevision: "sha256:test",
+        isPublic: true,
+        confirm: "PUBLISH",
+      },
+    });
+    assert.equal((accepted as {isError?: boolean}).isError, undefined);
+    assert.equal(calls.find((call) => call.method === "myFiltersSave")?.args[0]?.hasOwnProperty("confirm"), false);
+  });
+});
+
+test("fb_my_filters_save rejects PUBLISH for a private save", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_my_filters_save",
+      arguments: {
+        mode: "create",
+        name: "Test",
+        expectedRevision: "sha256:test",
+        confirm: "PUBLISH",
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, true);
+    assert.match(firstText(result), /CONFIRM_REQUIRED: expected SAVE/);
+    assert.equal(calls.some((call) => call.method === "myFiltersSave"), false);
+  });
 });
 
 test("fb_my_filters_delete requires the DELETE token", async () => {

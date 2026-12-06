@@ -13,6 +13,15 @@ function textResult(value: unknown): {content: Array<{type: "text"; text: string
   return {content: [{type: "text", text: JSON.stringify(value, null, 2)}]};
 }
 
+function withWarning(value: unknown, warning: string): unknown {
+  if (value != null && typeof value === "object" && !Array.isArray(value)) {
+    const object = value as Record<string, unknown>;
+    const existing = Array.isArray(object.warnings) ? (object.warnings as unknown[]) : [];
+    return {...object, warnings: [...existing, warning]};
+  }
+  return {result: value, warnings: [warning]};
+}
+
 function errorResult(error: unknown): {
   isError: true;
   content: Array<{type: "text"; text: string}>;
@@ -82,13 +91,23 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     return serialized(async () => {
       hooks.onToolStart?.();
       let result: ReturnType<typeof textResult> | ReturnType<typeof errorResult>;
+      let value: T | undefined;
+      let failed = false;
       try {
-        result = textResult(await operation());
+        value = await operation();
+        result = textResult(value);
       } catch (error) {
+        failed = true;
         result = errorResult(error);
       }
       const end = hooks.onToolEnd?.();
-      if (end?.error) return errorResult(new Error(end.error));
+      if (end?.error) {
+        // The operation already finished (possibly committed). Replacing its
+        // result with an error would hide the opId/revision and invite a retry
+        // that applies the mutation twice. Surface the dialog as a warning.
+        if (failed) return result;
+        return textResult(withWarning(value, end.error));
+      }
       return result;
     });
   }
@@ -836,7 +855,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Save to My Filters",
       description:
-        "Create or update a cloud My Filters entry explicitly. Update requires saveStateName and expectedIterationCount.",
+        "Create or update a cloud My Filters entry explicitly. Update requires saveStateName and expectedIterationCount. Requires confirm: SAVE, or confirm: PUBLISH when isPublic is true.",
       inputSchema: {
         mode: z.enum(["create", "update"]),
         name: z.string().min(1),
@@ -846,6 +865,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         tags: z.array(z.number().int()).optional(),
         expectedRevision: z.string().min(1),
         expectedIterationCount: z.number().int().min(0).optional(),
+        confirm: z.enum(["SAVE", "PUBLISH"]),
         idempotencyKey: z.string().min(1).max(200).optional(),
       },
     },
@@ -856,6 +876,10 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         }
         if (args.mode === "update" && args.expectedIterationCount == null) {
           throw new Error("expectedIterationCount is required when mode=update");
+        }
+        const requiredConfirm = args.isPublic === true ? "PUBLISH" : "SAVE";
+        if (args.confirm !== requiredConfirm) {
+          throw new Error(`CONFIRM_REQUIRED: expected ${requiredConfirm}`);
         }
         const input: MyFiltersSaveInput = {
           mode: args.mode,

@@ -95,14 +95,17 @@ async function openAppTab(endpoint: string): Promise<void> {
 }
 
 type StartedSession = {
-  cdp: CdpConnection;
+  connection: {current: CdpConnection};
   session: FilterBladeSession;
   port: number;
   profileDir: string;
   launched: boolean;
 };
 
-async function startSession(projectRoot: string): Promise<StartedSession> {
+async function startSession(
+  projectRoot: string,
+  onReconnect?: (cdp: CdpConnection) => void,
+): Promise<StartedSession> {
   const profileDir = defaultProfileDir();
   const explicitPort = process.env.FILTERBLADE_CDP_PORT;
   let port: number;
@@ -145,9 +148,30 @@ async function startSession(projectRoot: string): Promise<StartedSession> {
   if (!target) throw new Error("FILTERBLADE_NOT_LOADED: no FilterBlade tab appeared");
 
   const cdp = await CdpConnection.connect(target.webSocketDebuggerUrl);
+  const connection = {current: cdp};
+  const reconnect = async (): Promise<CdpConnection> => {
+    log("CDP connection closed; reconnecting to the FilterBlade tab");
+    let nextTarget = await findAppTarget(endpoint, 2_000);
+    if (!nextTarget) {
+      log("opening a FilterBlade tab");
+      await openAppTab(endpoint);
+      nextTarget = await findAppTarget(endpoint, 15_000);
+    }
+    if (!nextTarget) throw new Error("FILTERBLADE_NOT_LOADED: no FilterBlade tab reappeared");
+    const next = await CdpConnection.connect(nextTarget.webSocketDebuggerUrl);
+    try {
+      await waitForAppPage(next, APP_ORIGIN, 15_000);
+      connection.current = next;
+      onReconnect?.(next);
+      return next;
+    } catch (error) {
+      next.close();
+      throw error;
+    }
+  };
   try {
     await waitForAppPage(cdp, APP_ORIGIN, 30_000);
-    const bridge = new Bridge(cdp);
+    const bridge = new Bridge(cdp, APP_ORIGIN, reconnect);
     await bridge.inject();
     const store = new StateStore(projectRoot);
     const session = new FilterBladeSession(bridge, store, {
@@ -159,13 +183,16 @@ async function startSession(projectRoot: string): Promise<StartedSession> {
     });
     try {
       const recovery = await session.reconcileOperations();
+      if (recovery.recoveredDryRuns.length > 0) {
+        log(`restored pre-dry-run state for ${recovery.recoveredDryRuns.join(", ")}`);
+      }
       if (recovery.open.length > 0) {
         log(`RECOVERY_REQUIRED: ${recovery.open.map((operation) => operation.opId).join(", ")}`);
       }
     } catch (error) {
       log(`operation reconciliation failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    return {cdp, session, port, profileDir, launched};
+    return {connection, session, port, profileDir, launched};
   } catch (error) {
     cdp.close();
     throw error;
@@ -220,10 +247,15 @@ async function main(): Promise<void> {
   const fake = process.env.FILTERBLADE_FAKE === "1";
   let lock: {release: () => Promise<void>} | null = null;
   let profileLock: {release: () => Promise<void>} | null = null;
-  let cdp: CdpConnection | null = null;
+  let connection: {current: CdpConnection} | null = null;
   let session: FilterBladeSession;
   let agentActive = false;
   let dialogEntries: DialogLogEntry[] = [];
+
+  const logDialog = (entry: DialogLogEntry): void => {
+    log(`dialog ${entry.type}: ${entry.text}`);
+    if (agentActive || !session.isMutationActive()) dialogEntries.push(entry);
+  };
 
   if (fake) {
     log("starting in fake mode (no browser)");
@@ -238,21 +270,20 @@ async function main(): Promise<void> {
     }
     let started: StartedSession;
     try {
-      started = await startSession(projectRoot);
+      started = await startSession(projectRoot, (next) => {
+        installDialogGuard(next, () => agentActive || session.isMutationActive(), logDialog);
+      });
     } catch (error) {
       await lock.release();
       await profileLock.release();
       throw error;
     }
-    cdp = started.cdp;
+    connection = started.connection;
     session = started.session;
     installDialogGuard(
-      cdp,
+      connection.current,
       () => agentActive || session.isMutationActive(),
-      (entry) => {
-        log(`dialog ${entry.type}: ${entry.text}`);
-        if (agentActive || !session.isMutationActive()) dialogEntries.push(entry);
-      },
+      logDialog,
     );
     log(
       `connected: browser=${started.launched ? "running" : "attached"} port=${started.port} profile=${started.profileDir}`,
@@ -280,7 +311,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     try {
-      cdp?.close();
+      connection?.current.close();
     } catch {
       // already disconnected
     }
@@ -300,6 +331,12 @@ async function main(): Promise<void> {
   transport.onclose = () => {
     void shutdown(0);
   };
+  // The SDK's stdio transport does not observe EOF on stdin. Without this the
+  // process outlives a crashed client, keeps the CDP socket open, and holds the
+  // lock files, so the next start fails with LOCKED.
+  process.stdin.on("end", () => {
+    void shutdown(0);
+  });
   process.on("SIGINT", () => {
     void shutdown(0);
   });

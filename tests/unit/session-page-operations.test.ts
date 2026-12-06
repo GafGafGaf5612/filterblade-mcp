@@ -96,6 +96,45 @@ async function withSession(
   }
 }
 
+test("reconcile restores the pre snapshot of an interrupted dry run", async () => {
+  await withSession(async (session, state) => {
+    const revision = revisionOf(state);
+    const store = (session as unknown as {store: StateStore}).store;
+    const operations = (session as unknown as {
+      operations: {
+        begin: (input: Record<string, unknown>) => Promise<{record: {opId: string}}>;
+        attachSnapshot: (opId: string, snapshotId: string) => Promise<void>;
+        markApplying: (opId: string) => Promise<void>;
+      };
+    }).operations;
+    const snapshot = await store.saveSnapshot(state, {
+      label: "pre-edit",
+      tool: "fb_edit_rules",
+      parentRevision: null,
+    });
+    const started = await operations.begin({
+      tool: "fb_edit_rules",
+      requestHash: "dry-run",
+      expectedRevision: revision,
+      preRevision: revision,
+      dryRun: true,
+    });
+    await operations.attachSnapshot(started.record.opId, snapshot.id);
+    await operations.markApplying(started.record.opId);
+    (state as Record<string, unknown>).interruptedProbe = true;
+
+    const recovery = await session.reconcileOperations();
+    assert.deepEqual(recovery.recoveredDryRuns, [started.record.opId]);
+    const record = (await session.listOperations(5)).find((entry) => entry.opId === started.record.opId);
+    assert.equal(record?.phase, "rolled_back");
+  }, {
+    loadState: async (args) => {
+      const restored = JSON.parse(String(args[0])) as Record<string, unknown>;
+      return {revision: revisionOf(restored), changeCount: 0, saveState: restored};
+    },
+  });
+});
+
 test("a local failure after a load leaves an applied checkpoint", async () => {
   await withSession(async (session, state, _calls, savePath) => {
     const revision = revisionOf(state);

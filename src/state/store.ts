@@ -114,7 +114,12 @@ export class StateStore {
       existing.tool = meta.tool;
       existing.ts = new Date().toISOString();
       existing.parentRevision = meta.parentRevision;
-      await this.writeIndex(entries);
+      // Retention deletes by index position. Re-saving a snapshot refreshes it,
+      // so it must become the newest entry again; otherwise a fresh pre-snapshot
+      // (for example after revert or an edit-and-undo) can sit at the tail and be
+      // evicted while the journal still references its id.
+      const reordered = [existing, ...entries.filter((entry) => entry.id !== id)];
+      await this.writeIndex(reordered);
       return existing;
     }
 

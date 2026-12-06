@@ -257,6 +257,38 @@ test("OperationJournal reports a corrupt record as a read failure", async () => 
   });
 });
 
+test("OperationJournal refuses to hide a corrupt record", async () => {
+  await withRoot(async (root) => {
+    const journal = new OperationJournal(root);
+    const operation = await journal.begin({
+      tool: "fb_load_state",
+      requestHash: "req-corrupt",
+      expectedRevision: "sha256:a",
+      preRevision: "sha256:a",
+    });
+    const dir = path.join(root, "state", "operations");
+    const name = (await readdir(dir)).find((candidate) =>
+      candidate.endsWith(`-${operation.record.opId}.json`),
+    );
+    assert.ok(name);
+    await writeFile(path.join(dir, name), "{", "utf8");
+
+    // A corrupt journal must block new work instead of silently dropping the
+    // record and reporting that no operation is open.
+    await assert.rejects(() => journal.listOpen(), /OPERATION_JOURNAL_CORRUPT/);
+    await assert.rejects(
+      () =>
+        journal.begin({
+          tool: "fb_edit_rules",
+          requestHash: "req-after-corrupt",
+          expectedRevision: "sha256:a",
+          preRevision: "sha256:a",
+        }),
+      /OPERATION_JOURNAL_CORRUPT/,
+    );
+  });
+});
+
 test("OperationJournal refuses to replay a failed key with a different request", async () => {
   await withRoot(async (root) => {
     const journal = new OperationJournal(root);

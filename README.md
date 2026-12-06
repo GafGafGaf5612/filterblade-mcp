@@ -12,7 +12,7 @@ The agent edits the same working state you can open and tune by hand in FilterBl
 
 ## Implemented scope
 
-Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (D1-D4 and the D5 main path live verified; fixed/hidden/non-empty D5 guards contract-verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Every mutation supports `dryRun`, rollback, and journaling. The server registers 36 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (D1-D4 and the D5 main path live verified; fixed/hidden/non-empty D5 guards contract-verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Edit mutations support `dryRun`, rollback, and journaling; save/load/revert/strictness/export have no dry run. The server registers 36 tools.
 
 Not implemented / not production-ready: creating/deleting fixed tier levels (`t1`, `t2`, ...), reordering tier entries, and non-empty tier removal in one call. `fb_edit_tier_structure` adds a new custom tier entry/panel, renames fixed or custom tier entries, and removes only empty custom tier entries; move the items with `fb_edit_tier_list` before removing a non-empty tier. Section metadata is read-only by app design: FilterBlade does not persist Structure-screen comment/section changes, so there is no `fb_edit_section` tool. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only for appearance/condition edits. Do not claim those paths work.
 
@@ -34,7 +34,7 @@ Known limitations:
 
 - `fb_self_test` reads `tests/fixtures/` from `FILTERBLADE_PROJECT_ROOT`; the repository must be present.
 - Stage A self-test runs in the current live tab; it snapshots differing content before restore and verifies the restored content, but a dedicated temporary profile is future hardening.
-- If Chrome is closed or restarted, restart/reconnect the MCP server; automatic CDP reconnection is future hardening.
+- If Chrome is closed or restarted, the server reconnects on the next bridge call and reopens a FilterBlade tab if it is missing. The call that saw the disconnect fails; check `fb_status` and the journal before retrying. If reconnection fails, restart the MCP server.
 - The structural locator fallback is not wired into the bridge; `selfCheck` verifies the exact internal names and method order instead.
 - Live tests leave the golden fixture loaded in the tab. Load your own filter afterwards.
 - `visibility: "Disable"` is accepted by the schema but is not validated live; prefer Show/Hide.
@@ -155,6 +155,7 @@ The server registers 36 tools.
 | `fb_edit_custom_rule` | Edit loaded custom rules by `entryId`: add from a template, clone, remove, rename, set target waypoint, set priority, or set/remove a condition (scalar and list idents, duplicate `identIndex`); lifecycle IDs are deterministic and builder-scoped; lifecycle `dryRun` validates without mutating |
 
 Lifecycle `add`/`clone` derive an ID that contains the template builder name, because FilterBlade's element-adder UI resolves custom rules by that prefix. An explicit `newEntryId` that omits the builder name fails with `CUSTOM_RULE_ID_INVALID`. Lifecycle `dryRun` checks template/target/priority/duplicate preconditions without changing the loaded filter; a real failure path still restores the pre-edit snapshot.
+
 | `fb_diff` | Structured and text diff against the last mutation base or a snapshot |
 | `fb_save_state` | Write and verify the local checkpoint |
 | `fb_load_state` | Load a local save file with revision and base-version checks; `async: true` returns an operation id |
@@ -169,8 +170,10 @@ Lifecycle `add`/`clone` derive an ID that contains the template builder name, be
 | `fb_self_test` | Golden export, hash comparison, fingerprint recording |
 | `fb_my_filters_list` | List cloud-saved filters |
 | `fb_my_filters_load` | Load a cloud filter with revision and base checks; supports `async: true` |
-| `fb_my_filters_save` | Create or update a cloud entry explicitly |
+| `fb_my_filters_save` | Create or update a cloud entry explicitly; requires `confirm: "SAVE"`, or `"PUBLISH"` when `isPublic: true` |
 | `fb_my_filters_delete` | Delete with `confirm: "DELETE"` and a local backup |
+
+A dry run on the edit tools applies the probe edit to the live page, records the diff, and restores the pre-edit save state. The pre snapshot and the `dryRun` flag are written to the operation journal. If the process dies before the restore finishes, the next startup loads that snapshot back before accepting mutations; if the page is unavailable, the operation stays open and `fb_status` reports `RECOVERY_REQUIRED`. `fb_save_state`, `fb_load_state`, `fb_revert`, `fb_set_strictness`, and `fb_export_all` do not have a `dryRun`.
 
 In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`, `tools.filterblade.fb_edit_rules(...)`, and so on.
 
@@ -235,6 +238,7 @@ My Filters is a separate cloud store and is never synced automatically.
 
 - Saving and loading are explicit tool calls only.
 - Updates require `saveStateName` and `expectedIterationCount`; loads and deletes require `expectedIterationCount` too. A mismatch returns `CLOUD_CONFLICT` instead of overwriting.
+- Saving requires `confirm: "SAVE"`. A public save (`isPublic: true`) requires `confirm: "PUBLISH"` instead, so publishing a filter cannot happen by accident.
 - Deletion requires `confirm: "DELETE"` and first writes a local backup to `state/snapshots/cloud-<name>-<timestamp>.filterBladeSaveFile`.
 - Updating an entry without `isPublic`, `tags`, or `description` preserves the existing values instead of clearing them.
 - A cloud save does not replace `fb_save_state`; keep the local checkpoint current.

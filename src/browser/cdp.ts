@@ -23,6 +23,10 @@ export class CdpConnection {
     socket.on("error", () => this.onClose());
   }
 
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
   static async connect(webSocketUrl: string, timeoutMs = 10_000): Promise<CdpConnection> {
     const socket = new WebSocket(webSocketUrl);
     await new Promise<void>((resolve, reject) => {

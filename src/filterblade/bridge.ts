@@ -22,10 +22,27 @@ export type SelfCheckResult = z.infer<typeof selfCheckSchema>;
 export type Fingerprint = z.infer<typeof fingerprintSchema> & {value: string};
 
 export class Bridge {
+  private cdp: CdpConnection;
+  private reconnectPromise: Promise<CdpConnection> | null = null;
+
   constructor(
-    private readonly cdp: CdpConnection,
+    cdp: CdpConnection,
     private readonly expectedOrigin: string = FILTERBLADE_ORIGIN,
-  ) {}
+    private readonly reconnect?: () => Promise<CdpConnection>,
+  ) {
+    this.cdp = cdp;
+  }
+
+  private async ensureConnection(): Promise<void> {
+    if (!this.cdp.isClosed) return;
+    if (!this.reconnect) return;
+    if (!this.reconnectPromise) {
+      this.reconnectPromise = this.reconnect().finally(() => {
+        this.reconnectPromise = null;
+      });
+    }
+    this.cdp = await this.reconnectPromise;
+  }
 
   private async assertOrigin(): Promise<void> {
     const href = await this.cdp.evaluate<string>("location.href").catch(() => "");
@@ -61,10 +78,12 @@ export class Bridge {
   }
 
   async focus(): Promise<void> {
+    await this.ensureConnection();
     await this.cdp.send("Page.bringToFront");
   }
 
   async call<T = unknown>(method: string, args: unknown[] = [], timeoutMs?: number): Promise<T> {
+    await this.ensureConnection();
     await this.assertOrigin();
     const present = await this.cdp
       .evaluate<boolean>(`typeof window["${BRIDGE_GLOBAL}"] === "object"`)

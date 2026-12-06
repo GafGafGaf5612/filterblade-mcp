@@ -19,6 +19,8 @@ export type OperationRecord = {
   phase: OperationPhase;
   /** True when the tool changes the page revision, so reconciliation can infer the outcome. */
   revisionObservable: boolean;
+  /** True when the operation is a dry run. A dry run must never leave changes behind. */
+  dryRun: boolean;
   expectedRevision: string | null;
   preRevision: string;
   preSnapshotId: string | null;
@@ -34,6 +36,7 @@ export type BeginOperationInput = {
   requestHash: string;
   idempotencyKey?: string | null;
   revisionObservable?: boolean;
+  dryRun?: boolean;
   expectedRevision: string | null;
   preRevision: string;
 };
@@ -117,6 +120,7 @@ export class OperationJournal {
       idempotencyKey: input.idempotencyKey ?? null,
       phase: "prepared",
       revisionObservable: input.revisionObservable ?? true,
+      dryRun: input.dryRun === true,
       expectedRevision: input.expectedRevision,
       preRevision: input.preRevision,
       preSnapshotId: null,
@@ -321,6 +325,7 @@ export class OperationJournal {
       throw error;
     }
     const records: StoredRecord[] = [];
+    const corrupt: string[] = [];
     for (const name of names) {
       if (!name.endsWith(".json")) continue;
       const file = path.join(this.dir, name);
@@ -328,10 +333,18 @@ export class OperationJournal {
         const parsed = JSON.parse(await fs.readFile(file, "utf8")) as OperationRecord;
         if (parsed && typeof parsed.opId === "string" && typeof parsed.phase === "string") {
           records.push({file, record: parsed});
+        } else {
+          // A parsed but malformed record is as dangerous as an unreadable one.
+          corrupt.push(name);
         }
       } catch {
-        // A truncated operation file must not make the journal unusable.
+        // A truncated operation file must not be silently treated as absent:
+        // that would hide an unfinished mutation and let a retry proceed.
+        corrupt.push(name);
       }
+    }
+    if (corrupt.length > 0) {
+      throw new Error(`OPERATION_JOURNAL_CORRUPT: ${corrupt.join(", ")}`);
     }
     return records;
   }
@@ -340,8 +353,31 @@ export class OperationJournal {
     await fs.mkdir(this.dir, {recursive: true});
     const file = existingFile ?? path.join(this.dir, `${Date.now()}-${record.opId}.json`);
     const temp = path.join(this.dir, `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
-    await fs.writeFile(temp, JSON.stringify(record, null, 2), "utf8");
+    const handle = await fs.open(temp, "wx");
+    try {
+      await handle.writeFile(JSON.stringify(record, null, 2), "utf8");
+      // Flush the record before the rename so a power loss cannot leave a
+      // zero-length or stale file that hides an unfinished operation.
+      await handle.sync();
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      await fs.rm(temp, {force: true}).catch(() => undefined);
+      throw error;
+    }
+    await handle.close();
     await withRetry(() => fs.rename(temp, file));
+    if (process.platform !== "win32") {
+      try {
+        const directory = await fs.open(this.dir, "r");
+        try {
+          await directory.sync();
+        } finally {
+          await directory.close();
+        }
+      } catch {
+        // Directory fsync is not supported on every filesystem.
+      }
+    }
   }
 
   private async prune(): Promise<void> {
