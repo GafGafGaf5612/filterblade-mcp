@@ -87,7 +87,7 @@ test("catalog and status contract", {skip: !enabled}, async (t) => {
 
     await t.test("an unverified fingerprint blocks mutations", async () => {
       const current = await session.status();
-      await assert.rejects(() => session.setStrictness("Uber Plus Strict"), /APP_CHANGED_UNVERIFIED/);
+      await assert.rejects(() => session.setStrictness("Uber Plus Strict", current.revision), /APP_CHANGED_UNVERIFIED/);
       await assert.rejects(
         () => session.loadState("tests/fixtures/start.filterBladeSaveFile", current.revision),
         /APP_CHANGED_UNVERIFIED/,
@@ -96,14 +96,16 @@ test("catalog and status contract", {skip: !enabled}, async (t) => {
     });
 
     await t.test("setStrictness switches the working level and warns", async () => {
-      const result = await session.setStrictness("Uber Plus Strict");
+      const startRevision = (await session.status()).revision;
+      const result = await session.setStrictness("Uber Plus Strict", startRevision);
       assert.equal(result.strictness, "Uber Plus Strict");
       assert.ok(result.warning.includes("persist"));
       assert.equal(await cdp!.evaluate<string>("window.__testState.strictness"), "Uber Plus Strict");
-      const replay = await session.setStrictness("Soft", "strict-key");
+      const replayRevision = (await session.status()).revision;
+      const replay = await session.setStrictness("Soft", replayRevision, "strict-key");
       assert.equal(replay.strictness, "Soft");
-      await session.setStrictness("Uber Plus Strict");
-      const cached = await session.setStrictness("Soft", "strict-key");
+      await session.setStrictness("Uber Plus Strict", (await session.status()).revision);
+      const cached = await session.setStrictness("Soft", replayRevision, "strict-key");
       assert.equal(cached.strictness, "Soft");
       assert.equal(await cdp!.evaluate<string>("window.__testState.strictness"), "Uber Plus Strict");
       const records = (await session.listOperations(50)).filter(

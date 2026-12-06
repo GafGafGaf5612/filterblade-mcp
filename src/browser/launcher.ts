@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import type {FileHandle} from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import {randomUUID} from "node:crypto";
 import {spawn, execFileSync} from "node:child_process";
 import {isFilterBladeUrl} from "./cdp.js";
 
@@ -137,18 +139,26 @@ export async function launchChrome(options: {
     stdio: "ignore",
     windowsHide: false,
   });
+  let spawnError: Error | null = null;
+  child.on("error", (error) => {
+    spawnError = error;
+  });
   child.unref();
   const pid = child.pid;
   if (pid == null) throw new Error("BROWSER_START_FAILED: no Chrome pid");
 
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
+    const launchError = spawnError as Error | null;
+    if (launchError) throw new Error(`BROWSER_START_FAILED: ${launchError.message}`);
     if (await isPortReachable(port)) {
       await writeAgentPort(options.profileDir, port);
       return {pid: findWindowsBrowserPid(port, pid), port};
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  const launchError = spawnError as Error | null;
+  if (launchError) throw new Error(`BROWSER_START_FAILED: ${launchError.message}`);
   const browserPid = findWindowsBrowserPid(port, pid);
   try {
     process.kill(browserPid, "SIGKILL");
@@ -174,12 +184,63 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-async function lockIsLive(lockPath: string): Promise<boolean> {
+type LockPayload = {
+  pid: number;
+  startedAt: string;
+  token: string;
+  processStartedAt: string;
+};
+
+function processStartTime(pid: number): number | null {
+  if (pid === process.pid) return Date.now() - process.uptime() * 1000;
   try {
-    const existing = JSON.parse(await fsp.readFile(lockPath, "utf8")) as {pid?: number};
-    if (existing.pid != null) return isPidAlive(existing.pid);
+    let output: string;
+    if (process.platform === "win32") {
+      const script = [
+        "$p = Get-CimInstance Win32_Process -Filter \"ProcessId=" + pid + "\" -ErrorAction SilentlyContinue |",
+        "Select-Object -First 1 -ExpandProperty CreationDate;",
+        "if ($p) { $p.ToUniversalTime().ToString('o') }",
+      ].join(" ");
+      output = execFileSync("powershell", ["-NoProfile", "-Command", script], {
+        encoding: "utf8",
+        timeout: 3000,
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+    } else {
+      output = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+        encoding: "utf8",
+        timeout: 3000,
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+    }
+    const started = Date.parse(output);
+    return Number.isFinite(started) ? started : null;
+  } catch {
+    return null;
+  }
+}
+
+function ownProcessStartedAt(): string {
+  return new Date(Date.now() - process.uptime() * 1000).toISOString();
+}
+
+async function lockIsLive(lockPath: string): Promise<boolean> {
+  let existing: Partial<LockPayload> | null = null;
+  try {
+    existing = JSON.parse(await fsp.readFile(lockPath, "utf8")) as Partial<LockPayload>;
   } catch {
     // unreadable or partially written
+  }
+  if (existing != null && typeof existing.pid === "number") {
+    if (!isPidAlive(existing.pid)) return false;
+    const recorded = typeof existing.processStartedAt === "string" ? Date.parse(existing.processStartedAt) : NaN;
+    if (Number.isFinite(recorded)) {
+      const actual = processStartTime(existing.pid);
+      // A live PID whose start time does not match the record is a reused PID,
+      // so the lock is stale despite process.kill(pid, 0) succeeding.
+      if (actual != null && Math.abs(actual - recorded) > 5_000) return false;
+    }
+    return true;
   }
   try {
     const info = await fsp.stat(lockPath);
@@ -189,18 +250,45 @@ async function lockIsLive(lockPath: string): Promise<boolean> {
   }
 }
 
+async function reclaimStaleLock(lockPath: string): Promise<boolean> {
+  const reclaimPath = `${lockPath}.reclaim`;
+  let handle: FileHandle;
+  try {
+    handle = await fsp.open(reclaimPath, "wx");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+  try {
+    // Re-check under the reclaim lock: another process may have replaced the
+    // stale file between the caller's check and this moment.
+    if (await lockIsLive(lockPath)) return false;
+    await fsp.rm(lockPath, {force: true});
+    return true;
+  } finally {
+    await handle.close().catch(() => undefined);
+    await fsp.rm(reclaimPath, {force: true}).catch(() => undefined);
+  }
+}
+
 export async function acquireLockFile(lockPath: string): Promise<{release: () => Promise<void>}> {
   await fsp.mkdir(path.dirname(lockPath), {recursive: true});
-  const payload = JSON.stringify({pid: process.pid, startedAt: new Date().toISOString()});
+  const token = randomUUID();
+  const payload = JSON.stringify({
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    processStartedAt: ownProcessStartedAt(),
+    token,
+  });
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 10; attempt++) {
     try {
       await fsp.writeFile(lockPath, payload, {encoding: "utf8", flag: "wx"});
       return {
         release: async () => {
           try {
-            const current = JSON.parse(await fsp.readFile(lockPath, "utf8")) as {pid?: number};
-            if (current.pid === process.pid) await fsp.rm(lockPath, {force: true});
+            const current = JSON.parse(await fsp.readFile(lockPath, "utf8")) as Partial<LockPayload>;
+            if (current.token === token) await fsp.rm(lockPath, {force: true});
           } catch {
             // already gone
           }
@@ -211,7 +299,9 @@ export async function acquireLockFile(lockPath: string): Promise<{release: () =>
       if (await lockIsLive(lockPath)) {
         throw new Error(`LOCKED: another MCP server holds ${lockPath}`);
       }
-      await fsp.rm(lockPath, {force: true});
+      if (!(await reclaimStaleLock(lockPath))) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
     }
   }
 

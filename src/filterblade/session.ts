@@ -507,16 +507,46 @@ export class FilterBladeSession {
     reconciled: OperationRecord[];
     open: OperationRecord[];
     recoveredDryRuns: string[];
+    recoveredSelfTests: string[];
   }> {
     const busy = await this.bridge
       .call<{busy?: boolean}>("operationState")
       .then((value) => !!(value && value.busy))
       .catch(() => false);
     if (busy) {
-      return {reconciled: [], open: await this.operations.listOpen(), recoveredDryRuns: []};
+      return {
+        reconciled: [],
+        open: await this.operations.listOpen(),
+        recoveredDryRuns: [],
+        recoveredSelfTests: [],
+      };
     }
     let state = await this.getState();
     const recoveredDryRuns: string[] = [];
+    const recoveredSelfTests: string[] = [];
+    const pendingSelfTest = await this.store.readPendingSelfTest();
+    if (pendingSelfTest) {
+      // A self-test replaces the user's filter with the golden fixture. The
+      // marker means the test did not clear it, so the previous state must be
+      // put back before any new work is accepted.
+      const snapshot = await this.store.readSnapshot(pendingSelfTest.snapshotId);
+      const currentRevision = revisionOf(state);
+      if (currentRevision !== revisionOf(snapshot)) {
+        const raw = await this.bridge.call<
+          {revision: string; changeCount: number; saveState: unknown} | {error: {code: string; message?: string}}
+        >("loadState", [JSON.stringify(snapshot), currentRevision, null], 120_000);
+        if (isBridgeError(raw)) {
+          throw new Error(`SELF_TEST_RESTORE_FAILED: ${errorMessage(raw.error)}`);
+        }
+        const loaded = raw as {revision: string; changeCount: number; saveState: unknown};
+        if (!isSaveState(loaded.saveState)) {
+          throw new Error("SELF_TEST_RESTORE_FAILED: STATE_INVALID");
+        }
+        state = loaded.saveState;
+      }
+      await this.store.clearPendingSelfTest();
+      recoveredSelfTests.push(pendingSelfTest.snapshotId);
+    }
     for (const record of await this.operations.listOpen()) {
       if (!record.dryRun || !record.preSnapshotId) continue;
       // A dry run is expected to leave the page unchanged. If the process died
@@ -539,8 +569,8 @@ export class FilterBladeSession {
       state = loaded.saveState;
       recoveredDryRuns.push(record.opId);
     }
-    const reconciled = await this.operations.reconcile(revisionOf(state));
-    return {reconciled, open: await this.operations.listOpen(), recoveredDryRuns};
+    const reconciled = await this.operations.reconcile(revisionOf(state), this.activeOperations);
+    return {reconciled, open: await this.operations.listOpen(), recoveredDryRuns, recoveredSelfTests};
   }
 
   async listOperations(limit = 20): Promise<OperationRecord[]> {
@@ -699,6 +729,12 @@ export class FilterBladeSession {
     return this.mutationInFlight != null;
   }
 
+  private async rememberMutationBase(revision: string): Promise<void> {
+    this.lastMutationBaseRevision = revision;
+    // Persist the base so fb_diff still works after a server restart.
+    await this.store.writeDiffBase(revision).catch(() => undefined);
+  }
+
   private async runPageOperation<T>(
     input: PageOperationInput,
     run: (hooks: PageOperationHooks<T>) => Promise<T>,
@@ -784,6 +820,7 @@ export class FilterBladeSession {
       requestHash: input.requestHash,
       idempotencyKey: input.idempotencyKey ?? null,
       revisionObservable: input.revisionObservable ?? true,
+      activeOpIds: this.activeOperations,
       expectedRevision: input.expectedRevision,
       preRevision,
     });
@@ -801,7 +838,7 @@ export class FilterBladeSession {
         tool: input.tool,
         parentRevision: input.expectedRevision,
       });
-      this.lastMutationBaseRevision = pre.revision;
+      await this.rememberMutationBase(pre.revision);
       await this.operations.attachSnapshot(opId, pre.id);
     } catch (error) {
       await this.operations.fail(opId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
@@ -887,6 +924,7 @@ export class FilterBladeSession {
       expectedRevision: input.expectedRevision,
       preRevision: beforeRevision,
       dryRun: !!input.dryRun,
+      activeOpIds: this.activeOperations,
     });
     if (started.cachedResult !== undefined) {
       return started.cachedResult as EditResult;
@@ -900,7 +938,7 @@ export class FilterBladeSession {
         tool: "fb_edit_rules",
         parentRevision: null,
       });
-      this.lastMutationBaseRevision = pre.revision;
+      await this.rememberMutationBase(pre.revision);
       await this.operations.attachSnapshot(opId, pre.id);
       await this.operations.markApplying(opId);
     } catch (error) {
@@ -1009,6 +1047,7 @@ export class FilterBladeSession {
         expectedRevision: input.expectedRevision,
         preRevision: beforeRevision,
         dryRun: !!input.dryRun,
+        activeOpIds: this.activeOperations,
       });
       if (started.cachedResult !== undefined) {
         return started.cachedResult as CustomRuleEditResult;
@@ -1022,7 +1061,7 @@ export class FilterBladeSession {
           tool: "fb_edit_custom_rule",
           parentRevision: null,
         });
-        this.lastMutationBaseRevision = pre.revision;
+        await this.rememberMutationBase(pre.revision);
         await this.operations.attachSnapshot(opId, pre.id);
         await this.operations.markApplying(opId);
       } catch (error) {
@@ -1219,6 +1258,7 @@ export class FilterBladeSession {
       expectedRevision: args.input.expectedRevision,
       preRevision: beforeRevision,
       dryRun: !!args.input.dryRun,
+      activeOpIds: this.activeOperations,
     });
     if (started.cachedResult !== undefined) {
       return started.cachedResult as {
@@ -1239,7 +1279,7 @@ export class FilterBladeSession {
         tool: args.tool,
         parentRevision: args.input.expectedRevision,
       });
-      this.lastMutationBaseRevision = pre.revision;
+      await this.rememberMutationBase(pre.revision);
       await this.operations.attachSnapshot(opId, pre.id);
       await this.operations.markApplying(opId);
     } catch (error) {
@@ -1485,7 +1525,7 @@ export class FilterBladeSession {
       tool: "fb_load_state",
       parentRevision: expectedRevision,
     });
-    this.lastMutationBaseRevision = preLoad.revision;
+    await this.rememberMutationBase(preLoad.revision);
     await hooks?.markSent();
 
     const raw = await this.bridge.call<
@@ -1529,16 +1569,19 @@ export class FilterBladeSession {
     let from: unknown;
     if (input.fromSnapshotId) {
       from = await this.store.readSnapshot(input.fromSnapshotId);
-    } else if (this.lastMutationBaseRevision) {
-      const base = (await this.store.listSnapshots()).find(
-        (snapshot) => snapshot.revision === this.lastMutationBaseRevision,
-      );
-      if (!base) throw new Error("SNAPSHOT_NOT_FOUND");
-      from = await this.store.readSnapshot(base.id);
     } else {
-      const latest = (await this.store.listSnapshots(1))[0];
-      if (!latest) throw new Error("SNAPSHOT_NOT_FOUND");
-      from = await this.store.readSnapshot(latest.id);
+      const baseRevision = this.lastMutationBaseRevision ?? (await this.store.readDiffBase());
+      if (baseRevision) {
+        const base = (await this.store.listSnapshots()).find(
+          (snapshot) => snapshot.revision === baseRevision,
+        );
+        if (!base) throw new Error("SNAPSHOT_NOT_FOUND");
+        from = await this.store.readSnapshot(base.id);
+      } else {
+        const latest = (await this.store.listSnapshots(1))[0];
+        if (!latest) throw new Error("SNAPSHOT_NOT_FOUND");
+        from = await this.store.readSnapshot(latest.id);
+      }
     }
     const to = await this.getState();
     const changes = diffSaveStates(from, to);
@@ -1601,7 +1644,7 @@ export class FilterBladeSession {
       tool: "fb_revert",
       parentRevision: expectedRevision,
     });
-    this.lastMutationBaseRevision = preRevert.revision;
+    await this.rememberMutationBase(preRevert.revision);
     await hooks?.markSent();
     const raw = await this.bridge.call<
       {revision: string; changeCount: number; saveState: unknown} | BridgeError
@@ -1702,6 +1745,7 @@ export class FilterBladeSession {
     let exportedHashes: string[] = [];
     let fingerprintValue = "";
     let result: SelfTestResult | null = null;
+    let preSelfTestSnapshotId: string | null = null;
     const warnings: string[] = [];
 
     try {
@@ -1725,10 +1769,17 @@ export class FilterBladeSession {
         before = await this.getState();
         hadBeforeState = isSaveState(before);
         if (hadBeforeState) {
-          await this.store.saveSnapshot(before, {
+          const pre = await this.store.saveSnapshot(before, {
             label: "pre-self-test",
             tool: "fb_self_test",
             parentRevision: beforeStatus.revision,
+          });
+          preSelfTestSnapshotId = pre.id;
+          // The self-test replaces the user's filter with the golden fixture.
+          // Persist a pointer so a crash mid-test can be repaired on startup.
+          await this.store.writePendingSelfTest({
+            snapshotId: pre.id,
+            startedAt: new Date().toISOString(),
           });
         } else {
           warnings.push("pre-test state was empty; the golden fixture remains loaded");
@@ -1868,9 +1919,12 @@ export class FilterBladeSession {
               tool: "fb_self_test",
               parentRevision: null,
             });
+            await this.store.clearPendingSelfTest().catch(() => undefined);
           }
         } catch (error) {
-          warnings.push(`restore failed: ${error instanceof Error ? error.message : String(error)}`);
+          warnings.push(
+            `restore failed: ${error instanceof Error ? error.message : String(error)}; pre-test snapshot ${preSelfTestSnapshotId ?? "missing"}`,
+          );
         }
       } else {
         try {
@@ -2054,7 +2108,7 @@ export class FilterBladeSession {
       tool: "fb_my_filters_load",
       parentRevision: expectedRevision,
     });
-    this.lastMutationBaseRevision = pre.revision;
+    await this.rememberMutationBase(pre.revision);
     await hooks?.markSent();
 
     const loaded = await this.unwrapMutation<{revision: string; changeCount: number; saveState: unknown}>(
@@ -2215,20 +2269,23 @@ export class FilterBladeSession {
 
   async setStrictness(
     level: string,
+    expectedRevision: string,
     idempotencyKey?: string,
   ): Promise<{strictness: string; levels: string[]; warning: string}> {
     return this.runPageOperation({
       tool: "fb_set_strictness",
-      requestHash: revisionOf({level}),
-      expectedRevision: null,
+      requestHash: revisionOf({level, expectedRevision}),
+      expectedRevision,
       ...(idempotencyKey == null ? {} : {idempotencyKey}),
-    }, (hooks) => this.setStrictnessInternal(level, hooks));
+    }, (hooks) => this.setStrictnessInternal(level, expectedRevision, hooks));
   }
 
   private async setStrictnessInternal(
     level: string,
+    expectedRevision: string,
     hooks?: PageOperationHooks<{strictness: string; levels: string[]; warning: string}>,
   ): Promise<{strictness: string; levels: string[]; warning: string}> {
+    await this.ensureRevision(expectedRevision, "fb_set_strictness");
     await hooks?.markSent();
     const raw = await this.bridge.call<{ok: true; strictness: string; levels: string[]; revision?: string}>(
       "setStrictness",

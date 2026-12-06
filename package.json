@@ -11,13 +11,13 @@
     "test": "node --import tsx --test tests/unit/*.test.ts",
     "test:unit": "node --import tsx --test tests/unit/*.test.ts",
     "test:contract": "node --import tsx --test --test-concurrency=1 tests/contract/*.test.ts",
-    "test:live": "node --import tsx --test --test-concurrency=1 tests/live/*.test.ts",
+    "test:live": "tsx scripts/run-live.ts",
     "golden:update": "tsx scripts/update-golden.ts",
     "start": "node dist/mcp/server.js",
     "dev": "tsx src/mcp/server.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "latest",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "ws": "^8.18.0",
     "zod": "^3.24.0"
   },

@@ -96,6 +96,73 @@ async function withSession(
   }
 }
 
+test("diff uses the persisted base after a restart", async () => {
+  await withSession(async (session, state) => {
+    const revision = revisionOf(state);
+    const store = (session as unknown as {store: StateStore}).store;
+    const snapshot = await store.saveSnapshot(state, {
+      label: "pre-edit",
+      tool: "fb_edit_rules",
+      parentRevision: null,
+    });
+    await store.writeDiffBase(snapshot.revision);
+
+    const diff = await session.diff({});
+    assert.equal(diff.fromRevision, revision);
+    assert.deepEqual(diff.changes, []);
+  });
+});
+
+test("reconcile restores a pending self-test snapshot", async () => {
+  await withSession(async (session, state, calls) => {
+    const revision = revisionOf(state);
+    const store = (session as unknown as {store: StateStore}).store;
+    const snapshot = await store.saveSnapshot(state, {
+      label: "pre-self-test",
+      tool: "fb_self_test",
+      parentRevision: revision,
+    });
+    await store.writePendingSelfTest({snapshotId: snapshot.id, startedAt: new Date().toISOString()});
+    (state as Record<string, unknown>).goldenFixtureLoaded = true;
+
+    const recovery = await session.reconcileOperations();
+    assert.deepEqual(recovery.recoveredSelfTests, [snapshot.id]);
+    assert.equal(await store.readPendingSelfTest(), null);
+    assert.ok(calls.includes("loadState"));
+  }, {
+    loadState: async (args) => {
+      const restored = JSON.parse(String(args[0])) as Record<string, unknown>;
+      return {revision: revisionOf(restored), changeCount: 0, saveState: restored};
+    },
+  });
+});
+
+test("reconcile leaves an operation that this process still owns open", async () => {
+  await withSession(async (session, state) => {
+    const revision = revisionOf(state);
+    const operations = (session as unknown as {
+      operations: {
+        begin: (input: Record<string, unknown>) => Promise<{record: {opId: string}}>;
+        markApplying: (opId: string) => Promise<void>;
+      };
+      activeOperations: Set<string>;
+    }).operations;
+    const active = (session as unknown as {activeOperations: Set<string>}).activeOperations;
+    const started = await operations.begin({
+      tool: "fb_edit_rules",
+      requestHash: "live-operation",
+      expectedRevision: revision,
+      preRevision: revision,
+    });
+    await operations.markApplying(started.record.opId);
+    active.add(started.record.opId);
+
+    const recovery = await session.reconcileOperations();
+    assert.deepEqual(recovery.reconciled, []);
+    assert.equal((await session.getOperation(started.record.opId)).phase, "applying");
+  });
+});
+
 test("reconcile restores the pre snapshot of an interrupted dry run", async () => {
   await withSession(async (session, state) => {
     const revision = revisionOf(state);

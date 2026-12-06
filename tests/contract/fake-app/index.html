@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><title>Fake FilterBlade</title></head>
 <body>
 <script>
-  window.__testState = {jumps: [], calls: [], changes: [], changeValues: [], createdEntries: [], strictness: "Semi-Strict", saveLoaded: true, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, failCustomPostcondition: false, failCustomStylePostcondition: false, throwCustomPostcondition: false, inactiveCustomRule: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false, failTierStructurePostcondition: false, throwTierStructureAfterApply: false};
+  window.__testState = {jumps: [], calls: [], changes: [], changeValues: [], createdEntries: [], strictness: "Semi-Strict", saveLoaded: true, loading: false, receivedProfileSaveStates: 0, badPostcondition: false, badBtmPostcondition: false, badTierPostcondition: false, failCustomPostcondition: false, failCustomStylePostcondition: false, throwCustomPostcondition: false, inactiveCustomRule: false, throwOnTierItem: null, mutateNoopContent: false, mutateBtmNoopContent: false, dropOnLoad: false, failOnRuleId: null, wrapCloudList: false, btmSeeded: false, failTierStructurePostcondition: false, throwTierStructureAfterApply: false};
 
   function htmlify(value) {
     return String(value)
@@ -939,7 +939,9 @@
       cloudList.splice(index, 1);
       callback({ok: true});
     },
-    receiveProfileSaveState: function () {}
+    receiveProfileSaveState: function () {
+      window.__testState.receivedProfileSaveStates += 1;
+    }
   };
 
   function upsertChange(entry, ident, value) {
@@ -1484,6 +1486,7 @@
       },
       handleCustomFile: async function (raw, kind) {
         if (kind !== "saveFile") throw new Error("unsupported file kind");
+        window.__testState.loading = true;
         saveState = JSON.parse(raw);
         window.__testState.saveLoaded = true;
         if (window.__testState.dropOnLoad) {
@@ -1501,6 +1504,9 @@
         resetTierLocks();
         applyContent();
         window.__testState.changes = [];
+        // Match the real site: the load flag stays set briefly after the call
+        // returns, so restoreState/loadState must wait for it to clear.
+        setTimeout(function () { window.__testState.loading = false; }, 0);
       }
     },
     changeStorage: {
@@ -1511,7 +1517,7 @@
       setCurrentlyActiveSaveState: function (value) {
         window.__testState.saveLoaded = value != null;
       },
-      isCurrentlyLoadingSaveState: false,
+      get isCurrentlyLoadingSaveState() { return window.__testState.loading === true; },
       countChanges: function () { return saveState.meta_json_string.changeCount || 0; },
       addChange: function (changeType, changeValue) {
         const content = JSON.parse(saveState.saveStateContent);

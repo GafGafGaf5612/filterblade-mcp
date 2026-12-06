@@ -557,7 +557,7 @@ test("journaled state mutations forward idempotency keys", async () => {
     });
     await client.callTool({
       name: "fb_set_strictness",
-      arguments: {level: "Soft", idempotencyKey: "strict-key"},
+      arguments: {level: "Soft", expectedRevision: "sha256:test", idempotencyKey: "strict-key"},
     });
     await client.callTool({
       name: "fb_export_all",
@@ -575,7 +575,7 @@ test("journaled state mutations forward idempotency keys", async () => {
     const byMethod = (method: string) => calls.find((call) => call.method === method);
     assert.equal(byMethod("loadState")?.args[2] && (byMethod("loadState")!.args[2] as {idempotencyKey: string}).idempotencyKey, "load-key");
     assert.equal(byMethod("revert")?.args[2], "revert-key");
-    assert.equal(byMethod("setStrictness")?.args[1], "strict-key");
+    assert.equal(byMethod("setStrictness")?.args[2], "strict-key");
     assert.equal(byMethod("exportAll")?.args[1], "export-key");
     assert.equal(
       byMethod("myFiltersLoad")?.args[3] && (byMethod("myFiltersLoad")!.args[3] as {idempotencyKey: string}).idempotencyKey,

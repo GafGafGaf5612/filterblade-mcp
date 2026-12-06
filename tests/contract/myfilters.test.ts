@@ -97,6 +97,11 @@ test("my filters contract", {skip: !enabled}, async (t) => {
       const saved = (await session.myFiltersList()).find((filter) => filter.saveStateName === created.saveStateName);
       assert.equal(saved?.isPublic, true);
       assert.deepEqual(saved?.tags, [7]);
+      assert.equal(
+        await cdp!.evaluate<number>("window.__testState.receivedProfileSaveStates"),
+        0,
+        "saving must not push the fetched entry into the editor",
+      );
     });
 
     await t.test("loads a cloud filter", async () => {
@@ -104,6 +109,7 @@ test("my filters contract", {skip: !enabled}, async (t) => {
       const loaded = await session.myFiltersLoad(createdName, current.revision, 1);
       assert.match(loaded.revision, /^sha256:[0-9a-f]{64}$/);
       assert.equal(loaded.iterationCount, 1);
+      assert.equal(await cdp!.evaluate<number>("window.__testState.receivedProfileSaveStates"), 0);
     });
 
     await t.test("rejects a cloud conflict", async () => {
@@ -134,6 +140,7 @@ test("my filters contract", {skip: !enabled}, async (t) => {
       assert.deepEqual(replay, result);
       const list = await session.myFiltersList();
       assert.equal(list.some((filter) => filter.saveStateName === "saved-1"), false);
+      assert.equal(await cdp!.evaluate<number>("window.__testState.receivedProfileSaveStates"), 0);
     });
   } finally {
     cdp?.close();

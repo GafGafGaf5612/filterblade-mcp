@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 58;
+export const BRIDGE_VERSION = 60;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -4219,9 +4219,9 @@ export const BRIDGE_SOURCE = String.raw`
       return new Promise((resolve) => {
         BackendFacade.getProfileSaveState(
           (state) => {
-            if (typeof BackendFacade.receiveProfileSaveState === "function") {
-              BackendFacade.receiveProfileSaveState(state);
-            }
+            // Do not call BackendFacade.receiveProfileSaveState here. It is a
+            // UI entry point; on the live site it can replace the editor's
+            // current filter, which would make save/delete mutate the page.
             resolve({saveState: state});
           },
           (error, status) => resolve({error: {code: "MY_FILTERS_NOT_FOUND", details: {name, error: String(error), status}}}),
@@ -4366,6 +4366,27 @@ export const BRIDGE_SOURCE = String.raw`
       }
       if (f && f.changeStorage && typeof f.changeStorage.addAndApplyChange !== "function") {
         missing.push("gFilterBlade.changeStorage.addAndApplyChange");
+      }
+      if (f && f.changeStorage && typeof f.changeStorage.countChanges !== "function") {
+        missing.push("gFilterBlade.changeStorage.countChanges");
+      }
+      if (f && f.changeStorage && typeof f.changeStorage.setCurrentlyActiveSaveState !== "function") {
+        missing.push("gFilterBlade.changeStorage.setCurrentlyActiveSaveState");
+      }
+      if (f && f.changeStorage && !("isCurrentlyLoadingSaveState" in f.changeStorage)) {
+        missing.push("gFilterBlade.changeStorage.isCurrentlyLoadingSaveState");
+      }
+      if (f && (!f.commandManager || !f.commandManager.entryBuilderDictionary)) {
+        missing.push("gFilterBlade.commandManager.entryBuilderDictionary");
+      }
+      if (f && (!f.filterData || !f.filterData.waypoints || typeof f.filterData.waypoints.getByID !== "function")) {
+        missing.push("gFilterBlade.filterData.waypoints");
+      }
+      if (f && (!f.itemsData || !f.itemsData.itemsBasetypeDictionary)) {
+        missing.push("gFilterBlade.itemsData.itemsBasetypeDictionary");
+      }
+      if (f && !f.optionData) {
+        missing.push("gFilterBlade.optionData");
       }
       if (typeof ConditionalChange === "undefined") missing.push("ConditionalChange");
       if (typeof ConditionalChange !== "undefined" && typeof ConditionalChange.createChangeValue !== "function") {

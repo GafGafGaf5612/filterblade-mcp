@@ -37,6 +37,8 @@ export type BeginOperationInput = {
   idempotencyKey?: string | null;
   revisionObservable?: boolean;
   dryRun?: boolean;
+  /** Records still owned by this process must not be reconciled underneath it. */
+  activeOpIds?: ReadonlySet<string>;
   expectedRevision: string | null;
   preRevision: string;
 };
@@ -83,7 +85,7 @@ export class OperationJournal {
   }
 
   async begin(input: BeginOperationInput): Promise<BeginOperationResult> {
-    await this.reconcile(input.preRevision);
+    await this.reconcile(input.preRevision, input.activeOpIds);
     const records = await this.listStored();
     if (input.idempotencyKey) {
       const previous = records
@@ -256,11 +258,15 @@ export class OperationJournal {
     return previous.record;
   }
 
-  async reconcile(currentRevision: string): Promise<OperationRecord[]> {
+  async reconcile(currentRevision: string, activeOpIds?: ReadonlySet<string>): Promise<OperationRecord[]> {
     const records = await this.listStored();
     const touched: OperationRecord[] = [];
     for (const {file, record} of records) {
       if (isTerminal(record.phase)) continue;
+      // A record still running in this process is not stale, even if the page
+      // has not set its busy flag yet. Reconciling it would mark it failed or
+      // rolled back while the bridge call is still in flight.
+      if (activeOpIds?.has(record.opId)) continue;
       // An explicit unknown means the outcome could not be inferred. Only a
       // human-confirmed recovery may resolve it; a later revision must not
       // silently turn it into a retryable failure.
@@ -310,7 +316,11 @@ export class OperationJournal {
     const records = await this.listStored();
     const found = records.find(({record}) => record.opId === opId);
     if (!found) throw new Error(`OPERATION_NOT_FOUND: ${opId}`);
+    const previousPhase = found.record.phase;
     mutate(found.record);
+    if (isTerminal(previousPhase) && found.record.phase !== previousPhase) {
+      throw new Error(`OPERATION_ALREADY_TERMINAL: ${opId}`);
+    }
     found.record.updatedAt = new Date().toISOString();
     await this.writeRecord(found.record, found.file);
     return found.record;

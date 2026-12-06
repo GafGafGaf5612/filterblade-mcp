@@ -289,6 +289,29 @@ test("OperationJournal refuses to hide a corrupt record", async () => {
   });
 });
 
+test("OperationJournal refuses to move a terminal record back", async () => {
+  await withRoot(async (root) => {
+    const journal = new OperationJournal(root);
+    const operation = await journal.begin({
+      tool: "fb_edit_rules",
+      requestHash: "req-terminal",
+      expectedRevision: "sha256:a",
+      preRevision: "sha256:a",
+    });
+    await journal.complete(operation.record.opId, {ok: true}, "sha256:b");
+
+    await assert.rejects(
+      () => journal.fail(operation.record.opId, "late failure"),
+      /OPERATION_ALREADY_TERMINAL/,
+    );
+    await assert.rejects(
+      () => journal.markUnknown(operation.record.opId, "late unknown"),
+      /OPERATION_ALREADY_TERMINAL/,
+    );
+    assert.equal((await journal.get(operation.record.opId))?.phase, "committed");
+  });
+});
+
 test("OperationJournal refuses to replay a failed key with a different request", async () => {
   await withRoot(async (root) => {
     const journal = new OperationJournal(root);

@@ -174,6 +174,14 @@ async function startSession(
     const bridge = new Bridge(cdp, APP_ORIGIN, reconnect);
     await bridge.inject();
     const store = new StateStore(projectRoot);
+    try {
+      const cleaned = await store.cleanup();
+      if (cleaned.removed > 0) {
+        log(`cleaned ${cleaned.removed} state files (${Math.round(cleaned.freedBytes / 1024 / 1024)} MB)`);
+      }
+    } catch (error) {
+      log(`state cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
     const session = new FilterBladeSession(bridge, store, {
       fingerprintGate: new FingerprintGate(projectRoot, bridge),
       browser: launched ? "running" : "attached",
@@ -185,6 +193,9 @@ async function startSession(
       const recovery = await session.reconcileOperations();
       if (recovery.recoveredDryRuns.length > 0) {
         log(`restored pre-dry-run state for ${recovery.recoveredDryRuns.join(", ")}`);
+      }
+      if (recovery.recoveredSelfTests.length > 0) {
+        log(`restored the pre-self-test filter from ${recovery.recoveredSelfTests.join(", ")}`);
       }
       if (recovery.open.length > 0) {
         log(`RECOVERY_REQUIRED: ${recovery.open.map((operation) => operation.opId).join(", ")}`);

@@ -31,7 +31,7 @@ test("every non-edit mutation refuses while an operation is open", async () => {
     const session = new FilterBladeSession(readOnlyBridge, new StateStore(root));
     await assert.rejects(() => session.loadState("missing", "sha256:a"), /RECOVERY_REQUIRED/);
     await assert.rejects(() => session.revert("missing", "sha256:a"), /RECOVERY_REQUIRED/);
-    await assert.rejects(() => session.setStrictness("Soft"), /RECOVERY_REQUIRED/);
+    await assert.rejects(() => session.setStrictness("Soft", "sha256:test"), /RECOVERY_REQUIRED/);
     await assert.rejects(() => session.exportAll(), /RECOVERY_REQUIRED/);
     await assert.rejects(
       () => session.myFiltersLoad("saved", "sha256:a", 0),

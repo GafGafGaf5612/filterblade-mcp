@@ -94,12 +94,18 @@ export class Bridge {
     });
     const objectId = result.result?.objectId;
     if (!objectId) throw new Error("BRIDGE_NOT_INJECTED");
-    return this.cdp.callFunctionOn<T>(
-      objectId,
-      "function(method, args) { return this[method](...args); }",
-      [method, args],
-      timeoutMs,
-    );
+    try {
+      return await this.cdp.callFunctionOn<T>(
+        objectId,
+        "function(method, args) { return this[method](...args); }",
+        [method, args],
+        timeoutMs,
+      );
+    } finally {
+      // Runtime.evaluate created a remote object; release it even when the
+      // bridge call itself threw or timed out.
+      await this.cdp.send("Runtime.releaseObject", {objectId}).catch(() => undefined);
+    }
   }
 
   async selfCheck(): Promise<SelfCheckResult> {

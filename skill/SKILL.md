@@ -23,7 +23,7 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 
 1. Call `fb_status` first and read `loggedIn`, `verified`, `multipleTabs`, `revision`, `savedRevision`, `unsavedChanges`, `strictness`, and `atRiskRules`.
 2. If `loggedIn` is false, ask the user to log in in the visible Chrome window and stop. Never ask for the password, token, or cookies.
-3. If `verified` is false, call `fb_self_test`. It can run with any filter loaded and restores that filter's content. Run it alone: it stages the golden fixture but is not journaled as one operation. If it still is not verified, stay read-only and explain what changed. Check `goldenCompared`, `restored`, and `warnings`: `GOLDEN_HASH_MISMATCH` means the app build changed and the fingerprint was deliberately not recorded; the user must run `npm.cmd run golden:update` with the live browser and then re-run self-test. A failed restore means the tab may still hold the golden fixture.
+3. If `verified` is false, call `fb_self_test`. It can run with any filter loaded and restores that filter's content. Run it alone: it stages the golden fixture but is not journaled as one operation. A pending marker lets the next startup restore the pre-test filter if the process died mid-test. If it still is not verified, stay read-only and explain what changed. Check `goldenCompared`, `restored`, and `warnings`: `GOLDEN_HASH_MISMATCH` means the app build changed and the fingerprint was deliberately not recorded; the user must run `npm.cmd run golden:update` with the live browser and then re-run self-test. A failed restore means the tab may still hold the golden fixture.
 4. Identify the rule with `fb_list_rules` and confirm it with `fb_get_rule`; for non-catalog entries use `fb_list_entries`, `fb_get_entry`, or `fb_resolve_entry` and their stable `entryId`. Do not invent rule ids. Use `query`, `type`, `tier`, `activeOnly`, `hasDelta`, `limit`, and `cursor`; follow `nextCursor` when the list is paginated. For appearance edits, call `fb_list_appearance_options` first.
 5. Run `fb_edit_rules` with `dryRun: true` and the current `expectedRevision`. Inspect the returned changes. Give the real edit a stable `idempotencyKey`; retry a timed-out call with the same key and payload.
 6. Apply the same edits with the revision returned by the dry run (or a fresh `fb_status`) and no `dryRun`. Every call needs a fresh revision from `fb_status` or the previous mutation result.
@@ -42,7 +42,7 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 - Prefer `Show` and `Hide`. `Disable` is exposed for forward compatibility but is not validated live; do not use it without explicit user confirmation.
 - Batch related edits into one `fb_edit_rules` call so they share one revision and one rollback boundary. Put all changes for a single rule in one edit object; a batch may not target the same rule twice (`DUPLICATE_TARGET`).
 - Do not add `allowInactive: true` unless the user explicitly agrees after you explain that FilterBlade may drop the change on reload. Prefer switching strictness with `fb_set_strictness`.
-- `fb_set_strictness` changes the working level. A later `fb_save_state` persists it; `fb_export_all` restores the original working level.
+- `fb_set_strictness` changes the working level and requires `expectedRevision`. A later `fb_save_state` persists it; `fb_export_all` restores the original working level.
 
 ## Appearance writes
 

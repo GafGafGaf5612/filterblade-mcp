@@ -165,7 +165,7 @@ Lifecycle `add`/`clone` derive an ID that contains the template builder name, be
 | `fb_list_operations` | Read recent operation records without contacting the browser |
 | `fb_get_operation` | Read one operation and its result by `operationId` without the browser |
 | `fb_wait_operation` | Poll an operation until terminal or timeout; reads the journal only |
-| `fb_set_strictness` | Switch the working strictness level |
+| `fb_set_strictness` | Switch the working strictness level; requires `expectedRevision` |
 | `fb_export_all` | Export every strictness with a manifest and restore the original level; supports `async: true` |
 | `fb_self_test` | Golden export, hash comparison, fingerprint recording |
 | `fb_my_filters_list` | List cloud-saved filters |
@@ -193,16 +193,17 @@ In OpenCode's default Code Mode, call them as `tools.filterblade.fb_status(...)`
 
 ## Revisions, snapshots, and safety
 
-- Every edit, load, revert, and cloud mutation requires `expectedRevision` (cloud load/delete also require `expectedIterationCount`). The server takes a pre-snapshot, applies the change, checks postconditions, and rolls back on mismatch.
+- Every edit, load, revert, strictness switch, and cloud mutation requires `expectedRevision` (cloud load/delete also require `expectedIterationCount`). The server takes a pre-snapshot, applies the change, checks postconditions, and rolls back on mismatch.
 - Every page mutation writes a persistent operation record under `state/operations/`: edits, load, revert, strictness, export, and My Filters save/load/delete. A retry with the same `idempotencyKey` returns the first result instead of applying the mutation twice; reusing a key with different arguments returns `IDEMPOTENCY_KEY_REUSED`.
 - If a mutation was interrupted, `fb_status` reports `pendingOperation`/`recoveryRequired` and every mutation fails with `RECOVERY_REQUIRED`. `pendingOperation.inProgress` is true while this server still owns the task; wait for it instead of recovering. The operation record includes `preRevision`, `preSnapshotId`, and `postRevision`. If the browser is unavailable, `fb_list_operations` reads the journal directly. Inspect the page, then resolve the record with `fb_recover_operation` and the exact `confirm: "RECOVER"` token.
 - Cloud-only My Filters saves and deletes leave the page revision unchanged, so a timed-out or ambiguous cloud request is always `unknown` until you check the My Filters list and recover it explicitly. A bridge-reported conflict or missing entry is `failed` and may be retried. Do not assume an interrupted cloud call failed.
-- `fb_self_test` is a maintenance path: it stages the golden fixture and restores the previous state in a `finally` block, but it is not journaled as one operation. Run it when no other mutation is in progress.
+- `fb_self_test` is a maintenance path: it stages the golden fixture and restores the previous state in a `finally` block. A pending marker in `state/self-test.pending.json` lets the next startup restore the pre-test filter if the process died mid-test. Run it when no other mutation is in progress.
 - A `failed` or `rolled_back` idempotency key may be retried with the same payload. An `applied` or `unknown` record must be recovered first. A committed record without a stored result returns `OPERATION_COMMITTED_NO_RESULT`.
 - An unverified fingerprint blocks every state-changing operation: edits, load, revert, export, strictness changes, and My Filters save/load/delete.
 - More than one FilterBlade tab blocks every mutation with `MULTIPLE_APP_TABS`.
 - If the page changed since the last call, the mutation fails with `STATE_CHANGED` and records a `human@<timestamp>` snapshot, so manual work is not lost.
-- `fb_diff()` without an argument compares the live page to the base revision of the last mutation, not to the post-edit snapshot.
+- `fb_diff()` without an argument compares the live page to the base revision of the last mutation, not to the post-edit snapshot. That base is persisted in `state/diff-base.json`, so the comparison still works after a restart.
+- Snapshots are capped at 200 and stored gzipped. Startup cleanup removes `probe-`/`mcp-testi-` artifacts older than an hour, orphan snapshot files older than a day, and all but the 20 newest `cloud-` backups.
 - `POSTCONDITION_FAILED` means the rollback already happened. Do not retry; inspect the diff.
 - `EDIT_FAILED` or `ROLLBACK_FAILED` means a batch failed while applying; the page is either restored or explicitly marked as not restored. Do not retry until the state is re-read.
 - `RULE_INACTIVE` means the rule is inactive at the current strictness. Switch strictness or explicitly opt in with `allowInactive`; FilterBlade may drop the change on reload otherwise.

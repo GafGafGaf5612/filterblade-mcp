@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp, rm, writeFile, mkdir} from "node:fs/promises";
+import {mkdtemp, readFile, rm, writeFile, mkdir} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {readDevToolsPort, findChrome, assertSingleAppTab, acquireServerLock} from "../../src/browser/launcher.js";
@@ -69,6 +69,59 @@ test("matches the FilterBlade origin exactly", () => {
   assert.equal(isFilterBladeUrl("https://www.filterblade.xyz.evil.com/"), false);
   assert.equal(isFilterBladeUrl("http://www.filterblade.xyz/"), false);
   assert.doesNotThrow(() => assertSingleAppTab([{url: "https://www.filterblade.xyz@evil.com/"}]));
+});
+
+test("a reused PID does not keep a stale lock alive", async () => {
+  const dir = await tempDir();
+  try {
+    await mkdir(path.join(dir, ".data"), {recursive: true});
+    await writeFile(
+      path.join(dir, ".data", "filterblade-mcp.lock"),
+      JSON.stringify({
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        processStartedAt: "2000-01-01T00:00:00.000Z",
+        token: "old-owner",
+      }),
+    );
+    const lock = await acquireServerLock(dir);
+    await lock.release();
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+});
+
+test("releasing a lock does not delete a successor lock", async () => {
+  const dir = await tempDir();
+  try {
+    await mkdir(path.join(dir, ".data"), {recursive: true});
+    const lockPath = path.join(dir, ".data", "filterblade-mcp.lock");
+    const lock = await acquireServerLock(dir);
+    const current = JSON.parse(await readFile(lockPath, "utf8")) as Record<string, unknown>;
+    await writeFile(lockPath, JSON.stringify({...current, token: "successor"}), "utf8");
+
+    await lock.release();
+    assert.equal(JSON.parse(await readFile(lockPath, "utf8")).token, "successor");
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+});
+
+test("two servers racing for a stale lock elect one owner", async () => {
+  const dir = await tempDir();
+  try {
+    await mkdir(path.join(dir, ".data"), {recursive: true});
+    await writeFile(
+      path.join(dir, ".data", "filterblade-mcp.lock"),
+      JSON.stringify({pid: 999999, startedAt: new Date().toISOString()}),
+    );
+    const results = await Promise.allSettled([acquireServerLock(dir), acquireServerLock(dir)]);
+    const winners = results.filter((result) => result.status === "fulfilled");
+    assert.equal(winners.length, 1);
+    if (winners[0]?.status === "fulfilled") await winners[0].value.release();
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
 });
 
 test("server lock is exclusive and stale locks are reclaimed", async () => {

@@ -30,13 +30,17 @@ export class CdpConnection {
   static async connect(webSocketUrl: string, timeoutMs = 10_000): Promise<CdpConnection> {
     const socket = new WebSocket(webSocketUrl);
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("CDP_CONNECT_TIMEOUT")), timeoutMs);
+      const timer = setTimeout(() => {
+        socket.close();
+        reject(new Error("CDP_CONNECT_TIMEOUT"));
+      }, timeoutMs);
       socket.once("open", () => {
         clearTimeout(timer);
         resolve();
       });
       socket.once("error", (error) => {
         clearTimeout(timer);
+        socket.close();
         reject(new Error(`CDP_CONNECT_FAILED: ${String(error)}`));
       });
     });
@@ -66,14 +70,18 @@ export class CdpConnection {
     }
   }
 
-  private onClose(): void {
-    if (this.closed) return;
-    this.closed = true;
+  private rejectPending(): void {
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
       pending.reject(new Error("CDP_DISCONNECTED"));
     }
     this.pending.clear();
+  }
+
+  private onClose(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.rejectPending();
   }
 
   send<T>(method: string, params: object = {}, timeoutMs = this.defaultTimeoutMs): Promise<T> {
@@ -142,7 +150,12 @@ export class CdpConnection {
   }
 
   close(): void {
+    if (this.closed) {
+      this.socket.close();
+      return;
+    }
     this.closed = true;
+    this.rejectPending();
     this.socket.close();
   }
 }

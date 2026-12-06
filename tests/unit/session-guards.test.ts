@@ -70,7 +70,7 @@ test("every state-changing path refuses an unverified fingerprint", async () => 
       () => session.myFiltersDelete("saved", "sha256:test", 0, "DELETE"),
       /APP_CHANGED_UNVERIFIED/,
     );
-    await assert.rejects(() => session.setStrictness("Soft"), /APP_CHANGED_UNVERIFIED/);
+    await assert.rejects(() => session.setStrictness("Soft", "sha256:test"), /APP_CHANGED_UNVERIFIED/);
   } finally {
     await rm(root, {recursive: true, force: true});
   }

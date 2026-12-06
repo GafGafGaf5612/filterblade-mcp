@@ -796,10 +796,11 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         "Switch the working strictness level. A later fb_save_state persists it; fb_export_all restores the original level.",
       inputSchema: {
         level: z.string().min(1),
+        expectedRevision: z.string().min(1),
         idempotencyKey: z.string().min(1).max(200).optional(),
       },
     },
-    (args) => handle(() => session.setStrictness(args.level, args.idempotencyKey)),
+    (args) => handle(() => session.setStrictness(args.level, args.expectedRevision, args.idempotencyKey)),
   );
 
   server.registerTool(
