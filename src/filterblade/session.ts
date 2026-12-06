@@ -1,4 +1,4 @@
-import {copyFile, mkdir, readFile, rm, stat} from "node:fs/promises";
+import {copyFile, mkdir, readFile, rm, stat, writeFile} from "node:fs/promises";
 import path from "node:path";
 import {z} from "zod";
 import {assertInsideProject} from "../core/paths.js";
@@ -41,10 +41,12 @@ import type {FingerprintGate} from "./fingerprint.js";
 import {OperationJournal, isTerminalPhase, type OperationRecord} from "../state/operationJournal.js";
 import {EntryCatalog, entrySummarySchema} from "./entryCatalog.js";
 import {TierCatalog} from "./tierCatalog.js";
+import {parseCsv, toCsv} from "./csv.js";
 import type {
   AppearanceOptions,
   BtmDetails,
   BtmEditInput,
+  BtmEditOp,
   BtmEditResult,
   BtmLayerEditChange,
   BtmLayerEditInput,
@@ -64,6 +66,7 @@ import type {
   CustomRulesResult,
   EditResult,
   EditRulesInput,
+  EditStyle,
   EntryDetails,
   EntryKind,
   FilterBasesResult,
@@ -85,6 +88,7 @@ import type {
   ThemeListResult,
   TierListDetails,
   TierListEditInput,
+  TierListEditOp,
   TierListEditResult,
   TierListListResult,
   TierStructureChange,
@@ -155,6 +159,10 @@ const lintIssueSchema = z.object({
     "DUPLICATE_BASE_TYPE",
     "CONDITION_LIMIT",
     "CONDITION_LINE_LIMIT",
+    "LOW_CONTRAST",
+    "DUPLICATE_STYLE",
+    "TIER_LIST_DUPLICATE_BASE",
+    "BTM_MULTI_TIER",
     "LINE_TOO_LONG",
   ]),
   message: z.string(),
@@ -166,6 +174,20 @@ const lintIssueSchema = z.object({
   line: z.number().int().nonnegative().optional(),
   length: z.number().int().nonnegative().optional(),
   firstEntryId: z.union([z.string(), z.number()]).optional(),
+  contrast: z.number().optional(),
+  textColor: z.string().optional(),
+  backgroundColor: z.string().optional(),
+  count: z.number().int().nonnegative().optional(),
+  entryIds: z.array(z.union([z.string(), z.number()])).optional(),
+  baseType: z.string().optional(),
+  tierListIds: z.array(z.string()).optional(),
+  btmNames: z.array(z.string()).optional(),
+  conditions: z.array(z.object({
+    ident: z.string(),
+    kind: z.string(),
+    operator: z.unknown().optional(),
+    value: z.unknown().optional(),
+  })).optional(),
 });
 
 const lintResultSchema = z.object({
@@ -576,6 +598,10 @@ export type SessionOptions = {
 
 export class FilterBladeSession {
   private lastMutationBaseRevision: string | null = null;
+  private undoStack: string[] = [];
+  private redoStack: string[] = [];
+  private replayingHistory = false;
+  private historyLoaded = false;
   private readonly entries: EntryCatalog;
   private readonly tiers: TierCatalog;
   private readonly tiering: TieringEditor;
@@ -912,6 +938,224 @@ export class FilterBladeSession {
     return this.tiers.getBtm(btmName, includeAssignments);
   }
 
+  private csvTargetPath(inputPath: string | undefined, prefix: string): string {
+    const target = inputPath
+      ? assertInsideProject(this.store.root, inputPath)
+      : path.join(this.store.root, "filters", `${prefix}-${Date.now()}.csv`);
+    if (path.extname(target).toLowerCase() !== ".csv") {
+      throw new Error("CSV_TARGET_INVALID: expected .csv");
+    }
+    return target;
+  }
+
+  async exportTierListCsv(input: {tierListId: string | number; path?: string}): Promise<{
+    path: string;
+    tierListId: string;
+    entryCount: number;
+    bytes: number;
+    revision: string;
+  }> {
+    const details = await this.getTierList(input.tierListId);
+    const assignments = new Map<string, {tier: string; locked: boolean; entryId: string; name: string}>();
+    for (const entry of details.entries) {
+      for (const baseType of entry.baseTypes) {
+        assignments.set(baseType, {
+          tier: entry.tier,
+          locked: entry.lockedBaseTypes.includes(baseType),
+          entryId: entry.entryId,
+          name: entry.name,
+        });
+      }
+    }
+    const rows: string[][] = [["baseType", "tier", "locked", "entryId", "ruleName"]];
+    for (const [baseType, value] of [...assignments].sort((left, right) => left[0].localeCompare(right[0]))) {
+      rows.push([baseType, value.tier, String(value.locked), value.entryId, value.name]);
+    }
+    const target = this.csvTargetPath(input.path, `tier-list-${String(input.tierListId)}`);
+    await writeFile(target, toCsv(rows), "utf8");
+    const info = await stat(target);
+    return {
+      path: target,
+      tierListId: String(input.tierListId),
+      entryCount: assignments.size,
+      bytes: info.size,
+      revision: details.revision,
+    };
+  }
+
+  async importTierListCsv(input: {
+    tierListId: string | number;
+    path: string;
+    expectedRevision: string;
+    dryRun?: boolean;
+    idempotencyKey?: string;
+  }): Promise<TierListEditResult & {path: string; rows: number; ops: number}> {
+    const source = assertInsideProject(this.store.root, input.path);
+    const details = await this.getTierList(input.tierListId);
+    const current = new Map<string, {tier: string; locked: boolean}>();
+    for (const entry of details.entries) {
+      for (const baseType of entry.baseTypes) {
+        current.set(baseType, {tier: entry.tier, locked: entry.lockedBaseTypes.includes(baseType)});
+      }
+    }
+    const rows = parseCsv(await readFile(source, "utf8"));
+    if (rows.length === 0) throw new Error("CSV_EMPTY");
+    const firstRow = rows[0];
+    if (!firstRow) throw new Error("CSV_EMPTY");
+    const header = firstRow.map((value) => value.trim().toLowerCase());
+    const baseIndex = header.indexOf("basetype");
+    const tierIndex = header.indexOf("tier");
+    const lockedIndex = header.indexOf("locked");
+    if (baseIndex < 0 || tierIndex < 0) {
+      throw new Error("CSV_HEADER_INVALID: expected baseType,tier");
+    }
+    const addByTier = new Map<string, string[]>();
+    const moveByTier = new Map<string, string[]>();
+    const lockGroups = new Map<string, string[]>();
+    for (let index = 1; index < rows.length; index++) {
+      const row = rows[index];
+      if (!row) continue;
+      const baseType = String(row[baseIndex] ?? "").trim();
+      const tier = String(row[tierIndex] ?? "").trim();
+      if (baseType.length === 0 || tier.length === 0) {
+        throw new Error(`CSV_ROW_INVALID: row ${index + 1}`);
+      }
+      const existing = current.get(baseType);
+      if (existing == null) {
+        if (!addByTier.has(tier)) addByTier.set(tier, []);
+        addByTier.get(tier)?.push(baseType);
+      } else if (existing.tier !== tier) {
+        if (!moveByTier.has(tier)) moveByTier.set(tier, []);
+        moveByTier.get(tier)?.push(baseType);
+      }
+      if (lockedIndex >= 0) {
+        const lockedText = String(row[lockedIndex] ?? "").trim().toLowerCase();
+        const locked = lockedText === "true" || lockedText === "1" || lockedText === "yes";
+        if (existing != null && existing.locked !== locked) {
+          const key = locked ? "true" : "false";
+          if (!lockGroups.has(key)) lockGroups.set(key, []);
+          lockGroups.get(key)?.push(baseType);
+        }
+      }
+    }
+    const ops: TierListEditOp[] = [];
+    for (const [tier, items] of addByTier) ops.push({op: "add", items, targetTier: tier});
+    for (const [tier, items] of moveByTier) ops.push({op: "move", items, targetTier: tier});
+    for (const [locked, items] of lockGroups) ops.push({op: "lock", items, locked: locked === "true"});
+    if (ops.length === 0) throw new Error("NO_CHANGES");
+    const result = await this.editTierList({
+      expectedRevision: input.expectedRevision,
+      tierListId: input.tierListId,
+      ops,
+      ...(input.dryRun == null ? {} : {dryRun: input.dryRun}),
+      ...(input.idempotencyKey == null ? {} : {idempotencyKey: input.idempotencyKey}),
+    });
+    return {...result, path: input.path, rows: rows.length - 1, ops: ops.length};
+  }
+
+  async exportBtmCsv(input: {btmName: string; path?: string}): Promise<{
+    path: string;
+    btmName: string;
+    entryCount: number;
+    bytes: number;
+    revision: string;
+  }> {
+    const details = await this.getBtm(input.btmName, true);
+    const changeByBase = new Map(details.changes.map((change) => [change.baseType, change]));
+    const rows: string[][] = [["baseType", "tier", "mode", "locked"]];
+    const assignments = details.assignments ?? [];
+    if (assignments.length > 0) {
+      for (const assignment of [...assignments].sort((left, right) => left.baseType.localeCompare(right.baseType))) {
+        const change = changeByBase.get(assignment.baseType);
+        rows.push([
+          assignment.baseType,
+          String(assignment.tier),
+          String(change ? change.mode : 0),
+          String(assignment.locked),
+        ]);
+      }
+    } else {
+      for (const tier of details.tiers) {
+        for (const baseType of tier.baseTypes) {
+          const change = changeByBase.get(baseType);
+          rows.push([
+            baseType,
+            String(tier.tier),
+            String(change ? change.mode : 0),
+            String(details.lockedBaseTypes.includes(baseType)),
+          ]);
+        }
+      }
+    }
+    const target = this.csvTargetPath(input.path, `btm-${input.btmName}`);
+    await writeFile(target, toCsv(rows), "utf8");
+    const info = await stat(target);
+    return {
+      path: target,
+      btmName: input.btmName,
+      entryCount: rows.length - 1,
+      bytes: info.size,
+      revision: details.revision,
+    };
+  }
+
+  async importBtmCsv(input: {
+    btmName: string;
+    path: string;
+    expectedRevision: string;
+    dryRun?: boolean;
+    idempotencyKey?: string;
+  }): Promise<BtmEditResult & {path: string; rows: number; ops: number}> {
+    const source = assertInsideProject(this.store.root, input.path);
+    const details = await this.getBtm(input.btmName, true);
+    const current = new Map<string, {tier: number; mode: number}>();
+    for (const assignment of details.assignments ?? []) {
+      current.set(assignment.baseType, {tier: assignment.tier, mode: 0});
+    }
+    for (const change of details.changes) {
+      const existing = current.get(change.baseType);
+      if (existing) existing.mode = change.mode;
+    }
+    const rows = parseCsv(await readFile(source, "utf8"));
+    if (rows.length === 0) throw new Error("CSV_EMPTY");
+    const firstRow = rows[0];
+    if (!firstRow) throw new Error("CSV_EMPTY");
+    const header = firstRow.map((value) => value.trim().toLowerCase());
+    const baseIndex = header.indexOf("basetype");
+    const tierIndex = header.indexOf("tier");
+    const modeIndex = header.indexOf("mode");
+    if (baseIndex < 0 || tierIndex < 0) {
+      throw new Error("CSV_HEADER_INVALID: expected baseType,tier");
+    }
+    const ops: BtmEditOp[] = [];
+    for (let index = 1; index < rows.length; index++) {
+      const row = rows[index];
+      if (!row) continue;
+      const baseType = String(row[baseIndex] ?? "").trim();
+      const tierNumber = Number(String(row[tierIndex] ?? "").trim());
+      if (baseType.length === 0 || !Number.isInteger(tierNumber)) {
+        throw new Error(`CSV_ROW_INVALID: row ${index + 1}`);
+      }
+      const modeNumber = modeIndex >= 0 ? Number(String(row[modeIndex] ?? "0").trim()) : 0;
+      const mode = modeNumber === 2 ? 2 : 0;
+      const existing = current.get(baseType);
+      if (existing == null) {
+        ops.push({op: "add", baseType, tier: tierNumber, mode});
+      } else if (existing.tier !== tierNumber || existing.mode !== mode) {
+        ops.push({op: "set", baseType, tier: tierNumber, mode});
+      }
+    }
+    if (ops.length === 0) throw new Error("NO_CHANGES");
+    const result = await this.editBtm({
+      expectedRevision: input.expectedRevision,
+      btmName: input.btmName,
+      ops,
+      ...(input.dryRun == null ? {} : {dryRun: input.dryRun}),
+      ...(input.idempotencyKey == null ? {} : {idempotencyKey: input.idempotencyKey}),
+    });
+    return {...result, path: input.path, rows: rows.length - 1, ops: ops.length};
+  }
+
   async getState(): Promise<unknown> {
     const result = await this.bridge.call<unknown>("getState");
     return unwrap(result);
@@ -948,6 +1192,100 @@ export class FilterBladeSession {
     this.lastMutationBaseRevision = revision;
     // Persist the base so fb_diff still works after a server restart.
     await this.store.writeDiffBase(revision).catch(() => undefined);
+    if (this.replayingHistory) return;
+    await this.loadHistory();
+    if (this.undoStack[this.undoStack.length - 1] !== revision) {
+      this.undoStack.push(revision);
+      if (this.undoStack.length > 100) this.undoStack.splice(0, this.undoStack.length - 100);
+    }
+    this.redoStack = [];
+    await this.saveHistory();
+  }
+
+  private historyPath(): string {
+    return path.join(this.store.root, "state", "undo-state.json");
+  }
+
+  private async loadHistory(): Promise<void> {
+    if (this.historyLoaded) return;
+    this.historyLoaded = true;
+    try {
+      const raw = JSON.parse(await readFile(this.historyPath(), "utf8")) as {
+        undo?: unknown;
+        redo?: unknown;
+      };
+      if (Array.isArray(raw.undo)) this.undoStack = raw.undo.filter((item): item is string => typeof item === "string").slice(-100);
+      if (Array.isArray(raw.redo)) this.redoStack = raw.redo.filter((item): item is string => typeof item === "string").slice(-100);
+    } catch (error) {
+      // Missing or corrupt history is not fatal.
+    }
+  }
+
+  private async saveHistory(): Promise<void> {
+    try {
+      const target = this.historyPath();
+      await mkdir(path.dirname(target), {recursive: true});
+      await writeFile(target, JSON.stringify({undo: this.undoStack.slice(-100), redo: this.redoStack.slice(-100)}, null, 2), "utf8");
+    } catch (error) {
+      // History is a convenience; never fail a mutation because it cannot be saved.
+    }
+  }
+
+  private async snapshotForRevision(revision: string): Promise<SnapshotMeta | null> {
+    const snapshots = await this.store.listSnapshots(200);
+    return snapshots.find((snapshot) => snapshot.revision === revision) ?? null;
+  }
+
+  async undo(expectedRevision: string): Promise<RevertResult> {
+    if (!expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    await this.loadHistory();
+    while (this.undoStack.length > 0) {
+      const revision = this.undoStack.pop() as string;
+      const snapshot = await this.snapshotForRevision(revision);
+      if (!snapshot) continue;
+      const currentRevision = revisionOf(await this.getState());
+      try {
+        this.replayingHistory = true;
+        const result = await this.revert(snapshot.id, expectedRevision);
+        this.redoStack.push(currentRevision);
+        if (this.redoStack.length > 100) this.redoStack.splice(0, this.redoStack.length - 100);
+        await this.saveHistory();
+        return result;
+      } catch (error) {
+        this.undoStack.push(revision);
+        await this.saveHistory();
+        throw error;
+      } finally {
+        this.replayingHistory = false;
+      }
+    }
+    throw new Error("NOTHING_TO_UNDO");
+  }
+
+  async redo(expectedRevision: string): Promise<RevertResult> {
+    if (!expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    await this.loadHistory();
+    while (this.redoStack.length > 0) {
+      const revision = this.redoStack.pop() as string;
+      const snapshot = await this.snapshotForRevision(revision);
+      if (!snapshot) continue;
+      const currentRevision = revisionOf(await this.getState());
+      try {
+        this.replayingHistory = true;
+        const result = await this.revert(snapshot.id, expectedRevision);
+        this.undoStack.push(currentRevision);
+        if (this.undoStack.length > 100) this.undoStack.splice(0, this.undoStack.length - 100);
+        await this.saveHistory();
+        return result;
+      } catch (error) {
+        this.redoStack.push(revision);
+        await this.saveHistory();
+        throw error;
+      } finally {
+        this.replayingHistory = false;
+      }
+    }
+    throw new Error("NOTHING_TO_REDO");
   }
 
   private async runPageOperation<T>(
@@ -1261,6 +1599,75 @@ export class FilterBladeSession {
     return {...result, matched: targets.length, targets: sorted};
   }
 
+  async filterStats(): Promise<{
+    revision: string;
+    entryCount: number;
+    ruleCount: number;
+    kinds: Record<string, number>;
+    dataTypes: Record<string, number>;
+    sections: Record<string, number>;
+    visibility: {
+      visible: number;
+      hidden: number;
+      inactive: number;
+      frozen: number;
+      disableDropSound: number;
+    };
+    styles: {
+      textColors: Record<string, number>;
+      borderColors: Record<string, number>;
+      backgroundColors: Record<string, number>;
+      fontSizes: Record<string, number>;
+      styleCombos: Record<string, number>;
+    };
+    actions: {
+      sounds: Record<string, number>;
+      effects: Record<string, number>;
+      minimaps: Record<string, number>;
+    };
+    uniqueBaseTypes: number;
+    compiled: {bytes: number; lines: number};
+    changeCount: number;
+    tierListCount: number;
+  }> {
+    const raw = await this.bridge.call<
+      | {
+          revision: string;
+          entryCount: number;
+          ruleCount: number;
+          kinds: Record<string, number>;
+          dataTypes: Record<string, number>;
+          sections: Record<string, number>;
+          visibility: {
+            visible: number;
+            hidden: number;
+            inactive: number;
+            frozen: number;
+            disableDropSound: number;
+          };
+          styles: {
+            textColors: Record<string, number>;
+            borderColors: Record<string, number>;
+            backgroundColors: Record<string, number>;
+            fontSizes: Record<string, number>;
+            styleCombos: Record<string, number>;
+          };
+          actions: {
+            sounds: Record<string, number>;
+            effects: Record<string, number>;
+            minimaps: Record<string, number>;
+          };
+          uniqueBaseTypes: number;
+          compiled: {bytes: number; lines: number};
+          changeCount: number;
+          tierListCount: number;
+        }
+      | BridgeError
+    >("filterStats", [], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
   async lintFilter(options: {
     maxLineLength?: number;
     maxIssues?: number;
@@ -1279,6 +1686,322 @@ export class FilterBladeSession {
     const raw = await this.bridge.call<ThemeListResult | BridgeError>("listThemes", []);
     if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
     return themeListSchema.parse(raw);
+  }
+
+  private async themeCall<T>(
+    tool: string,
+    input: {expectedRevision: string; idempotencyKey?: string},
+    call: (opId: string) => Promise<{data: T} | BridgeError>,
+  ): Promise<T & {revision: string}> {
+    if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    return this.runPageOperation({
+      tool,
+      requestHash: revisionOf(input),
+      expectedRevision: input.expectedRevision,
+      ...(input.idempotencyKey == null ? {} : {idempotencyKey: input.idempotencyKey}),
+    }, async (hooks) => {
+      await this.ensureRevision(input.expectedRevision, tool);
+      const current = await this.getState();
+      const pre = await this.store.saveSnapshot(current, {
+        label: `pre-${tool}`,
+        tool,
+        parentRevision: input.expectedRevision,
+      });
+      await this.rememberMutationBase(pre.revision);
+      await hooks.markSent();
+      const raw = await call(hooks.opId);
+      const wrapped = await this.unwrapMutation<{data: T}>(raw, tool, input.expectedRevision, [
+        "STATE_CHANGED",
+        "THEME_NOT_FOUND",
+        "THEME_EXISTS",
+        "THEME_NAME_INVALID",
+        "THEME_IN_USE",
+        "THEME_NOT_CUSTOM",
+        "THEME_STYLE_REQUIRED",
+        "CONFIRM_REQUIRED",
+        "NO_CHANGES",
+        "PRESET_ID_REQUIRED",
+        "PRESET_ALREADY_ACTIVE",
+        "PRESET_NOT_ACTIVE",
+        "PRESET_APPLY_FAILED",
+        "PRESET_REMOVE_FAILED",
+        "PRESET_UI_UNAVAILABLE",
+        "PRESET_LIST_FAILED",
+        "PRESET_SCOPE_INVALID",
+        "OPTION_TEXT_REQUIRED",
+        "OPTION_FILE_TOO_LARGE",
+        "OPTION_TEXT_INVALID",
+        "OPTION_IMPORT_FAILED",
+        "OPTION_FILE_UNAVAILABLE",
+        "OPTION_TARGET_INVALID",
+      ]);
+      const data = wrapped.data;
+      const post = await this.getState();
+      const result = {...data, revision: revisionOf(post)} as T & {revision: string};
+      await hooks.checkpoint(result, result.revision);
+      await this.store.writeCurrent(post);
+      return result;
+    });
+  }
+
+  async listCustomSounds(): Promise<{sounds: Array<{name: string; hasData: boolean; dataType: string | null}>}> {
+    const raw = await this.bridge.call<
+      {sounds: Array<{name: string; hasData: boolean; dataType: string | null}>} | BridgeError
+    >("listCustomSounds", []);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async uploadCustomSound(input: {name: string; base64: string; mime?: string}): Promise<{
+    name: string;
+    bytes: number;
+    sounds: Array<{name: string; hasData: boolean}>;
+  }> {
+    if (!input.name || input.name.indexOf(".") < 0) throw new Error("SOUND_NAME_INVALID");
+    if (!input.base64) throw new Error("SOUND_DATA_REQUIRED");
+    const raw = await this.bridge.call<
+      | {name: string; bytes: number; sounds: Array<{name: string; hasData: boolean}>}
+      | BridgeError
+    >("uploadCustomSound", [input.name, input.base64, input.mime ?? null], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async removeCustomSound(name: string): Promise<{
+    removed: boolean;
+    sounds: Array<{name: string; hasData: boolean}>;
+  }> {
+    if (!name) throw new Error("SOUND_NAME_REQUIRED");
+    const raw = await this.bridge.call<
+      {removed: boolean; sounds: Array<{name: string; hasData: boolean}>} | BridgeError
+    >("removeCustomSound", [name], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async exportCustomSounds(input: {path?: string} = {}): Promise<{
+    directory: string;
+    files: Array<{path: string; name: string; bytes: number}>;
+    errors: Array<{name: string; error: string}>;
+  }> {
+    const raw = await this.bridge.call<
+      | {files: Array<{name: string; base64?: string; bytes?: number; error?: string}>}
+      | BridgeError
+    >("exportCustomSounds", [], 120_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    const directory = input.path
+      ? assertInsideProject(this.store.root, input.path)
+      : path.join(this.store.root, "filters", "sounds");
+    await mkdir(directory, {recursive: true});
+    const files: Array<{path: string; name: string; bytes: number}> = [];
+    const errors: Array<{name: string; error: string}> = [];
+    for (const file of raw.files) {
+      if (file.error || !file.base64) {
+        errors.push({name: file.name, error: file.error ?? "no data"});
+        continue;
+      }
+      const safeName = path.basename(file.name).replace(/[^a-z0-9_. -]+/gi, "_");
+      if (safeName.length === 0) {
+        errors.push({name: file.name, error: "invalid name"});
+        continue;
+      }
+      const target = path.join(directory, safeName);
+      const buffer = Buffer.from(file.base64, "base64");
+      await writeFile(target, buffer);
+      files.push({path: target, name: safeName, bytes: buffer.length});
+    }
+    return {directory, files, errors};
+  }
+
+  async listPresets(input: {scope?: string; query?: string; limit?: number} = {}): Promise<{
+    revision: string;
+    scope: string;
+    presets: Array<Record<string, unknown>>;
+  }> {
+    const raw = await this.bridge.call<
+      {revision: string; scope: string; presets: Array<Record<string, unknown>>} | BridgeError
+    >("listPresets", [input], 120_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async listPublicFilters(input: {query?: string; limit?: number} = {}): Promise<{
+    revision: string;
+    filters: Array<Record<string, unknown>>;
+  }> {
+    const raw = await this.bridge.call<
+      {revision: string; filters: Array<Record<string, unknown>>} | BridgeError
+    >("listPublicFilters", [input], 120_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async loadPublicFilter(input: {
+    saveStateName: string;
+    expectedRevision: string;
+    idempotencyKey?: string;
+  }): Promise<{saveStateName: string; revision: string; changeCount: number}> {
+    if (!input.saveStateName) throw new Error("SAVE_STATE_NAME_REQUIRED");
+    if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    return this.runPageOperation({
+      tool: "fb_load_public_filter",
+      requestHash: revisionOf(input),
+      expectedRevision: input.expectedRevision,
+      ...(input.idempotencyKey == null ? {} : {idempotencyKey: input.idempotencyKey}),
+    }, async (hooks) => {
+      await this.ensureRevision(input.expectedRevision, "fb_load_public_filter");
+      const current = await this.getState();
+      const pre = await this.store.saveSnapshot(current, {
+        label: "pre-load-public",
+        tool: "fb_load_public_filter",
+        parentRevision: input.expectedRevision,
+      });
+      await this.rememberMutationBase(pre.revision);
+      await hooks.markSent();
+      const raw = await this.bridge.call<
+        {revision: string; changeCount: number; saveState: unknown} | BridgeError
+      >("loadPublicFilter", [input.saveStateName, input.expectedRevision, hooks.opId], 180_000);
+      const loaded = await this.unwrapMutation<{revision: string; changeCount: number; saveState: unknown}>(
+        raw,
+        "fb_load_public_filter",
+        input.expectedRevision,
+        ["STATE_CHANGED", "MY_FILTERS_NOT_FOUND"],
+      );
+      const post = isSaveState(loaded.saveState) ? loaded.saveState : await this.getState();
+      const result = {
+        saveStateName: input.saveStateName,
+        revision: revisionOf(post),
+        changeCount: loaded.changeCount,
+      };
+      await hooks.checkpoint(result, result.revision);
+      await this.store.writeCurrent(post);
+      return result;
+    });
+  }
+
+  async applyPreset(input: {
+    presetId: string;
+    expectedRevision: string;
+    idempotencyKey?: string;
+  }): Promise<{
+    beforeRevision: string;
+    presetId: string;
+    activePresets: string[];
+    revision: string;
+  }> {
+    if (!input.presetId) throw new Error("PRESET_ID_REQUIRED");
+    return this.themeCall("fb_apply_preset", input, (opId) =>
+      this.bridge.call<{
+        data: {beforeRevision: string; presetId: string; activePresets: string[]};
+      } | BridgeError>("applyPreset", [input.presetId, input.expectedRevision, opId], 180_000),
+    );
+  }
+
+  async removePreset(input: {
+    presetId: string;
+    expectedRevision: string;
+    idempotencyKey?: string;
+  }): Promise<{
+    beforeRevision: string;
+    presetId: string;
+    activePresets: string[];
+    revision: string;
+  }> {
+    if (!input.presetId) throw new Error("PRESET_ID_REQUIRED");
+    return this.themeCall("fb_remove_preset", input, (opId) =>
+      this.bridge.call<{
+        data: {beforeRevision: string; presetId: string; activePresets: string[]};
+      } | BridgeError>("removePreset", [input.presetId, input.expectedRevision, opId], 180_000),
+    );
+  }
+
+  async listCustomThemes(): Promise<{
+    revision: string;
+    themes: Array<Record<string, unknown>>;
+  }> {
+    const raw = await this.bridge.call<
+      {revision: string; themes: Array<Record<string, unknown>>} | BridgeError
+    >("listCustomThemes", []);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async getTheme(styleId: string): Promise<{
+    revision: string;
+    theme: Record<string, unknown>;
+  }> {
+    if (!styleId) throw new Error("THEME_ID_REQUIRED");
+    const raw = await this.bridge.call<
+      {revision: string; theme: Record<string, unknown>} | BridgeError
+    >("getTheme", [styleId]);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async createTheme(input: {
+    name: string;
+    expectedRevision: string;
+    idempotencyKey?: string;
+  }): Promise<{beforeRevision: string; theme: Record<string, unknown>; revision: string}> {
+    if (!input.name) throw new Error("THEME_NAME_REQUIRED");
+    return this.themeCall("fb_create_theme", input, (opId) =>
+      this.bridge.call<{data: {beforeRevision: string; theme: Record<string, unknown>}} | BridgeError>(
+        "createTheme",
+        [input.name, opId],
+        120_000,
+      ),
+    );
+  }
+
+  async editTheme(input: {
+    styleId: string;
+    style: Record<string, unknown>;
+    expectedRevision: string;
+    idempotencyKey?: string;
+  }): Promise<{beforeRevision: string; theme: Record<string, unknown>; revision: string}> {
+    if (!input.styleId) throw new Error("THEME_ID_REQUIRED");
+    if (input.style == null || Object.keys(input.style).length === 0) throw new Error("THEME_STYLE_REQUIRED");
+    return this.themeCall("fb_edit_theme", input, (opId) =>
+      this.bridge.call<{data: {beforeRevision: string; theme: Record<string, unknown>}} | BridgeError>(
+        "editTheme",
+        [input.styleId, input.style, opId],
+        120_000,
+      ),
+    );
+  }
+
+  async deleteTheme(input: {
+    styleId: string;
+    confirm: string;
+    expectedRevision: string;
+    idempotencyKey?: string;
+  }): Promise<{beforeRevision: string; styleId: string; revision: string}> {
+    if (!input.styleId) throw new Error("THEME_ID_REQUIRED");
+    if (input.confirm !== "DELETE") throw new Error("CONFIRM_REQUIRED: expected DELETE");
+    return this.themeCall("fb_delete_theme", input, (opId) =>
+      this.bridge.call<{data: {beforeRevision: string; styleId: string}} | BridgeError>(
+        "deleteTheme",
+        [input.styleId, input.confirm, opId],
+        120_000,
+      ),
+    );
+  }
+
+  async renameTheme(input: {
+    styleId: string;
+    name: string;
+    expectedRevision: string;
+    idempotencyKey?: string;
+  }): Promise<{beforeRevision: string; theme: Record<string, unknown>; revision: string}> {
+    if (!input.styleId) throw new Error("THEME_ID_REQUIRED");
+    if (!input.name) throw new Error("THEME_NAME_REQUIRED");
+    return this.themeCall("fb_rename_theme", input, (opId) =>
+      this.bridge.call<{data: {beforeRevision: string; theme: Record<string, unknown>}} | BridgeError>(
+        "renameTheme",
+        [input.styleId, input.name, opId],
+        120_000,
+      ),
+    );
   }
 
   async setTheme(input: SetThemeInput): Promise<SetThemeResult> {
@@ -1321,6 +2044,30 @@ export class FilterBladeSession {
       await hooks.checkpoint(result, result.revision);
       return result;
     });
+  }
+
+  async explainItem(input: {itemText: string; areaLevel?: number}): Promise<{
+    revision: string;
+    areaLevel: number;
+    item: Record<string, unknown>;
+    matched: Record<string, unknown> | null;
+    continueMatches: Array<Record<string, unknown>>;
+  }> {
+    if (!input.itemText || input.itemText.trim().length === 0) throw new Error("ITEM_TEXT_REQUIRED");
+    const raw = await this.bridge.call<
+      | {
+          data: {
+            revision: string;
+            areaLevel: number;
+            item: Record<string, unknown>;
+            matched: Record<string, unknown> | null;
+            continueMatches: Array<Record<string, unknown>>;
+          };
+        }
+      | BridgeError
+    >("explainItem", [input], 120_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw.data;
   }
 
   async simulate(input: SimulateInput = {}): Promise<SimulateResult> {
@@ -2104,6 +2851,51 @@ export class FilterBladeSession {
     return result;
   }
 
+  async exportOptionFile(input: {path?: string} = {}): Promise<{
+    path: string;
+    bytes: number;
+    lineCount: number;
+  }> {
+    const raw = await this.bridge.call<{fileName: string; text: string} | BridgeError>(
+      "exportOptionFile",
+      [],
+      60_000,
+    );
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    const target = input.path
+      ? assertInsideProject(this.store.root, input.path)
+      : path.join(this.store.root, "filters", `option-${Date.now()}.options`);
+    if (path.extname(target).toLowerCase() !== ".options") {
+      throw new Error("OPTION_TARGET_INVALID: expected .options");
+    }
+    await writeFile(target, raw.text, "utf8");
+    const info = await stat(target);
+    return {path: target, bytes: info.size, lineCount: raw.text.split(/\r?\n/).length};
+  }
+
+  async importOptionFile(input: {
+    path: string;
+    expectedRevision: string;
+    confirm: string;
+    idempotencyKey?: string;
+  }): Promise<{beforeRevision: string; revision: string; lineCount: number}> {
+    if (input.confirm !== "IMPORT") throw new Error("CONFIRM_REQUIRED: expected IMPORT");
+    if (!input.path) throw new Error("OPTION_PATH_REQUIRED");
+    if (!/\.options$/i.test(input.path)) throw new Error("OPTION_FILE_TYPE_REQUIRED: .options");
+    const source = assertInsideProject(this.store.root, input.path);
+    const info = await stat(source);
+    if (!info.isFile()) throw new Error("OPTION_PATH_NOT_FILE");
+    if (info.size > 5_000_000) throw new Error(`OPTION_FILE_TOO_LARGE: ${info.size} > 5000000`);
+    const text = await readFile(source, "utf8");
+    return this.themeCall("fb_import_option_file", input, (opId) =>
+      this.bridge.call<{data: {beforeRevision: string; lineCount: number}} | BridgeError>(
+        "importOptionFile",
+        [text, input.expectedRevision, opId],
+        180_000,
+      ),
+    );
+  }
+
   async importFilter(input: {
     path: string;
     expectedRevision: string;
@@ -2183,6 +2975,73 @@ export class FilterBladeSession {
 
   async listSnapshots(limit?: number): Promise<SnapshotMeta[]> {
     return this.store.listSnapshots(limit);
+  }
+
+  async pruneSnapshots(input: {keep: number; dryRun?: boolean}): Promise<{
+    kept: number;
+    removed: number;
+    protectedCount: number;
+    removedIds: string[];
+    dryRun: boolean;
+  }> {
+    const keep = Math.max(1, Math.min(Math.trunc(input.keep), 200));
+    const snapshots = await this.store.listSnapshots(200);
+    const open = await this.operations.listOpen();
+    const protectedIds = new Set<string>();
+    for (const record of open) {
+      if (record.preSnapshotId) protectedIds.add(record.preSnapshotId.replace(/^sha256:/, ""));
+    }
+    const candidates = snapshots.slice(keep).filter((snapshot) => !protectedIds.has(snapshot.id));
+    if (!input.dryRun) {
+      for (const snapshot of candidates) {
+        await this.store.deleteSnapshot(snapshot.id);
+      }
+    }
+    return {
+      kept: Math.min(keep, snapshots.length),
+      removed: candidates.length,
+      protectedCount: protectedIds.size,
+      removedIds: candidates.map((snapshot) => snapshot.id),
+      dryRun: !!input.dryRun,
+    };
+  }
+
+  async tagSnapshot(snapshotId: string, label: string): Promise<SnapshotMeta> {
+    if (!snapshotId) throw new Error("SNAPSHOT_ID_REQUIRED");
+    if (!label || label.trim().length === 0) throw new Error("SNAPSHOT_LABEL_REQUIRED");
+    return this.store.tagSnapshot(snapshotId, label.trim());
+  }
+
+  async restoreLatest(expectedRevision: string): Promise<RevertResult> {
+    if (!expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    const [latest] = await this.store.listSnapshots(1);
+    if (!latest) throw new Error("SNAPSHOT_NOT_FOUND");
+    return this.revert(latest.id, expectedRevision);
+  }
+
+  async exportSnapshot(input: {snapshotId: string; path?: string}): Promise<{
+    path: string;
+    snapshotId: string;
+    revision: string;
+    bytes: number;
+  }> {
+    if (!input.snapshotId) throw new Error("SNAPSHOT_ID_REQUIRED");
+    const snapshot = await this.store.readSnapshot(input.snapshotId);
+    const safeId = input.snapshotId.replace(/^sha256:/, "").replace(/[^a-z0-9]+/gi, "_");
+    const targetPath = input.path
+      ? assertInsideProject(this.store.root, input.path)
+      : path.join(this.store.root, "filters", `snapshot-${safeId}-${Date.now()}.filterBladeSaveFile`);
+    if (path.extname(targetPath).toLowerCase() !== ".filterbladesavefile") {
+      throw new Error("STATE_TARGET_INVALID: expected .filterBladeSaveFile");
+    }
+    await writeSaveStateFile(targetPath, snapshot);
+    const info = await stat(targetPath);
+    return {
+      path: targetPath,
+      snapshotId: input.snapshotId,
+      revision: revisionOf(snapshot),
+      bytes: info.size,
+    };
   }
 
   async diff(input: {fromSnapshotId?: string} = {}): Promise<{
@@ -2755,6 +3614,63 @@ export class FilterBladeSession {
   async myFiltersList(): Promise<MyFilterSummary[]> {
     const result = myFiltersListSchema.parse(unwrap<{filters: MyFilterSummary[]}>(await this.bridge.call("myFiltersList")));
     return result.filters;
+  }
+
+  private async myFiltersGetState(saveStateName: string): Promise<unknown> {
+    if (!saveStateName) throw new Error("SAVE_STATE_NAME_REQUIRED");
+    const found = unwrap<{saveState: unknown}>(
+      await this.bridge.call("myFiltersGet", [saveStateName], 60_000),
+    );
+    if (!isSaveState(found.saveState)) throw new Error("STATE_INVALID: cloud entry has no saveStateContent");
+    return found.saveState;
+  }
+
+  async diffCloud(saveStateName: string): Promise<{
+    saveStateName: string;
+    cloudRevision: string;
+    liveRevision: string;
+    changes: ChangeDiff[];
+    textDiff: string;
+  }> {
+    const cloud = await this.myFiltersGetState(saveStateName);
+    const live = await this.getState();
+    const changes = diffSaveStates(cloud, live);
+    return {
+      saveStateName,
+      cloudRevision: revisionOf(cloud),
+      liveRevision: revisionOf(live),
+      changes,
+      textDiff: textDiffOfChanges(changes),
+    };
+  }
+
+  async myFiltersExport(input: {saveStateName: string; path?: string}): Promise<{
+    path: string;
+    saveStateName: string;
+    displayName: string;
+    iterationCount: number;
+    revision: string;
+    bytes: number;
+  }> {
+    const cloud = await this.myFiltersGetState(input.saveStateName);
+    const state = cloud as Record<string, unknown>;
+    const safeName = input.saveStateName.replace(/[^a-z0-9_-]+/gi, "_");
+    const targetPath = input.path
+      ? assertInsideProject(this.store.root, input.path)
+      : path.join(this.store.root, "filters", `cloud-${safeName}-${Date.now()}.filterBladeSaveFile`);
+    if (path.extname(targetPath).toLowerCase() !== ".filterbladesavefile") {
+      throw new Error("STATE_TARGET_INVALID: expected .filterBladeSaveFile");
+    }
+    await writeSaveStateFile(targetPath, cloud);
+    const info = await stat(targetPath);
+    return {
+      path: targetPath,
+      saveStateName: input.saveStateName,
+      displayName: String(state.display_name ?? input.saveStateName),
+      iterationCount: Number(state.iteration_count) || 0,
+      revision: revisionOf(cloud),
+      bytes: info.size,
+    };
   }
 
   private myFiltersLoadSpec(

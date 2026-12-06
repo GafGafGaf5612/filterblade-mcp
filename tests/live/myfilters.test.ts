@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {access} from "node:fs/promises";
+import {access, rm} from "node:fs/promises";
 import {CdpConnection, selectFilterBladeTarget, waitForAppPage} from "../../src/browser/cdp.js";
 import {Bridge} from "../../src/filterblade/bridge.js";
 import {FilterBladeSession} from "../../src/filterblade/session.js";
@@ -48,6 +48,18 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
 
       const list = await session.myFiltersList();
       assert.ok(list.some((filter) => filter.saveStateName === created?.saveStateName));
+
+      const cloudDiff = await session.diffCloud(created.saveStateName);
+      assert.match(cloudDiff.cloudRevision, /^sha256:/);
+      assert.match(cloudDiff.liveRevision, /^sha256:/);
+      assert.ok(Array.isArray(cloudDiff.changes));
+
+      const cloudExport = await session.myFiltersExport({
+        saveStateName: created.saveStateName,
+        path: "state/live-cloud-export.filterBladeSaveFile",
+      });
+      assert.ok(cloudExport.bytes > 0);
+      await access(cloudExport.path);
 
       const sharingBefore = await session.myFiltersSharing(created.saveStateName);
       assert.equal(sharingBefore.isPublic, false);
@@ -127,5 +139,6 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
     }
   } finally {
     cdp.close();
+    await rm("state/live-cloud-export.filterBladeSaveFile", {force: true});
   }
 });

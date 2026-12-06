@@ -57,6 +57,15 @@ test("live entry read model", {skip: !live}, async (t) => {
       assert.equal(lint.ok, lint.summary.error === 0);
     });
 
+    await t.test("reports filter statistics", async () => {
+      const stats = await session.filterStats();
+      assert.match(stats.revision, /^sha256:/);
+      assert.ok(stats.entryCount > 0);
+      assert.ok(stats.ruleCount > 0);
+      assert.ok(stats.compiled.bytes > 0);
+      assert.ok(stats.uniqueBaseTypes > 0);
+    });
+
     await t.test("navigate switches screens and returns to customize", async () => {
       const overview = await session.navigate("overview");
       assert.equal(overview.screen, "overview");

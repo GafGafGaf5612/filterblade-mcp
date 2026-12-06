@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 94;
+export const BRIDGE_VERSION = 99;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -75,6 +75,31 @@ export const BRIDGE_SOURCE = String.raw`
       backgroundColor: color(entry.getDynamicValue("SetBackgroundColor")),
       fontSize: fontSize == null || fontSize === "" ? null : Number(fontSize)
     };
+  }
+
+  function parseRgbColor(value) {
+    if (typeof value !== "string") return null;
+    const match = value.match(/rgba?\(([^)]+)\)/i);
+    if (!match) return null;
+    const parts = match[1].split(",").map((part) => Number(part.trim()));
+    if (parts.length < 3 || parts.some((part) => !Number.isFinite(part))) return null;
+    return {r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1};
+  }
+
+  function relativeLuminance(c) {
+    const channel = (value) => {
+      const normalized = Math.max(0, Math.min(255, value)) / 255;
+      return normalized <= 0.03928 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b);
+  }
+
+  function contrastRatio(a, b) {
+    const first = relativeLuminance(a);
+    const second = relativeLuminance(b);
+    const lighter = Math.max(first, second);
+    const darker = Math.min(first, second);
+    return (lighter + 0.05) / (darker + 0.05);
   }
 
   function hasDelta(entry) {
@@ -345,6 +370,86 @@ export const BRIDGE_SOURCE = String.raw`
       return style && style.id ? String(style.id) : null;
     } catch (error) {
       return null;
+    }
+  }
+
+  function themeCollection(f) {
+    return f && f.filterData && f.filterData.filterEntryStyles
+      ? f.filterData.filterEntryStyles
+      : null;
+  }
+
+  function resolveTheme(f, styleId) {
+    const collection = themeCollection(f);
+    if (!collection) return null;
+    const raw = String(styleId == null ? "" : styleId).trim().toLowerCase();
+    if (raw.length === 0) return null;
+    if (collection.styleToDetails[raw]) return collection.styleToDetails[raw];
+    const prefixed = raw.startsWith(".custom_") ? raw : ".custom_" + raw;
+    return collection.styleToDetails[prefixed] || null;
+  }
+
+  function themeSummary(style) {
+    if (!style) return null;
+    const entry = style.styleContentFilterEntry;
+    return {
+      styleId: String(style.id),
+      name: String(style.entryName || style.id),
+      category: String(style.entryCategory || ""),
+      description: style.styleDescription ? String(style.styleDescription) : "",
+      initiallyCreated: !!style.initiallyCreated,
+      entryCount: Array.isArray(style.filterEntries) ? style.filterEntries.length : 0,
+      entries: (Array.isArray(style.filterEntries) ? style.filterEntries : []).map((filterEntry) => ({
+        entryId: String(filterEntry.entryId),
+        name: displayNameOf(filterEntry),
+        kind: entryKind(filterEntry)
+      })),
+      style: styleOf(entry),
+      sound: soundOf(entry),
+      effect: normalizeEffect(safeDynamic(entry, "PlayEffect")),
+      minimap: normalizeMinimap(safeDynamic(entry, "MinimapIcon")),
+      disableDropSound: safeDynamic(entry, "DisableDropSound") === true
+    };
+  }
+
+  async function applyThemeStyle(style, styleInput) {
+    if (!style || !style.styleContentFilterEntry) throw new Error("theme style entry unavailable");
+    if (styleInput == null) return;
+    const item = Item.createEmptyUtilityHelperItem();
+    item.addUtilStat("source", "StyleCombiEditor");
+    const ve = new VisualEditor(style.styleContentFilterEntry, [item], "");
+    ve.getValuesFromFilterEntry();
+    // The style content entry has no DOM element; skip the editor UI refresh.
+    ve.updateUI = () => {};
+    ve.updateSpecialEnvironment = async () => {};
+    const value = ve.value;
+    const apply = async (index, next) => {
+      value.putValue(index, next);
+      await value.applyToEntry(index);
+    };
+    if (own(styleInput, "textColor")) {
+      await apply(0, styleInput.textColor == null ? null : normalizeColor(styleInput.textColor));
+    }
+    if (own(styleInput, "borderColor")) {
+      await apply(1, styleInput.borderColor == null ? null : normalizeColor(styleInput.borderColor));
+    }
+    if (own(styleInput, "backgroundColor")) {
+      await apply(2, styleInput.backgroundColor == null ? null : normalizeColor(styleInput.backgroundColor));
+    }
+    if (own(styleInput, "fontSize")) {
+      await apply(3, styleInput.fontSize == null ? null : Number(styleInput.fontSize));
+    }
+    if (own(styleInput, "sound")) {
+      await apply(4, normalizeSoundInput(styleInput.sound));
+    }
+    if (own(styleInput, "effect")) {
+      await apply(7, normalizeEffectInput(styleInput.effect));
+    }
+    if (own(styleInput, "minimap")) {
+      await apply(6, normalizeMinimapInput(styleInput.minimap));
+    }
+    if (own(styleInput, "disableDropSound")) {
+      await apply(8, styleInput.disableDropSound == null ? null : styleInput.disableDropSound === true);
     }
   }
 
@@ -2435,6 +2540,46 @@ export const BRIDGE_SOURCE = String.raw`
       return {error: {code: "SCREEN_CHANGE_TIMEOUT", details: {screen: target, current: String(f.screenSelector.currentDivNumber || "")}}};
     },
 
+    async explainItem(input) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      if (typeof FilterSearch === "undefined") {
+        return {error: {code: "SIMULATOR_UNAVAILABLE", details: {missing: ["FilterSearch"]}}};
+      }
+      if (typeof ItemReCreator === "undefined" || typeof ItemReCreator.parseItemString !== "function") {
+        return {error: {code: "ITEM_PARSER_UNAVAILABLE"}};
+      }
+      const text = input && input.itemText != null ? String(input.itemText) : "";
+      if (text.trim().length === 0) return {error: {code: "ITEM_TEXT_REQUIRED"}};
+      const areaLevel = Math.max(1, Math.min(Number(input && input.areaLevel) || 80, 99));
+      let item;
+      try {
+        item = await ItemReCreator.parseItemString(text.replaceAll("\\n", "\n"), areaLevel);
+      } catch (error) {
+        return {
+          error: {
+            code: "ITEM_PARSE_FAILED",
+            message: String(error && error.message ? error.message : error)
+          }
+        };
+      }
+      if (!item) return {error: {code: "ITEM_PARSE_FAILED", message: "parser returned no item"}};
+      const search = new FilterSearch(f.filterData, "normal", false);
+      search.initSearchByItem(item);
+      const matched = simDescribeEntry(search.result[0] || null, true);
+      const continueMatches = (search.continueResults || []).map((entry) => simDescribeEntry(entry, true));
+      return {
+        data: {
+          revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+          areaLevel,
+          item: simItemFields(item),
+          matched,
+          continueMatches
+        }
+      };
+    },
+
     async simulate(input) {
       const f = app();
       const gate = requireLoaded(f);
@@ -2595,6 +2740,749 @@ export const BRIDGE_SOURCE = String.raw`
           revision: await sha256(canonicalJson(save)),
           changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
           saveState: save
+        };
+      });
+    },
+
+    listCustomSounds() {
+      if (typeof CustomSoundFileSetup === "undefined") {
+        return {error: {code: "SOUND_UI_UNAVAILABLE"}};
+      }
+      const sounds = CustomSoundFileSetup.getSoundList(false, true)
+        .map((sound) => ({
+          name: String(sound.name || ""),
+          hasData: !!sound.data,
+          dataType: sound.data ? typeof sound.data : null
+        }))
+        .filter((sound) => sound.name.length > 0);
+      return {sounds};
+    },
+
+    uploadCustomSound(name, base64, mime) {
+      if (typeof CustomSoundFileSetup === "undefined") {
+        return {error: {code: "SOUND_UI_UNAVAILABLE"}};
+      }
+      const fileName = String(name == null ? "" : name).trim();
+      if (fileName.length === 0 || fileName.indexOf(".") < 0) {
+        return {error: {code: "SOUND_NAME_INVALID", details: {name: fileName}}};
+      }
+      if (typeof base64 !== "string" || base64.length === 0) {
+        return {error: {code: "SOUND_DATA_REQUIRED"}};
+      }
+      if (base64.length > 12_000_000) {
+        return {error: {code: "SOUND_TOO_LARGE", details: {base64Length: base64.length}}};
+      }
+      let binary;
+      try {
+        binary = atob(base64);
+      } catch (error) {
+        return {error: {code: "SOUND_DATA_INVALID", message: String(error && error.message ? error.message : error)}};
+      }
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+      const blob = new Blob([bytes], {type: mime || "audio/mpeg"});
+      const url = URL.createObjectURL(blob);
+      const existing = CustomSoundFileSetup.getIndexOfName(fileName);
+      if (existing >= 0) {
+        CustomSoundFileSetup.customSoundList[existing] = {name: fileName, data: url};
+      } else {
+        CustomSoundFileSetup.customSoundList.push({name: fileName, data: url});
+      }
+      CustomSoundFileSetup.prototype.saveToStorage.call(CustomSoundFileSetup);
+      try {
+        if (typeof SoundInputUI !== "undefined" && typeof SoundInputUI.updateAllSoundUI === "function") {
+          SoundInputUI.updateAllSoundUI();
+        }
+      } catch (error) {
+        // The dropdown may not be loaded; the list is still updated.
+      }
+      return {
+        name: fileName,
+        bytes: bytes.length,
+        sounds: CustomSoundFileSetup.getSoundList(false, true)
+          .map((sound) => ({name: String(sound.name || ""), hasData: !!sound.data}))
+          .filter((sound) => sound.name.length > 0)
+      };
+    },
+
+    removeCustomSound(name) {
+      if (typeof CustomSoundFileSetup === "undefined") {
+        return {error: {code: "SOUND_UI_UNAVAILABLE"}};
+      }
+      const fileName = String(name == null ? "" : name).trim();
+      const before = CustomSoundFileSetup.getSoundList(false, true);
+      if (before.some((sound) => sound.name !== fileName)) {
+        CustomSoundFileSetup.customSoundList = CustomSoundFileSetup.customSoundList.filter((sound) =>
+          sound == null || sound.name !== fileName
+        );
+      }
+      const after = CustomSoundFileSetup.getSoundList(false, true).filter((sound) => sound.name !== fileName);
+      CustomSoundFileSetup.customSoundList = after;
+      CustomSoundFileSetup.prototype.saveToStorage.call(CustomSoundFileSetup);
+      try {
+        if (typeof SoundInputUI !== "undefined" && typeof SoundInputUI.updateAllSoundUI === "function") {
+          SoundInputUI.updateAllSoundUI();
+        }
+      } catch (error) {
+        // The dropdown may not be loaded; the list is still updated.
+      }
+      return {
+        removed: before.length !== after.length,
+        sounds: after.map((sound) => ({name: String(sound.name || ""), hasData: !!sound.data}))
+      };
+    },
+
+    async exportCustomSounds() {
+      if (typeof CustomSoundFileSetup === "undefined") {
+        return {error: {code: "SOUND_UI_UNAVAILABLE"}};
+      }
+      const sounds = CustomSoundFileSetup.getSoundList(false, true).filter((sound) => sound.data);
+      const files = [];
+      for (const sound of sounds) {
+        try {
+          const response = await fetch(sound.data);
+          const buffer = await response.arrayBuffer();
+          const bytes = new Uint8Array(buffer);
+          let binary = "";
+          const chunk = 0x8000;
+          for (let index = 0; index < bytes.length; index += chunk) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
+          }
+          files.push({name: String(sound.name || "sound"), base64: btoa(binary), bytes: bytes.length});
+        } catch (error) {
+          files.push({name: String(sound.name || "sound"), error: String(error && error.message ? error.message : error)});
+        }
+      }
+      return {files};
+    },
+
+    async listCustomThemes() {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const collection = themeCollection(f);
+      if (!collection) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      const themes = Object.keys(collection.styleToDetails)
+        .map((key) => collection.styleToDetails[key])
+        .filter((style) => style && !style.initiallyCreated)
+        .map((style) => themeSummary(style))
+        .sort((left, right) => left.styleId.localeCompare(right.styleId));
+      return {
+        revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+        themes
+      };
+    },
+
+    async getTheme(styleId) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const style = resolveTheme(f, styleId);
+      if (!style) return {error: {code: "THEME_NOT_FOUND", details: {styleId}}};
+      return {
+        revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+        theme: themeSummary(style)
+      };
+    },
+
+    async createTheme(name, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const rawName = String(name == null ? "" : name).trim();
+        if (rawName.length === 0 || rawName.length > 60 || rawName.indexOf("_") >= 0) {
+          return {error: {code: "THEME_NAME_INVALID", details: {name: rawName}}};
+        }
+        const styleId = ".custom_" + rawName.toLowerCase();
+        if (resolveTheme(f, styleId)) {
+          return {error: {code: "THEME_EXISTS", details: {styleId}}};
+        }
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        try {
+          await f.changeStorage.addAndApplyChange(
+            "dynamic",
+            DynamicChange.createChangeValue("manageStyleCombi", {styleId, operation: "add"}),
+            null,
+            null
+          );
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "THEME_CREATE_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        const after = f.changeStorage.getAutoSave();
+        const style = resolveTheme(f, styleId);
+        const content = parseContent(after);
+        const hasAdd = content && content.changeGroups
+          ? content.changeGroups.some((group) => (group.groupChanges || []).some((change) =>
+              change.changeType === "dynamic" &&
+              change.changeValue &&
+              change.changeValue.logicName === "manageStyleCombi" &&
+              change.changeValue.styleId === styleId &&
+              change.changeValue.operation === "add"
+            ))
+          : false;
+        if (!style || !hasAdd) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "THEME_CREATE_FAILED" : "ROLLBACK_FAILED",
+              details: {styleId, hasStyle: !!style, hasAdd, rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(after)),
+            theme: themeSummary(style)
+          }
+        };
+      });
+    },
+
+    async editTheme(styleId, styleInput, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const style = resolveTheme(f, styleId);
+        if (!style) return {error: {code: "THEME_NOT_FOUND", details: {styleId}}};
+        if (style.initiallyCreated) {
+          return {error: {code: "THEME_NOT_CUSTOM", details: {styleId: String(style.id)}}};
+        }
+        if (styleInput == null || typeof styleInput !== "object") {
+          return {error: {code: "THEME_STYLE_REQUIRED"}};
+        }
+        if (Object.keys(styleInput).length === 0) return {error: {code: "NO_CHANGES"}};
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        try {
+          await applyThemeStyle(style, styleInput);
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "THEME_EDIT_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        const after = f.changeStorage.getAutoSave();
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(after)),
+            theme: themeSummary(resolveTheme(f, styleId))
+          }
+        };
+      });
+    },
+
+    async deleteTheme(styleId, confirm, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const style = resolveTheme(f, styleId);
+        if (!style) return {error: {code: "THEME_NOT_FOUND", details: {styleId}}};
+        if (style.initiallyCreated) {
+          return {error: {code: "THEME_NOT_CUSTOM", details: {styleId: String(style.id)}}};
+        }
+        if (confirm !== "DELETE") return {error: {code: "CONFIRM_REQUIRED", details: {expected: "DELETE"}}};
+        if (Array.isArray(style.filterEntries) && style.filterEntries.length > 0) {
+          return {error: {code: "THEME_IN_USE", details: {styleId: String(style.id), entryCount: style.filterEntries.length}}};
+        }
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        const targetId = String(style.id);
+        try {
+          f.changeStorage.deleteAllChangesWhere((change) =>
+            !!(change && change.changeValue && String(change.changeValue.styleId || "") === targetId), true);
+          const collection = themeCollection(f);
+          if (collection && collection.styleToDetails[targetId]) delete collection.styleToDetails[targetId];
+          f.changeStorage.updateLocalStorage();
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "THEME_DELETE_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        const after = f.changeStorage.getAutoSave();
+        const content = parseContent(after);
+        const stillChanged = content && content.changeGroups
+          ? content.changeGroups.some((group) => (group.groupChanges || []).some((change) =>
+              change && change.changeValue && String(change.changeValue.styleId || "") === targetId
+            ))
+          : false;
+        if (stillChanged || resolveTheme(f, targetId)) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "THEME_DELETE_FAILED" : "ROLLBACK_FAILED",
+              details: {stillChanged, styleStillPresent: !!resolveTheme(f, targetId), rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(after)),
+            styleId: targetId
+          }
+        };
+      });
+    },
+
+    async renameTheme(styleId, newName, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const style = resolveTheme(f, styleId);
+        if (!style) return {error: {code: "THEME_NOT_FOUND", details: {styleId}}};
+        if (style.initiallyCreated) {
+          return {error: {code: "THEME_NOT_CUSTOM", details: {styleId: String(style.id)}}};
+        }
+        if (Array.isArray(style.filterEntries) && style.filterEntries.length > 0) {
+          return {error: {code: "THEME_IN_USE", details: {styleId: String(style.id), entryCount: style.filterEntries.length}}};
+        }
+        const rawName = String(newName == null ? "" : newName).trim();
+        if (rawName.length === 0 || rawName.length > 60 || rawName.indexOf("_") >= 0) {
+          return {error: {code: "THEME_NAME_INVALID", details: {name: rawName}}};
+        }
+        const nextId = ".custom_" + rawName.toLowerCase();
+        if (resolveTheme(f, nextId)) {
+          return {error: {code: "THEME_EXISTS", details: {styleId: nextId}}};
+        }
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        const oldId = String(style.id);
+        const copy = themeSummary(style);
+        try {
+          await f.changeStorage.addAndApplyChange(
+            "dynamic",
+            DynamicChange.createChangeValue("manageStyleCombi", {styleId: nextId, operation: "add"}),
+            null,
+            null
+          );
+          const created = resolveTheme(f, nextId);
+          if (!created) throw new Error("created theme is missing");
+          await applyThemeStyle(created, {
+            textColor: copy.style.textColor,
+            borderColor: copy.style.borderColor,
+            backgroundColor: copy.style.backgroundColor,
+            fontSize: copy.style.fontSize,
+            sound: copy.sound,
+            effect: copy.effect,
+            minimap: copy.minimap,
+            disableDropSound: copy.disableDropSound
+          });
+          f.changeStorage.deleteAllChangesWhere((change) =>
+            !!(change && change.changeValue && String(change.changeValue.styleId || "") === oldId), true);
+          const collection = themeCollection(f);
+          if (collection && collection.styleToDetails[oldId]) delete collection.styleToDetails[oldId];
+          f.changeStorage.updateLocalStorage();
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "THEME_RENAME_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        const renamed = resolveTheme(f, nextId);
+        if (!renamed) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "THEME_RENAME_FAILED" : "ROLLBACK_FAILED",
+              details: {styleId: nextId, rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+            theme: themeSummary(renamed)
+          }
+        };
+      });
+    },
+
+    async listPublicFilters(input) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const limit = Math.max(1, Math.min(Number(input && input.limit) || 50, 100));
+      const text = input && input.query != null ? String(input.query).toLowerCase().trim() : "";
+      const response = await new Promise((resolve) => {
+        try {
+          BackendFacade.sendRequest(
+            "profileSaveStates/browse",
+            JSON.stringify({
+              is_preset: false,
+              display_name_lower: text,
+              user_name_lower: "",
+              tags: [],
+              times_loaded: 0
+            }),
+            (result) => resolve({result}),
+            (error, status) => resolve({error: String(error), status}),
+            null
+          );
+        } catch (error) {
+          resolve({error: String(error && error.message ? error.message : error)});
+        }
+      });
+      if (response.error) {
+        return {error: {code: "PUBLIC_FILTER_LIST_FAILED", details: response}};
+      }
+      const raw = response.result;
+      const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.value) ? raw.value : null);
+      if (!list) {
+        return {error: {code: "PUBLIC_FILTER_LIST_FAILED", details: {reason: "unexpected response"}}};
+      }
+      const gameType = typeof f.getGameType === "function" ? String(f.getGameType()) : "";
+      const filters = list
+        .filter((filter) => {
+          const meta = filter && filter.meta_json_string ? filter.meta_json_string : {};
+          const filterGame = meta.lastGameType ? String(meta.lastGameType) : "Poe1";
+          return gameType === "" || filterGame === gameType;
+        })
+        .map((filter) => {
+          const meta = filter.meta_json_string ? filter.meta_json_string : {};
+          return {
+            saveStateName: String(filter.save_state_name || ""),
+            displayName: String(filter.display_name || filter.save_state_name || ""),
+            userName: filter.user_name == null ? null : String(filter.user_name),
+            dateModified: filter.date_modified == null ? null : Number(filter.date_modified),
+            views: filter.times_loaded == null ? null : Number(filter.times_loaded),
+            tags: Array.isArray(filter.tags) ? filter.tags.map(String) : [],
+            description: meta.saveStateDescription == null ? null : String(meta.saveStateDescription),
+            changeCount: meta.changeCount == null ? null : Number(meta.changeCount),
+            isPublic: !!filter.is_public,
+            gameType: meta.lastGameType ? String(meta.lastGameType) : "Poe1"
+          };
+        })
+        .filter((filter) => filter.saveStateName.length > 0)
+        .sort((left, right) => (right.views || 0) - (left.views || 0))
+        .slice(0, limit);
+      return {
+        revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+        filters
+      };
+    },
+
+    async loadPublicFilter(name, expectedRevision, opId) {
+      const found = await this.myFiltersGet(name);
+      if (found.error) return found;
+      return this.loadState(JSON.stringify(found.saveState), expectedRevision, opId);
+    },
+
+    async listPresets(input) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const scope = input && input.scope ? String(input.scope) : "official";
+      if (["official", "public", "my"].indexOf(scope) < 0) {
+        return {error: {code: "PRESET_SCOPE_INVALID", details: {scope}}};
+      }
+      if (scope === "my" && (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn())) {
+        return {error: {code: "NOT_LOGGED_IN"}};
+      }
+      const limit = Math.max(1, Math.min(Number(input && input.limit) || 50, 100));
+      const text = input && input.query != null ? String(input.query).toLowerCase().trim() : "";
+      const officialTag = typeof PresetBrowserUI !== "undefined" && typeof PresetBrowserUI.getTagByName === "function"
+        ? PresetBrowserUI.getTagByName("official")
+        : null;
+      const body = {
+        is_preset: true,
+        display_name_lower: text,
+        user_name_lower: "",
+        tags: [],
+        times_loaded: 0
+      };
+      if (scope === "official" && officialTag && officialTag.tagID != null) {
+        body.tags.push(officialTag.tagID);
+      }
+      if (scope === "public" && officialTag && officialTag.tagID != null) {
+        body.illegalTags = [officialTag.tagID];
+      }
+      if (scope === "my") {
+        body.access_token = PoeOAuthUtils.token;
+      }
+      const path = scope === "my" ? "profileSaveStates/getAll" : "profileSaveStates/browse";
+      const response = await new Promise((resolve) => {
+        try {
+          BackendFacade.sendRequest(
+            path,
+            JSON.stringify(body),
+            (result) => resolve({result}),
+            (error, status) => resolve({error: String(error), status}),
+            null
+          );
+        } catch (error) {
+          resolve({error: String(error && error.message ? error.message : error)});
+        }
+      });
+      if (response.error) {
+        return {error: {code: "PRESET_LIST_FAILED", details: response}};
+      }
+      const raw = response.result;
+      const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.value) ? raw.value : null);
+      if (!list) {
+        return {error: {code: "PRESET_LIST_FAILED", details: {reason: "unexpected response", keys: raw ? Object.keys(raw) : []}}};
+      }
+      const gameType = typeof f.getGameType === "function" ? String(f.getGameType()) : "";
+      const presets = list
+        .filter((preset) => {
+          const meta = preset && preset.meta_json_string ? preset.meta_json_string : {};
+          const presetGame = meta.lastGameType ? String(meta.lastGameType) : "Poe1";
+          return gameType === "" || presetGame === gameType;
+        })
+        .map((preset) => {
+          const meta = preset.meta_json_string ? preset.meta_json_string : {};
+          return {
+            saveStateName: String(preset.save_state_name || ""),
+            displayName: String(preset.display_name || preset.save_state_name || ""),
+            userName: preset.user_name == null ? null : String(preset.user_name),
+            dateModified: preset.date_modified == null ? null : Number(preset.date_modified),
+            views: preset.times_loaded == null ? null : Number(preset.times_loaded),
+            tags: Array.isArray(preset.tags) ? preset.tags.map(String) : [],
+            description: meta.saveStateDescription == null ? null : String(meta.saveStateDescription),
+            changeCount: meta.changeCount == null ? null : Number(meta.changeCount),
+            isPublic: !!preset.is_public,
+            gameType: meta.lastGameType ? String(meta.lastGameType) : "Poe1"
+          };
+        })
+        .filter((preset) => preset.saveStateName.length > 0)
+        .sort((left, right) => (right.views || 0) - (left.views || 0))
+        .slice(0, limit);
+      return {
+        revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+        scope,
+        presets
+      };
+    },
+
+    async applyPreset(presetId, expectedRevision, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const id = String(presetId == null ? "" : presetId);
+        if (id.length === 0) return {error: {code: "PRESET_ID_REQUIRED"}};
+        if (typeof PresetManager === "undefined" || !f.changeStorage.changeGroupManager) {
+          return {error: {code: "PRESET_UI_UNAVAILABLE"}};
+        }
+        const active = f.changeStorage.changeGroupManager.getPresetIds();
+        if (active.indexOf(id) >= 0) {
+          return {error: {code: "PRESET_ALREADY_ACTIVE", details: {presetId: id}}};
+        }
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (expectedRevision != null && expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        try {
+          await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error("PRESET_APPLY_TIMEOUT")), 120000);
+            try {
+              f.changeStorage.addPresetViaId(id, () => {
+                clearTimeout(timeout);
+                resolve(null);
+              });
+            } catch (error) {
+              clearTimeout(timeout);
+              reject(error);
+            }
+          });
+          const started = Date.now();
+          while (Date.now() - started < 60000) {
+            if (!f.changeStorage.isCurrentlyLoadingSaveState && f.isLoaded) break;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "PRESET_APPLY_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        const after = f.changeStorage.getAutoSave();
+        const activeAfter = f.changeStorage.changeGroupManager.getPresetIds();
+        if (activeAfter.indexOf(id) < 0) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "PRESET_APPLY_FAILED" : "ROLLBACK_FAILED",
+              details: {presetId: id, active: activeAfter, rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(after)),
+            presetId: id,
+            activePresets: activeAfter
+          }
+        };
+      });
+    },
+
+    async removePreset(presetId, expectedRevision, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const id = String(presetId == null ? "" : presetId);
+        if (id.length === 0) return {error: {code: "PRESET_ID_REQUIRED"}};
+        const manager = f.changeStorage.changeGroupManager;
+        if (!manager || typeof manager.removeGroupById !== "function") {
+          return {error: {code: "PRESET_UI_UNAVAILABLE"}};
+        }
+        const active = manager.getPresetIds();
+        if (active.indexOf(id) < 0) {
+          return {error: {code: "PRESET_NOT_ACTIVE", details: {presetId: id}}};
+        }
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (expectedRevision != null && expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        try {
+          manager.removeGroupById(id);
+          await f.changeStorage.applyPresets();
+          const started = Date.now();
+          while (Date.now() - started < 60000) {
+            if (!f.changeStorage.isCurrentlyLoadingSaveState && f.isLoaded) break;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "PRESET_REMOVE_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        const activeAfter = manager.getPresetIds();
+        if (activeAfter.indexOf(id) >= 0) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "PRESET_REMOVE_FAILED" : "ROLLBACK_FAILED",
+              details: {presetId: id, active: activeAfter, rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+            presetId: id,
+            activePresets: activeAfter
+          }
+        };
+      });
+    },
+
+    exportOptionFile() {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const input = f.optionData && f.optionData.inputFile ? f.optionData.inputFile : null;
+      if (!input) return {error: {code: "OPTION_FILE_UNAVAILABLE"}};
+      let text = typeof input.raw === "string" ? input.raw : null;
+      if (text == null && Array.isArray(input.lineArray)) text = input.lineArray.join("\n");
+      if (text == null || text.length === 0) return {error: {code: "OPTION_FILE_UNAVAILABLE"}};
+      return {
+        fileName: input.path ? String(input.path) : "option.options",
+        text
+      };
+    },
+
+    async importOptionFile(text, expectedRevision, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        if (typeof text !== "string" || text.trim().length === 0) {
+          return {error: {code: "OPTION_TEXT_REQUIRED"}};
+        }
+        if (text.length > 5_000_000) {
+          return {error: {code: "OPTION_FILE_TOO_LARGE", details: {length: text.length}}};
+        }
+        if (text.indexOf("Info_OptionVersion") < 0 && text.indexOf("TierListToolBar") < 0) {
+          return {error: {code: "OPTION_TEXT_INVALID", details: {reason: "no option-file header found"}}};
+        }
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (expectedRevision != null && expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        try {
+          const requested = new RequestedFile(true);
+          requested.raw = text;
+          requested.breakFile();
+          await f.reloadAll({customizerOptionFile: requested});
+          const started = Date.now();
+          while (Date.now() - started < 120000) {
+            if (f.isLoaded && !f.changeStorage.isCurrentlyLoadingSaveState) break;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          f.changeStorage.updateLocalStorage();
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "OPTION_IMPORT_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.stack ? error.stack : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        const after = f.changeStorage.getAutoSave();
+        const lineCount = f.optionData && f.optionData.inputFile && Array.isArray(f.optionData.inputFile.lineArray)
+          ? f.optionData.inputFile.lineArray.length
+          : 0;
+        if (lineCount === 0) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "OPTION_IMPORT_FAILED" : "ROLLBACK_FAILED",
+              details: {lineCount, rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(after)),
+            lineCount
+          }
         };
       });
     },
@@ -5298,6 +6186,101 @@ export const BRIDGE_SOURCE = String.raw`
       return {rules: page, nextCursor: offset + limit < rules.length ? String(offset + limit) : null};
     },
 
+    async filterStats() {
+      const f = app();
+      if (!f || !f.isLoaded || !f.filterData || !Array.isArray(f.filterData.filterEntries)) {
+        return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      }
+      const entries = f.filterData.filterEntries;
+      const save = f.changeStorage.getAutoSave();
+      const revision = await sha256(canonicalJson(save));
+      const targets = targetMap(save);
+      const sections = sectionMap(entries, targets);
+      const kinds = {};
+      const dataTypes = {};
+      const sectionCounts = {};
+      const textColors = {};
+      const borderColors = {};
+      const backgroundColors = {};
+      const fontSizes = {};
+      const sounds = {};
+      const effects = {};
+      const minimaps = {};
+      const styleCombos = {};
+      let visible = 0;
+      let hidden = 0;
+      let inactive = 0;
+      let frozen = 0;
+      let disableDropSound = 0;
+      const baseTypes = new Set();
+      const bump = (map, key) => {
+        if (key == null || key === "") return;
+        map[key] = (map[key] || 0) + 1;
+      };
+      for (const entry of entries) {
+        const kind = entryKind(entry);
+        bump(kinds, kind);
+        bump(dataTypes, entry && entry.dataType ? String(entry.dataType) : "unknown");
+        const section = sections.get(String(entry && entry.entryId != null ? entry.entryId : ""));
+        bump(sectionCounts, section == null ? "" : String(section));
+        let active = true;
+        try { active = typeof entry.isActive_ForUser === "function" ? !!entry.isActive_ForUser() : true; } catch (error) { active = true; }
+        if (!active) inactive++;
+        if (isFrozen(entry)) frozen++;
+        const showHide = safeDynamic(entry, "ShowHide");
+        if (kind === "catalog" || kind === "custom") {
+          if (showHide === "Show") visible++;
+          else if (showHide === "Hide" || showHide === "Minimal") hidden++;
+        }
+        const style = styleOf(entry);
+        if (style.textColor) bump(textColors, style.textColor);
+        if (style.borderColor) bump(borderColors, style.borderColor);
+        if (style.backgroundColor) bump(backgroundColors, style.backgroundColor);
+        if (style.fontSize != null) bump(fontSizes, String(style.fontSize));
+        const sound = soundOf(entry);
+        if (sound) bump(sounds, JSON.stringify(sound));
+        const effect = normalizeEffect(safeDynamic(entry, "PlayEffect"));
+        if (effect) bump(effects, JSON.stringify(effect));
+        const minimap = normalizeMinimap(safeDynamic(entry, "MinimapIcon"));
+        if (minimap) bump(minimaps, JSON.stringify(minimap));
+        const combo = styleComboOf(entry);
+        if (combo) bump(styleCombos, combo);
+        if (safeDynamic(entry, "DisableDropSound") === true) disableDropSound++;
+        const dynamicBaseTypes = safeDynamic(entry, "BaseType");
+        if (Array.isArray(dynamicBaseTypes)) {
+          for (const baseType of dynamicBaseTypes) {
+            if (baseType != null && String(baseType).length > 0) baseTypes.add(String(baseType));
+          }
+        }
+      }
+      let compiled = "";
+      try { compiled = String(f.filterData.compileFullText() || ""); } catch (error) { compiled = ""; }
+      const compiledLines = compiled.length === 0 ? 0 : compiled.split(/\r?\n/).length;
+      return {
+        revision,
+        entryCount: entries.length,
+        ruleCount: (kinds.catalog || 0) + (kinds.custom || 0),
+        kinds,
+        dataTypes,
+        sections: sectionCounts,
+        visibility: {visible, hidden, inactive, frozen, disableDropSound},
+        styles: {
+          textColors,
+          borderColors,
+          backgroundColors,
+          fontSizes,
+          styleCombos
+        },
+        actions: {sounds, effects, minimaps},
+        uniqueBaseTypes: baseTypes.size,
+        compiled: {bytes: compiled.length, lines: compiledLines},
+        changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
+        tierListCount: f.filterData.tierListData && f.filterData.tierListData.tierLists
+          ? Object.keys(f.filterData.tierListData.tierLists).length
+          : 0
+      };
+    },
+
     async lintFilter(options) {
       const f = app();
       if (!f || !f.isLoaded || !f.filterData || !Array.isArray(f.filterData.filterEntries)) {
@@ -5320,6 +6303,7 @@ export const BRIDGE_SOURCE = String.raw`
       };
       const rules = [];
       const entries = f.filterData.filterEntries;
+      const lintSections = sectionMap(entries, targetMap(save));
       for (let order = 0; order < entries.length; order++) {
         const entry = entries[order];
         const kind = entryKind(entry);
@@ -5356,7 +6340,14 @@ export const BRIDGE_SOURCE = String.raw`
           kind,
           raw,
           showHide,
-          conditions: entryConditions(entry)
+          conditions: entryConditions(entry),
+          style: styleOf(entry),
+          sound: soundOf(entry),
+          effect: normalizeEffect(safeDynamic(entry, "PlayEffect")),
+          minimap: normalizeMinimap(safeDynamic(entry, "MinimapIcon")),
+          disableDropSound: safeDynamic(entry, "DisableDropSound") === true,
+          styleCombo: styleComboOf(entry),
+          section: lintSections.get(String(entry.entryId)) ?? null
         });
       }
       if (rules.length === 0) {
@@ -5374,6 +6365,24 @@ export const BRIDGE_SOURCE = String.raw`
       let catchAll = null;
       for (const rule of rules) {
         const base = {entryId: rule.entryId, ruleName: rule.name, order: rule.order};
+        if (rule.showHide === "Show") {
+          const foreground = parseRgbColor(rule.style && rule.style.textColor);
+          const background = parseRgbColor(rule.style && rule.style.backgroundColor);
+          if (foreground && background && background.a >= 0.8) {
+            const ratio = contrastRatio(foreground, background);
+            if (ratio < 2) {
+              add({
+                ...base,
+                severity: "warning",
+                code: "LOW_CONTRAST",
+                message: "Text/background contrast is " + ratio.toFixed(2) + " (minimum 2.0).",
+                contrast: Number(ratio.toFixed(2)),
+                textColor: rule.style.textColor,
+                backgroundColor: rule.style.backgroundColor
+              });
+            }
+          }
+        }
         const normalized = rule.raw
           .split(/\r?\n/)
           .map((line) => line.trim())
@@ -5420,7 +6429,13 @@ export const BRIDGE_SOURCE = String.raw`
               severity: "error",
               code: "SHADOWED_RULE",
               message: "Same conditions as " + previous.name + " (entry " + previous.entryId + ") with a different action; this rule can never match.",
-              firstEntryId: previous.entryId
+              firstEntryId: previous.entryId,
+              conditions: rule.conditions.map((condition) => ({
+                ident: condition.ident,
+                kind: condition.kind,
+                operator: condition.operator,
+                value: condition.value
+              }))
             });
           } else if (!previous) {
             seenConditions.set(conditionKey, rule);
@@ -5513,6 +6528,97 @@ export const BRIDGE_SOURCE = String.raw`
             });
           }
         }
+      }
+      const styleGroups = new Map();
+      for (const rule of rules) {
+        const signature = JSON.stringify([
+          rule.style ? rule.style.textColor : null,
+          rule.style ? rule.style.borderColor : null,
+          rule.style ? rule.style.backgroundColor : null,
+          rule.style ? rule.style.fontSize : null,
+          rule.sound,
+          rule.effect,
+          rule.minimap,
+          rule.disableDropSound,
+          rule.styleCombo
+        ]);
+        if (!styleGroups.has(signature)) styleGroups.set(signature, []);
+        styleGroups.get(signature).push(rule);
+      }
+      for (const group of styleGroups.values()) {
+        if (group.length < 10) continue;
+        add({
+          severity: "warning",
+          code: "DUPLICATE_STYLE",
+          message: group.length + " rules share the identical full style; consider a style combo or theme.",
+          entryId: group[0].entryId,
+          ruleName: group[0].name,
+          order: group[0].order,
+          count: group.length,
+          entryIds: group.slice(0, 20).map((rule) => rule.entryId)
+        });
+      }
+      try {
+        const tierLists = f.filterData.tierListData && f.filterData.tierListData.tierLists
+          ? f.filterData.tierListData.tierLists
+          : null;
+        const baseToLists = new Map();
+        for (const tierListId of Object.keys(tierLists || {})) {
+          const list = tierLists[tierListId];
+          for (const entry of list && Array.isArray(list.filterEntries) ? list.filterEntries : []) {
+            const values = safeDynamic(entry, "BaseType", 1, []);
+            for (const baseType of Array.isArray(values) ? values : []) {
+              const key = String(baseType);
+              if (key.length === 0) continue;
+              if (!baseToLists.has(key)) baseToLists.set(key, new Set());
+              baseToLists.get(key).add(String(tierListId));
+            }
+          }
+        }
+        for (const [baseType, ids] of baseToLists) {
+          if (ids.size < 2) continue;
+          add({
+            severity: "warning",
+            code: "TIER_LIST_DUPLICATE_BASE",
+            message: "BaseType " + baseType + " appears in multiple tier lists: " + [...ids].join(", "),
+            entryId: "",
+            ruleName: "",
+            order: -1,
+            property: "BaseType",
+            baseType,
+            tierListIds: [...ids]
+          });
+        }
+      } catch (error) {
+        // Tier-list introspection is best effort; never fail the lint.
+      }
+      try {
+        const layers = btmLayers(save);
+        const baseToBtms = new Map();
+        for (const [btmName, layer] of layers) {
+          for (const change of layer && Array.isArray(layer.changes) ? layer.changes : []) {
+            const baseType = change && change.baseType != null ? String(change.baseType) : "";
+            if (baseType.length === 0) continue;
+            if (!baseToBtms.has(baseType)) baseToBtms.set(baseType, new Set());
+            baseToBtms.get(baseType).add(String(btmName));
+          }
+        }
+        for (const [baseType, names] of baseToBtms) {
+          if (names.size < 2) continue;
+          add({
+            severity: "warning",
+            code: "BTM_MULTI_TIER",
+            message: "BaseType " + baseType + " is assigned in multiple BTM layers: " + [...names].join(", "),
+            entryId: "",
+            ruleName: "",
+            order: -1,
+            property: "BaseType",
+            baseType,
+            btmNames: [...names]
+          });
+        }
+      } catch (error) {
+        // BTM introspection is best effort; never fail the lint.
       }
       const summary = {error: 0, warning: 0, info: 0};
       for (const issue of issues) summary[issue.severity] += 1;

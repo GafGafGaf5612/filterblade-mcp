@@ -250,7 +250,9 @@ export type BulkConditionOp =
       ident: string;
       identIndex?: number | undefined;
       lineIndex?: number | undefined;
-    };
+    }
+  | {op: "setTarget"; waypointId: string}
+  | {op: "setPriority"; priority: number};
 
 export type CustomRuleChange = {
   entryId: string;
@@ -749,6 +751,10 @@ export type LintIssue = {
     | "DUPLICATE_BASE_TYPE"
     | "CONDITION_LIMIT"
     | "CONDITION_LINE_LIMIT"
+    | "LOW_CONTRAST"
+    | "DUPLICATE_STYLE"
+    | "TIER_LIST_DUPLICATE_BASE"
+    | "BTM_MULTI_TIER"
     | "LINE_TOO_LONG";
   message: string;
   entryId: string | number;
@@ -759,6 +765,20 @@ export type LintIssue = {
   line?: number | undefined;
   length?: number | undefined;
   firstEntryId?: string | number | undefined;
+  contrast?: number | undefined;
+  textColor?: string | undefined;
+  backgroundColor?: string | undefined;
+  count?: number | undefined;
+  entryIds?: Array<string | number> | undefined;
+  baseType?: string | undefined;
+  tierListIds?: string[] | undefined;
+  btmNames?: string[] | undefined;
+  conditions?: Array<{
+    ident: string;
+    kind: string;
+    operator?: unknown;
+    value?: unknown;
+  }> | undefined;
 };
 
 export type LintResult = {

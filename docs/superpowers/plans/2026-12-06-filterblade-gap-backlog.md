@@ -257,5 +257,110 @@ The Custom base exposes only the `Soft` strictness and is session-scoped (its te
 - [x] Raw `.filter` text import - implemented as Task 30.
 - [x] Native undo/redo - blocked. The app exposes no undo/redo or change history; the supported substitute is snapshots plus `fb_revert` (`pre-*` snapshots are written before every mutation).
 
+## Fourth Gap Pass: feature expansion
+
+- [x] Task 31: Presets / user modules - `fb_list_presets`, `fb_apply_preset`, `fb_remove_preset`; live-tested apply/remove of an official module.
+- [x] Task 32: Theme editor as a first-class object - `fb_list_custom_themes`, `fb_get_theme`, `fb_create_theme`, `fb_edit_theme`, `fb_delete_theme`, `fb_rename_theme`; live-tested create/edit/rename/delete.
+- [x] Task 33: MCP-level undo/redo - persistent `fb_undo`/`fb_redo` over the snapshot history; live-tested on a theme mutation.
+- [x] Task 34: Explain item - `fb_explain_item` parses item copy text with `ItemReCreator` and returns the winning rule plus later matches.
+- [x] Task 35: Cloud diff and cloud export - `fb_diff_cloud` and `fb_my_filters_export`; live-tested against a temporary cloud entry.
+- [x] Task 36: Custom sound upload/list/remove/export - `fb_list_custom_sounds`, `fb_upload_custom_sound`, `fb_remove_custom_sound`, `fb_export_custom_sounds`; live-tested.
+- [x] Task 37: Option file import/export - `fb_export_option_file` and `fb_import_option_file`; live-tested round-trip.
+- [x] Task 38: Bulk operations - `fb_bulk_edit_custom_rules` now supports `setTarget`/`setPriority`; tier-list/BTM bulk edits use the CSV import tools.
+- [x] Task 39: Lint v2 - `LOW_CONTRAST`, `DUPLICATE_STYLE`, `TIER_LIST_DUPLICATE_BASE`, `BTM_MULTI_TIER`, plus condition evidence on `SHADOWED_RULE`.
+- [x] Task 40: Filter statistics - `fb_get_filter_stats`; live-tested.
+- [x] Task 41: Tier list / BTM CSV - export and dry-run import tools for both; live-tested.
+- [x] Task 42: Snapshot management - `fb_prune_snapshots`, `fb_tag_snapshot`, `fb_restore_latest`, `fb_export_snapshot`; live-tested list/tag/prune-dry-run/export.
+- [x] Task 43: Public filter search - implemented after probing `profileSaveStates/browse` with `is_preset:false`; `fb_list_public_filters` and `fb_load_public_filter` live-tested.
+- [x] Task 44: Full Simulate/economy discovery - blocked/out of scope: no price/economy fields are exposed by `LootSimulator`; history/visual pile methods are UI-bound. `fb_simulate`/`fb_explain_item` cover deterministic matching.
+
+### Task 31: Presets / user modules
+
+- [ ] Probe `ChangeStorage.getPresetMetaDataList`, `addPresetViaId`, `applyPresets`, and preset save-state shapes without opening the UI.
+- [ ] Add `fb_list_presets`, `fb_apply_preset`, and `fb_remove_preset` with snapshot/rollback and `dryRun`.
+- [ ] Live-test with a temporary user module and remove it afterwards.
+
+### Task 32: Theme editor
+
+- [ ] Probe `StyleEditor.styleCombiEditor` and `DynamicChange("manageStyleCombi")` add/remove/rename operations.
+- [ ] Add `fb_list_custom_themes`, `fb_create_theme`, `fb_rename_theme`, `fb_delete_theme`, and `fb_get_theme`.
+- [ ] Extend bulk editing to apply a theme to selected rules; keep per-rule overrides explicit.
+- [ ] Test create/apply/delete with snapshot and rollback.
+
+### Task 33: Undo/redo
+
+- [ ] Track snapshot ids for every committed mutation (including the pre-mutation snapshot).
+- [ ] Add `fb_undo` and `fb_redo` that walk the local snapshot history with revision checks.
+- [ ] Clear the redo stack on a new mutation; persist enough state to survive a server restart.
+- [ ] Unit-test multi-step undo/redo and live-test against a temporary edit.
+
+### Task 34: Explain item
+
+- [ ] Probe item-text parsing and `FilterSearch.initSearchByItem`.
+- [ ] Add `fb_explain_item({itemText})` returning the matched rule, condition lines, style, and all later shadowed matches.
+- [ ] Unit-test parsing failures and live-test with a generated simulator item.
+
+### Task 35: Cloud diff/export
+
+- [ ] Add `fb_diff_cloud({saveStateName})` comparing the cloud state to the live filter.
+- [ ] Add `fb_my_filters_export({saveStateName, path})` writing a project-local save file.
+- [ ] Live-test against a temporary cloud entry; delete it afterwards.
+
+### Task 36: Custom sounds
+
+- [ ] Probe `CustomSoundFileSetup` upload data format and `DownloadScreen` sound collection.
+- [ ] Add `fb_list_custom_sounds`, `fb_upload_custom_sound`, `fb_remove_custom_sound`, and `fb_export_custom_sounds`.
+- [ ] Enforce size/name validation and document that sound data is session-scoped.
+
+### Task 37: Option file
+
+- [ ] Probe `handleCustomFile(text, "option")` and option-file version checks.
+- [ ] Add `fb_import_option_file` with expected revision, snapshot, validation, and rollback.
+- [ ] Add `fb_export_option_file` only if the live option file can be serialized reliably.
+
+### Task 38: Bulk operations
+
+- [ ] Add bulk custom-rule tier/target assignment by query or section.
+- [ ] Add bulk condition edits (set/remove the same condition on many rules).
+- [ ] Add bulk tier-list base-type moves and bulk BTM assignment by class/query.
+- [ ] Keep every batch under the existing 500-target cap and support `dryRun`.
+
+### Task 39: Lint v2
+
+- [ ] Add `LOW_CONTRAST` using text/background luminance.
+- [ ] Add `DUPLICATE_STYLE` for identical full styles across distinct rules in one section.
+- [ ] Add `TIER_LIST_DUPLICATE_BASE` and `BTM_MULTI_TIER`.
+- [ ] Add `SHADOWED_RULE` evidence for a later `Show` that an earlier unconditional rule always captures.
+- [ ] Keep every check bounded and report a truncation flag.
+
+### Task 40: Filter statistics
+
+- [ ] Add `fb_get_filter_stats`: entry counts by kind/dataType/section, visible/hidden, style/sound/effect usage, unique base types, compiled size, and change count.
+- [ ] Keep it read-only and revision-stable.
+
+### Task 41: CSV tier list / BTM
+
+- [ ] Add `fb_export_tier_list_csv` and `fb_import_tier_list_csv` with dry-run.
+- [ ] Add `fb_export_btm_csv` and `fb_import_btm_csv` with dry-run.
+- [ ] Validate headers, unknown base types, duplicate rows, and tier bounds before writing.
+
+### Task 42: Snapshot management
+
+- [ ] Add `fb_prune_snapshots({keep, dryRun})` preserving open-operation snapshots.
+- [ ] Add `fb_tag_snapshot({snapshotId, label})`.
+- [ ] Add `fb_restore_latest` and `fb_export_snapshot`.
+- [ ] Unit-test retention and live-test restore/export.
+
+### Task 43: Public filter search discovery
+
+- [ ] Probe `BackendFacade.getAllProfileSaveStates_Public` with the live OAuth token and document the exact request/response.
+- [ ] Implement a list/load tool only if a stable public identifier and search scope exist.
+
+### Task 44: Full Simulate/economy discovery
+
+- [ ] Inventory `LootSimulator` history, item editor, price/economy, and loot-pile APIs.
+- [ ] Extend `fb_simulate` only with deterministic structured fields; leave visuals out of the bridge.
+
+
 
 

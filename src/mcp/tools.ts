@@ -74,6 +74,8 @@ const styleSchema = z.object({
   styleCombo: z.string().min(1).max(200).nullable().optional(),
 });
 
+const themeStyleSchema = styleSchema.omit({styleCombo: true});
+
 const bulkTargetSchema = z.object({
   tier: z.string().min(1).optional(),
   type: z.string().min(1).optional(),
@@ -100,6 +102,14 @@ const bulkConditionSchema = z.discriminatedUnion("op", [
     ident: z.string().min(1),
     identIndex: z.number().int().positive().optional(),
     lineIndex: z.number().int().nonnegative().optional(),
+  }),
+  z.object({
+    op: z.literal("setTarget"),
+    waypointId: z.string().min(1),
+  }),
+  z.object({
+    op: z.literal("setPriority"),
+    priority: z.number().int().min(0).max(1_000_000),
   }),
 ]);
 
@@ -217,6 +227,18 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
         }),
       ),
+  );
+
+  server.registerTool(
+    "fb_get_filter_stats",
+    {
+      title: "Filter statistics",
+      description:
+        "Read-only summary of the loaded filter: entry counts by kind/dataType/section, visible/hidden/inactive/frozen counts, style and action usage, unique base types, compiled size, change count, and tier-list count.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.filterStats()),
   );
 
   server.registerTool(
@@ -406,6 +428,27 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_explain_item",
+    {
+      title: "Explain an item against the filter",
+      description:
+        "Parse a Path of Exile item copy text and return the winning rule, its full rule text, style, and every later match returned by FilterSearch. Read-only.",
+      inputSchema: {
+        itemText: z.string().min(1),
+        areaLevel: z.number().int().min(1).max(99).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.explainItem({
+          itemText: args.itemText,
+          ...(args.areaLevel == null ? {} : {areaLevel: args.areaLevel}),
+        }),
+      ),
+  );
+
+  server.registerTool(
     "fb_simulate",
     {
       title: "Simulate drops",
@@ -473,6 +516,334 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           expectedRevision: args.expectedRevision,
           theme: args.theme,
           ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_export_option_file",
+    {
+      title: "Export the option file",
+      description:
+        "Write the live customizer option file to a project-local .options file (filters/option-<timestamp>.options by default).",
+      inputSchema: {path: z.string().min(1).optional()},
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.exportOptionFile({
+          ...(args.path == null ? {} : {path: args.path}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_import_option_file",
+    {
+      title: "Import an option file",
+      description:
+        "Replace the customizer option file from a project-local .options file. This changes base customization data; the previous state is snapshotted and restored on failure. Requires expectedRevision and confirm: IMPORT.",
+      inputSchema: {
+        path: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        confirm: z.enum(["IMPORT"]),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.importOptionFile({
+          path: args.path,
+          expectedRevision: args.expectedRevision,
+          confirm: args.confirm,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_list_presets",
+    {
+      title: "List modules/presets",
+      description:
+        "List FilterBlade modules for the current game. scope: official (default), public, or my. Returns saveStateName, name, author, views, tags, and description.",
+      inputSchema: {
+        scope: z.enum(["official", "public", "my"]).optional(),
+        query: z.string().min(1).max(200).optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.listPresets({
+          ...(args.scope == null ? {} : {scope: args.scope}),
+          ...(args.query == null ? {} : {query: args.query}),
+          ...(args.limit == null ? {} : {limit: args.limit}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_list_public_filters",
+    {
+      title: "List public filters",
+      description:
+        "List public profile filters for the current game from FilterBlade's browse endpoint. Returns saveStateName, name, author, views, tags, and description.",
+      inputSchema: {
+        query: z.string().min(1).max(200).optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.listPublicFilters({
+          ...(args.query == null ? {} : {query: args.query}),
+          ...(args.limit == null ? {} : {limit: args.limit}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_load_public_filter",
+    {
+      title: "Load a public filter",
+      description:
+        "Load one public profile filter by saveStateName. Snapshots the previous state and requires expectedRevision.",
+      inputSchema: {
+        saveStateName: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.loadPublicFilter({
+          saveStateName: args.saveStateName,
+          expectedRevision: args.expectedRevision,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_apply_preset",
+    {
+      title: "Apply a module/preset",
+      description:
+        "Add one module to the loaded filter and apply it. Requires expectedRevision; the previous state is snapshotted and restored on failure.",
+      inputSchema: {
+        presetId: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.applyPreset({
+          presetId: args.presetId,
+          expectedRevision: args.expectedRevision,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_remove_preset",
+    {
+      title: "Remove a module/preset",
+      description:
+        "Remove one active module from the loaded filter and reapply the remaining changes. Requires expectedRevision.",
+      inputSchema: {
+        presetId: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.removePreset({
+          presetId: args.presetId,
+          expectedRevision: args.expectedRevision,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_list_custom_sounds",
+    {
+      title: "List custom sounds",
+      description: "List custom sound files currently registered in the live FilterBlade session.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listCustomSounds()),
+  );
+
+  server.registerTool(
+    "fb_upload_custom_sound",
+    {
+      title: "Upload a custom sound",
+      description:
+        "Register a base64-encoded sound file under a name with an extension. The data lives in the live page only; export it before reloading. Max ~9 MB decoded.",
+      inputSchema: {
+        name: z.string().min(1).max(200),
+        base64: z.string().min(1),
+        mime: z.string().min(1).max(100).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.uploadCustomSound({
+          name: args.name,
+          base64: args.base64,
+          ...(args.mime == null ? {} : {mime: args.mime}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_remove_custom_sound",
+    {
+      title: "Remove a custom sound",
+      description: "Remove a custom sound by name from the live session.",
+      inputSchema: {name: z.string().min(1).max(200)},
+    },
+    (args) => handle(() => session.removeCustomSound(args.name)),
+  );
+
+  server.registerTool(
+    "fb_export_custom_sounds",
+    {
+      title: "Export custom sounds",
+      description:
+        "Write every custom sound with loaded data into a project-local directory (filters/sounds by default).",
+      inputSchema: {path: z.string().min(1).optional()},
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.exportCustomSounds({
+          ...(args.path == null ? {} : {path: args.path}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_list_custom_themes",
+    {
+      title: "List custom themes",
+      description:
+        "Read custom themes created by the Theme editor with their colors, sounds, effects, minimap icons, and entry counts.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listCustomThemes()),
+  );
+
+  server.registerTool(
+    "fb_get_theme",
+    {
+      title: "Read a custom theme",
+      description: "Read one custom theme by styleId or name.",
+      inputSchema: {styleId: z.string().min(1)},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.getTheme(args.styleId)),
+  );
+
+  server.registerTool(
+    "fb_create_theme",
+    {
+      title: "Create a custom theme",
+      description:
+        "Create a Theme-editor style with the given name. Names cannot contain underscores. Requires expectedRevision.",
+      inputSchema: {
+        name: z.string().min(1).max(60),
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.createTheme({
+          name: args.name,
+          expectedRevision: args.expectedRevision,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_edit_theme",
+    {
+      title: "Edit a custom theme",
+      description:
+        "Set colors, font size, sound, effect, minimap, or disableDropSound on one custom theme. Built-in themes cannot be edited. Requires expectedRevision.",
+      inputSchema: {
+        styleId: z.string().min(1),
+        style: themeStyleSchema,
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.editTheme({
+          styleId: args.styleId,
+          style: args.style,
+          expectedRevision: args.expectedRevision,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_delete_theme",
+    {
+      title: "Delete a custom theme",
+      description:
+        "Delete an unused custom theme. Refuses while entries still use it. Requires expectedRevision and confirm: DELETE.",
+      inputSchema: {
+        styleId: z.string().min(1),
+        confirm: z.enum(["DELETE"]),
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.deleteTheme({
+          styleId: args.styleId,
+          confirm: args.confirm,
+          expectedRevision: args.expectedRevision,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_rename_theme",
+    {
+      title: "Rename an unused custom theme",
+      description:
+        "Rename a custom theme by copying it under a new name and deleting the old one. Refuses while entries still use it. Requires expectedRevision.",
+      inputSchema: {
+        styleId: z.string().min(1),
+        name: z.string().min(1).max(60),
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.renameTheme({
+          styleId: args.styleId,
+          name: args.name,
+          expectedRevision: args.expectedRevision,
           ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
         }),
       ),
@@ -567,6 +938,100 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       annotations: {readOnlyHint: true},
     },
     (args) => handle(() => session.getBtm(args.btmName, args.includeAssignments ?? false)),
+  );
+
+  server.registerTool(
+    "fb_export_tier_list_csv",
+    {
+      title: "Export a tier list as CSV",
+      description:
+        "Write one tier list to a project-local CSV with baseType,tier,locked,entryId,ruleName. Uses filters/ by default.",
+      inputSchema: {
+        tierListId: entryIdInputSchema,
+        path: z.string().min(1).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.exportTierListCsv({
+          tierListId: args.tierListId,
+          ...(args.path == null ? {} : {path: args.path}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_import_tier_list_csv",
+    {
+      title: "Import a tier list from CSV",
+      description:
+        "Apply baseType,tier,locked rows to one tier list. Adds unknown bases, moves changed tiers, and updates locks. Supports dryRun and requires expectedRevision.",
+      inputSchema: {
+        tierListId: entryIdInputSchema,
+        path: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        dryRun: z.boolean().optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.importTierListCsv({
+          tierListId: args.tierListId,
+          path: args.path,
+          expectedRevision: args.expectedRevision,
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_export_btm_csv",
+    {
+      title: "Export a BTM as CSV",
+      description:
+        "Write one BTM's accepted assignments to a project-local CSV with baseType,tier,mode,locked. Uses filters/ by default.",
+      inputSchema: {
+        btmName: z.string().min(1),
+        path: z.string().min(1).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.exportBtmCsv({
+          btmName: args.btmName,
+          ...(args.path == null ? {} : {path: args.path}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_import_btm_csv",
+    {
+      title: "Import a BTM from CSV",
+      description:
+        "Apply baseType,tier,mode rows to one BTM. Adds unassigned bases and sets changed tiers/modes. Supports dryRun and requires expectedRevision.",
+      inputSchema: {
+        btmName: z.string().min(1),
+        path: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        dryRun: z.boolean().optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.importBtmCsv({
+          btmName: args.btmName,
+          path: args.path,
+          expectedRevision: args.expectedRevision,
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
   );
 
   server.registerTool(
@@ -832,9 +1297,9 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   server.registerTool(
     "fb_bulk_edit_custom_rules",
     {
-      title: "Bulk edit custom rule conditions",
+      title: "Bulk edit custom rules",
       description:
-        "Apply one condition set/remove operation to every matching loaded custom rule. Select by section, query, or entryIds; catalog rules are excluded because their conditions are not editable. Requires expectedRevision and the filter loaded in Customize. Supports dryRun. Default limit 100, hard cap 500.",
+        "Apply one condition set/remove, target-section, or priority operation to every matching loaded custom rule. Select by section, query, or entryIds; catalog rules are excluded. Requires expectedRevision and the filter loaded in Customize. Supports dryRun. Default limit 100, hard cap 500.",
       inputSchema: {
         expectedRevision: z.string().min(1),
         target: z.object({
@@ -972,6 +1437,32 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_undo",
+    {
+      title: "Undo the last mutation",
+      description:
+        "Revert to the snapshot recorded before the last mutation. Uses a persistent local undo stack and clears redo. Requires expectedRevision.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+      },
+    },
+    (args) => handle(() => session.undo(args.expectedRevision)),
+  );
+
+  server.registerTool(
+    "fb_redo",
+    {
+      title: "Redo the last undo",
+      description:
+        "Re-apply the state that the last fb_undo moved away from. Requires expectedRevision.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+      },
+    },
+    (args) => handle(() => session.redo(args.expectedRevision)),
+  );
+
+  server.registerTool(
     "fb_save_state",
     {
       title: "Save local checkpoint",
@@ -1066,6 +1557,73 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       annotations: {readOnlyHint: true},
     },
     (args) => handle(() => session.listSnapshots(args.limit)),
+  );
+
+  server.registerTool(
+    "fb_prune_snapshots",
+    {
+      title: "Prune snapshots",
+      description:
+        "Delete all but the newest N snapshots. Snapshots referenced by open operations are preserved. Supports dryRun.",
+      inputSchema: {
+        keep: z.number().int().min(1).max(200),
+        dryRun: z.boolean().optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.pruneSnapshots({
+          keep: args.keep,
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_tag_snapshot",
+    {
+      title: "Tag a snapshot",
+      description: "Update a snapshot's label so it is easy to find in fb_list_snapshots.",
+      inputSchema: {
+        snapshotId: z.string().min(1),
+        label: z.string().min(1).max(200),
+      },
+    },
+    (args) => handle(() => session.tagSnapshot(args.snapshotId, args.label)),
+  );
+
+  server.registerTool(
+    "fb_restore_latest",
+    {
+      title: "Restore the newest snapshot",
+      description: "Load the newest local snapshot after checking expectedRevision.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        async: z.boolean().optional(),
+      },
+    },
+    (args) => handle(() => session.restoreLatest(args.expectedRevision)),
+  );
+
+  server.registerTool(
+    "fb_export_snapshot",
+    {
+      title: "Export a snapshot",
+      description:
+        "Write a local snapshot to a project-local .filterBladeSaveFile without loading it. Uses filters/ by default.",
+      inputSchema: {
+        snapshotId: z.string().min(1),
+        path: z.string().min(1).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.exportSnapshot({
+          snapshotId: args.snapshotId,
+          ...(args.path == null ? {} : {path: args.path}),
+        }),
+      ),
   );
 
   server.registerTool(
@@ -1272,6 +1830,39 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       annotations: {readOnlyHint: true},
     },
     (args) => handle(() => session.myFiltersSharing(args.saveStateName)),
+  );
+
+  server.registerTool(
+    "fb_diff_cloud",
+    {
+      title: "Diff live filter against a cloud entry",
+      description:
+        "Compare the loaded filter with one My Filters cloud entry without loading it. Returns both revisions, structured changes, and a text diff.",
+      inputSchema: {saveStateName: z.string().min(1)},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.diffCloud(args.saveStateName)),
+  );
+
+  server.registerTool(
+    "fb_my_filters_export",
+    {
+      title: "Export a cloud entry to a local save file",
+      description:
+        "Download one My Filters entry into a project-local .filterBladeSaveFile without loading it. Uses filters/ by default.",
+      inputSchema: {
+        saveStateName: z.string().min(1),
+        path: z.string().min(1).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.myFiltersExport({
+          saveStateName: args.saveStateName,
+          ...(args.path == null ? {} : {path: args.path}),
+        }),
+      ),
   );
 
   server.registerTool(

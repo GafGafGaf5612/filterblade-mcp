@@ -186,6 +186,29 @@ export class StateStore {
     }
   }
 
+  async deleteSnapshot(id: string): Promise<boolean> {
+    const safeId = id.replace(/^sha256:/, "");
+    if (!/^[0-9a-f]{64}$/.test(safeId)) throw new Error("SNAPSHOT_NOT_FOUND");
+    const entries = await this.readIndex();
+    const next = entries.filter((entry) => entry.id !== safeId);
+    if (next.length === entries.length) return false;
+    await this.writeIndex(next);
+    await fs.rm(path.join(this.snapshotsDir, `${safeId}.filterBladeSaveFile.gz`), {force: true});
+    await fs.rm(path.join(this.snapshotsDir, `${safeId}.filterBladeSaveFile`), {force: true});
+    return true;
+  }
+
+  async tagSnapshot(id: string, label: string): Promise<SnapshotMeta> {
+    const safeId = id.replace(/^sha256:/, "");
+    const entries = await this.readIndex();
+    const entry = entries.find((candidate) => candidate.id === safeId);
+    if (!entry) throw new Error("SNAPSHOT_NOT_FOUND");
+    entry.label = label;
+    entry.ts = new Date().toISOString();
+    await this.writeIndex(entries);
+    return entry;
+  }
+
   async cleanup(now = Date.now()): Promise<{removed: number; freedBytes: number}> {
     await this.ensureDirs();
     let removed = 0;
