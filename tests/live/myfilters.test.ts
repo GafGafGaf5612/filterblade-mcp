@@ -120,6 +120,25 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
         duplicateId = null;
       }
       if (created) {
+        const latestMeta = (await session.myFiltersList()).find(
+          (filter) => filter.saveStateName === created?.saveStateName,
+        );
+        const metadata = await session.myFiltersSetMetadata({
+          saveStateName: created.saveStateName,
+          description: "Agent metadata test",
+          tags: [1, 2],
+          expectedIterationCount: latestMeta?.iterationCount ?? created.iterationCount,
+          confirm: "SAVE",
+        });
+        assert.equal(metadata.description, "Agent metadata test");
+        assert.deepEqual(metadata.tags, [1, 2]);
+      }
+      if (created) {
+        const prune = await session.myFiltersPrune({namePrefix: "Agent Test ", dryRun: true});
+        assert.equal(prune.dryRun, true);
+        assert.ok(prune.candidates.some((candidate) => candidate.saveStateName === created?.saveStateName));
+      }
+      if (created) {
         const current = await session.status();
         const latest = (await session.myFiltersList()).find((filter) => filter.saveStateName === created?.saveStateName);
         const deleted = await session.myFiltersDelete(

@@ -163,6 +163,9 @@ const lintIssueSchema = z.object({
     "DUPLICATE_STYLE",
     "TIER_LIST_DUPLICATE_BASE",
     "BTM_MULTI_TIER",
+    "INVALID_STYLE_COMBO",
+    "MISSING_CUSTOM_SOUND",
+    "EMPTY_BASE_TYPE_LIST",
     "LINE_TOO_LONG",
   ]),
   message: z.string(),
@@ -1503,7 +1506,27 @@ export class FilterBladeSession {
     limit: number,
   ): Promise<Array<{entryId: string | number; name: string}>> {
     if (target.section != null) {
-      return (await this.resolveBulkCustomTargets(target)).slice(0, limit + 1);
+      const custom = await this.resolveBulkCustomTargets(target);
+      const combined: Array<{entryId: string | number; name: string}> = [...custom];
+      const seen = new Set(combined.map((item) => String(item.entryId)));
+      let cursor: string | null = null;
+      do {
+        const page = await this.listRules({
+          section: target.section,
+          activeOnly: !target.includeInactive,
+          limit: 100,
+          ...(cursor == null ? {} : {cursor}),
+        });
+        for (const rule of page.rules) {
+          const key = String(rule.entryId);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          combined.push({entryId: rule.entryId, name: rule.name});
+          if (combined.length > limit) return combined;
+        }
+        cursor = page.nextCursor;
+      } while (cursor != null);
+      return combined;
     }
     if (target.entryIds?.length) {
       const out: Array<{entryId: string | number; name: string}> = [];
@@ -1597,6 +1620,131 @@ export class FilterBladeSession {
       ...(input.idempotencyKey == null ? {} : {idempotencyKey: input.idempotencyKey}),
     });
     return {...result, matched: targets.length, targets: sorted};
+  }
+
+  async previewFilter(input: {strictness?: string; offset?: number; limit?: number} = {}): Promise<{
+    revision: string;
+    files: Array<{
+      index: number;
+      strictness: string;
+      text: string;
+      totalLines: number;
+      offset: number;
+      limit: number;
+    }>;
+  }> {
+    const raw = await this.bridge.call<
+      | {files: Array<{index: number; strictness: string; text: string}>; saveState: unknown}
+      | BridgeError
+    >("exportVariants", [null], 180_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    const offset = Math.max(0, Math.trunc(input.offset ?? 0));
+    const limit = Math.max(1, Math.min(Math.trunc(input.limit ?? 200), 5000));
+    const wanted = input.strictness == null ? null : String(input.strictness);
+    const files = raw.files
+      .filter((file) => wanted == null || file.strictness === wanted)
+      .map((file) => {
+        const lines = String(file.text).split(/\r?\n/);
+        return {
+          index: file.index,
+          strictness: file.strictness,
+          text: lines.slice(offset, offset + limit).join("\n"),
+          totalLines: lines.length,
+          offset,
+          limit,
+        };
+      });
+    if (wanted != null && files.length === 0) throw new Error("STRICTNESS_NOT_FOUND");
+    return {revision: revisionOf(raw.saveState), files};
+  }
+
+  async searchRules(input: {
+    query?: string;
+    baseType?: string;
+    class?: string;
+    rarity?: string;
+    ident?: string;
+    value?: unknown;
+    tier?: string;
+    section?: string;
+    limit?: number;
+    offset?: number;
+  } = {}): Promise<{revision: string; total: number; rules: Array<Record<string, unknown>>}> {
+    const raw = await this.bridge.call<
+      {total: number; rules: Array<Record<string, unknown>>} | BridgeError
+    >("searchRules", [input], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return {revision: revisionOf(await this.getState()), total: raw.total, rules: raw.rules};
+  }
+
+  async findBaseType(baseType: string): Promise<{
+    baseType: string;
+    total: number;
+    rules: Array<Record<string, unknown>>;
+    tierLists: Array<Record<string, unknown>>;
+    btmLayers: Array<Record<string, unknown>>;
+    revision: string;
+  }> {
+    if (!baseType || baseType.trim().length === 0) throw new Error("BASE_TYPE_REQUIRED");
+    const raw = await this.bridge.call<
+      | {
+          baseType: string;
+          total: number;
+          rules: Array<Record<string, unknown>>;
+          tierLists: Array<Record<string, unknown>>;
+          btmLayers: Array<Record<string, unknown>>;
+          revision: string;
+        }
+      | BridgeError
+    >("findBaseType", [baseType], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async doctor(): Promise<{
+    ok: boolean;
+    checks: Array<{name: string; ok: boolean; detail: string}>;
+  }> {
+    const checks: Array<{name: string; ok: boolean; detail: string}> = [];
+    let status: Status | null = null;
+    try {
+      status = await this.status();
+      checks.push({name: "browser", ok: true, detail: `${status.appVersion} on ${status.browser}`});
+      checks.push({name: "login", ok: status.loggedIn, detail: status.userName ?? "not logged in"});
+      checks.push({name: "bridge", ok: !!status.verified, detail: status.fingerprint});
+      checks.push({name: "filter", ok: !!status.saveLoaded, detail: `${status.filterName} / ${status.strictness}`});
+    } catch (error) {
+      checks.push({name: "browser", ok: false, detail: error instanceof Error ? error.message : String(error)});
+    }
+    try {
+      const open = await this.operations.listOpen();
+      checks.push({name: "journal", ok: open.length === 0, detail: open.length === 0 ? "no open operations" : `${open.length} open`});
+    } catch (error) {
+      checks.push({name: "journal", ok: false, detail: error instanceof Error ? error.message : String(error)});
+    }
+    try {
+      const snapshots = await this.store.listSnapshots(200);
+      checks.push({name: "snapshots", ok: true, detail: `${snapshots.length} retained`});
+    } catch (error) {
+      checks.push({name: "snapshots", ok: false, detail: error instanceof Error ? error.message : String(error)});
+    }
+    for (const relative of ["state", "filters"]) {
+      try {
+        const info = await stat(path.join(this.store.root, relative));
+        checks.push({name: `path:${relative}`, ok: info.isDirectory(), detail: path.join(this.store.root, relative)});
+      } catch (error) {
+        checks.push({name: `path:${relative}`, ok: false, detail: error instanceof Error ? error.message : String(error)});
+      }
+    }
+    try {
+      const lockPath = path.join(this.store.root, ".data", "filterblade-mcp.lock");
+      const raw = await readFile(lockPath, "utf8");
+      const lock = JSON.parse(raw) as {pid?: unknown};
+      checks.push({name: "lock", ok: true, detail: `pid ${String(lock.pid ?? "unknown")}`});
+    } catch (error) {
+      checks.push({name: "lock", ok: true, detail: "no lock file visible"});
+    }
+    return {ok: checks.every((check) => check.ok), checks};
   }
 
   async filterStats(): Promise<{
@@ -1728,6 +1876,10 @@ export class FilterBladeSession {
         "PRESET_UI_UNAVAILABLE",
         "PRESET_LIST_FAILED",
         "PRESET_SCOPE_INVALID",
+        "PRESET_SAVE_FAILED",
+        "PRESET_DELETE_FAILED",
+        "PRESET_NOT_FOUND",
+        "NOT_LOGGED_IN",
         "OPTION_TEXT_REQUIRED",
         "OPTION_FILE_TOO_LARGE",
         "OPTION_TEXT_INVALID",
@@ -1813,7 +1965,16 @@ export class FilterBladeSession {
     return {directory, files, errors};
   }
 
-  async listPresets(input: {scope?: string; query?: string; limit?: number} = {}): Promise<{
+  async listPresets(input: {
+    scope?: string;
+    query?: string;
+    author?: string;
+    tags?: string[];
+    minViews?: number;
+    recentDays?: number;
+    limit?: number;
+    offset?: number;
+  } = {}): Promise<{
     revision: string;
     scope: string;
     presets: Array<Record<string, unknown>>;
@@ -1825,7 +1986,62 @@ export class FilterBladeSession {
     return raw;
   }
 
-  async listPublicFilters(input: {query?: string; limit?: number} = {}): Promise<{
+  async savePreset(input: {
+    name: string;
+    description?: string;
+    tags?: number[];
+    expectedRevision: string;
+    confirm: string;
+    idempotencyKey?: string;
+  }): Promise<{
+    beforeRevision: string;
+    presetId: string;
+    displayName: string;
+    iterationCount: number;
+    revision: string;
+  }> {
+    if (!input.name) throw new Error("PRESET_NAME_REQUIRED");
+    if (input.confirm !== "SAVE") throw new Error("CONFIRM_REQUIRED: expected SAVE");
+    return this.themeCall("fb_save_preset", input, (opId) =>
+      this.bridge.call<{
+        data: {beforeRevision: string; presetId: string; displayName: string; iterationCount: number};
+      } | BridgeError>("savePreset", [{
+        name: input.name,
+        ...(input.description == null ? {} : {description: input.description}),
+        ...(input.tags == null ? {} : {tags: input.tags}),
+        expectedRevision: input.expectedRevision,
+        confirm: input.confirm,
+      }, opId], 180_000),
+    );
+  }
+
+  async deletePreset(input: {
+    presetId: string;
+    expectedIterationCount: number;
+    confirm: string;
+    idempotencyKey?: string;
+  }): Promise<{presetId: string; deleted: boolean; revision: string}> {
+    if (!input.presetId) throw new Error("PRESET_ID_REQUIRED");
+    if (input.confirm !== "DELETE") throw new Error("CONFIRM_REQUIRED: expected DELETE");
+    const current = await this.status();
+    return this.themeCall("fb_delete_preset", {expectedRevision: current.revision, ...input}, (opId) =>
+      this.bridge.call<{data: {presetId: string; deleted: boolean}} | BridgeError>(
+        "deletePreset",
+        [input.presetId, input.expectedIterationCount, input.confirm, opId],
+        180_000,
+      ),
+    );
+  }
+
+  async listPublicFilters(input: {
+    query?: string;
+    author?: string;
+    tags?: string[];
+    minViews?: number;
+    recentDays?: number;
+    limit?: number;
+    offset?: number;
+  } = {}): Promise<{
     revision: string;
     filters: Array<Record<string, unknown>>;
   }> {
@@ -1913,6 +2129,136 @@ export class FilterBladeSession {
         data: {beforeRevision: string; presetId: string; activePresets: string[]};
       } | BridgeError>("removePreset", [input.presetId, input.expectedRevision, opId], 180_000),
     );
+  }
+
+  async exportTheme(input: {styleId: string; path?: string}): Promise<{
+    path: string;
+    styleId: string;
+    bytes: number;
+  }> {
+    const found = await this.getTheme(input.styleId);
+    const theme = found.theme;
+    const target = input.path
+      ? assertInsideProject(this.store.root, input.path)
+      : path.join(this.store.root, "filters", `theme-${String(theme.styleId || "custom").replace(/[^a-z0-9_.-]+/gi, "_")}.json`);
+    if (path.extname(target).toLowerCase() !== ".json") throw new Error("THEME_TARGET_INVALID: expected .json");
+    const payload = {
+      format: "filterblade-theme",
+      version: 1,
+      styleId: theme.styleId,
+      name: theme.name,
+      style: theme.style,
+      sound: theme.sound,
+      effect: theme.effect,
+      minimap: theme.minimap,
+      disableDropSound: theme.disableDropSound,
+    };
+    await writeFile(target, JSON.stringify(payload, null, 2), "utf8");
+    const info = await stat(target);
+    return {path: target, styleId: String(theme.styleId), bytes: info.size};
+  }
+
+  async importTheme(input: {
+    path: string;
+    expectedRevision: string;
+    name?: string;
+    dryRun?: boolean;
+  }): Promise<{
+    path: string;
+    styleId: string;
+    name: string;
+    revision: string;
+    dryRun: boolean;
+  }> {
+    const source = assertInsideProject(this.store.root, input.path);
+    const parsed = JSON.parse(await readFile(source, "utf8")) as Record<string, unknown>;
+    if (parsed == null || typeof parsed !== "object") throw new Error("THEME_FILE_INVALID");
+    const name = input.name ?? (parsed.name == null ? "" : String(parsed.name));
+    if (!name) throw new Error("THEME_NAME_REQUIRED");
+    const style = parsed.style && typeof parsed.style === "object" ? parsed.style as Record<string, unknown> : {};
+    const styleInput: Record<string, unknown> = {
+      ...style,
+      ...(parsed.sound === undefined ? {} : {sound: parsed.sound}),
+      ...(parsed.effect === undefined ? {} : {effect: parsed.effect}),
+      ...(parsed.minimap === undefined ? {} : {minimap: parsed.minimap}),
+      ...(parsed.disableDropSound === undefined ? {} : {disableDropSound: parsed.disableDropSound}),
+    };
+    if (input.dryRun) {
+      return {path: input.path, styleId: "", name, revision: input.expectedRevision, dryRun: true};
+    }
+    const created = await this.createTheme({name, expectedRevision: input.expectedRevision});
+    const styleId = String(created.theme.styleId);
+    try {
+      const edited = await this.editTheme({
+        styleId,
+        style: styleInput,
+        expectedRevision: created.revision,
+      });
+      return {path: input.path, styleId, name, revision: edited.revision, dryRun: false};
+    } catch (error) {
+      const current = await this.status();
+      await this.deleteTheme({styleId, confirm: "DELETE", expectedRevision: current.revision}).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async fixLint(input: {codes?: string[]; dryRun?: boolean} = {}): Promise<{
+    planned: Array<{entryId: string; code: string; ident: string; lineIndex: number; identIndex: number}>;
+    applied: number;
+    dryRun: boolean;
+    revision: string;
+  }> {
+    const wanted = new Set((input.codes ?? ["DUPLICATE_CONDITION", "EMPTY_BASE_TYPE_LIST"]).map(String));
+    const lint = await this.lintFilter({maxIssues: 1000});
+    const byEntry = new Map<string, Set<string>>();
+    for (const issue of lint.issues) {
+      if (!wanted.has(issue.code)) continue;
+      const entryId = String(issue.entryId);
+      if (entryId.length === 0) continue;
+      if (!byEntry.has(entryId)) byEntry.set(entryId, new Set());
+      byEntry.get(entryId)?.add(issue.code);
+    }
+    const planned: Array<{entryId: string; code: string; ident: string; lineIndex: number; identIndex: number}> = [];
+    const ops: CustomRuleOp[] = [];
+    for (const [entryId, codes] of byEntry) {
+      let details: CustomRuleDetails;
+      try {
+        details = await this.getCustomRule(entryId);
+      } catch (error) {
+        continue;
+      }
+      const conditions = details.conditions ?? [];
+      if (codes.has("EMPTY_BASE_TYPE_LIST")) {
+        for (const condition of conditions) {
+          if (condition.ident !== "BaseType" || !Array.isArray(condition.value) || condition.value.length > 0) continue;
+          planned.push({entryId, code: "EMPTY_BASE_TYPE_LIST", ident: condition.ident, lineIndex: condition.lineIndex, identIndex: condition.identIndex});
+          ops.push({op: "removeCondition", entryId, ident: condition.ident, lineIndex: condition.lineIndex, identIndex: condition.identIndex});
+        }
+      }
+      if (codes.has("DUPLICATE_CONDITION")) {
+        const seen = new Set<string>();
+        for (const condition of conditions) {
+          if (condition.kind !== "condition") continue;
+          const key = [condition.ident, JSON.stringify(condition.operator), JSON.stringify(condition.value)].join("|");
+          if (!seen.has(key)) {
+            seen.add(key);
+            continue;
+          }
+          planned.push({entryId, code: "DUPLICATE_CONDITION", ident: condition.ident, lineIndex: condition.lineIndex, identIndex: condition.identIndex});
+          ops.push({op: "removeCondition", entryId, ident: condition.ident, lineIndex: condition.lineIndex, identIndex: condition.identIndex});
+        }
+      }
+    }
+    const current = await this.status();
+    if (input.dryRun || ops.length === 0) {
+      return {planned, applied: 0, dryRun: !!input.dryRun, revision: current.revision};
+    }
+    const result = await this.editCustomRule({
+      expectedRevision: current.revision,
+      ops,
+      dryRun: false,
+    });
+    return {planned, applied: ops.length, dryRun: false, revision: result.revision};
   }
 
   async listCustomThemes(): Promise<{
@@ -3044,6 +3390,68 @@ export class FilterBladeSession {
     };
   }
 
+  async getRuleHistory(entryId: string, limit = 20): Promise<{
+    entryId: string;
+    name: string;
+    itemTag: string;
+    scanned: number;
+    truncated: boolean;
+    history: Array<{
+      snapshotId: string;
+      label: string;
+      ts: string;
+      revision: string;
+      changes: ChangeDiff[];
+    }>;
+  }> {
+    if (!entryId) throw new Error("ENTRY_ID_REQUIRED");
+    const entry = await this.getEntry(entryId);
+    const keys = new Set([
+      String(entryId),
+      entry.name,
+      entry.itemTag,
+    ].filter((value) => value != null && String(value).length > 0).map(String));
+    const maxSnapshots = Math.max(1, Math.min(Math.trunc(limit), 50));
+    const snapshots = await this.store.listSnapshots(maxSnapshots);
+    const states: Array<{snapshot: SnapshotMeta | null; state: unknown}> = [
+      {snapshot: null, state: await this.getState()},
+    ];
+    for (const snapshot of snapshots) {
+      states.push({snapshot, state: await this.store.readSnapshot(snapshot.id)});
+    }
+    const history: Array<{
+      snapshotId: string;
+      label: string;
+      ts: string;
+      revision: string;
+      changes: ChangeDiff[];
+    }> = [];
+    for (let index = 0; index < states.length - 1; index++) {
+      const current = states[index]!;
+      const previous = states[index + 1]!;
+      const changes = diffSaveStates(previous.state, current.state).filter((change) =>
+        keys.has(String(change.ruleId)) || String(change.ruleId).includes(String(entryId)),
+      );
+      if (changes.length === 0) continue;
+      const snapshot = current.snapshot;
+      history.push({
+        snapshotId: snapshot ? snapshot.id : "live",
+        label: snapshot ? snapshot.label : "live",
+        ts: snapshot ? snapshot.ts : new Date().toISOString(),
+        revision: snapshot ? snapshot.revision : revisionOf(current.state),
+        changes,
+      });
+    }
+    return {
+      entryId: String(entry.entryId),
+      name: entry.name,
+      itemTag: entry.itemTag,
+      scanned: states.length,
+      truncated: snapshots.length >= maxSnapshots,
+      history,
+    };
+  }
+
   async diff(input: {fromSnapshotId?: string} = {}): Promise<{
     fromRevision: string;
     toRevision: string;
@@ -3884,6 +4292,104 @@ export class FilterBladeSession {
       await hooks.checkpoint(result, expectedRevision);
       return result;
     });
+  }
+
+  async myFiltersSetMetadata(input: {
+    saveStateName: string;
+    description?: string | null;
+    tags?: number[];
+    icon?: string | null;
+    autoUpdate?: string | null;
+    expectedIterationCount: number;
+    confirm: string;
+  }): Promise<{
+    saveStateName: string;
+    displayName: string;
+    description: string | null;
+    tags: number[];
+    icon: string | null;
+    autoUpdate: string | null;
+    iterationCount: number;
+  }> {
+    if (!input.saveStateName) throw new Error("SAVE_STATE_NAME_REQUIRED");
+    if (input.confirm !== "SAVE") throw new Error("CONFIRM_REQUIRED: expected SAVE");
+    const meta: Record<string, unknown> = {};
+    if (input.description !== undefined) meta.description = input.description;
+    if (input.tags !== undefined) meta.tags = input.tags;
+    if (input.icon !== undefined) meta.icon = input.icon;
+    if (input.autoUpdate !== undefined) meta.autoUpdate = input.autoUpdate;
+    if (Object.keys(meta).length === 0) throw new Error("METADATA_REQUIRED");
+    const raw = await this.bridge.call<
+      | {
+          saveStateName: string;
+          displayName: string;
+          description: string | null;
+          tags: number[];
+          icon: string | null;
+          autoUpdate: string | null;
+          iterationCount: number;
+        }
+      | BridgeError
+    >("myFiltersSetMetadata", [input.saveStateName, meta, input.expectedIterationCount, input.confirm], 120_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async myFiltersPrune(input: {
+    namePrefix?: string;
+    olderThanDays?: number;
+    keep?: number;
+    includePublic?: boolean;
+    confirm?: string;
+    dryRun?: boolean;
+  }): Promise<{
+    candidates: Array<{saveStateName: string; displayName: string; iterationCount: number; dateModified: number}>;
+    deleted: string[];
+    backups: string[];
+    errors: Array<{saveStateName: string; error: string}>;
+    dryRun: boolean;
+  }> {
+    if (!input.dryRun && input.confirm !== "PRUNE") throw new Error("CONFIRM_REQUIRED: expected PRUNE");
+    const list = await this.myFiltersList();
+    const prefix = input.namePrefix == null ? "" : String(input.namePrefix);
+    const cutoff = input.olderThanDays == null ? null : Date.now() - Math.max(0, input.olderThanDays) * 86400_000;
+    const keep = Math.max(0, Math.trunc(input.keep ?? 0));
+    const matching = list
+      .filter((filter) => (input.includePublic ? true : !filter.isPublic))
+      .filter((filter) => prefix.length === 0 || filter.displayName.startsWith(prefix))
+      .filter((filter) => cutoff == null || filter.dateModified <= cutoff)
+      .sort((left, right) => (right.dateModified || 0) - (left.dateModified || 0));
+    const candidates = matching.slice(keep).map((filter) => ({
+      saveStateName: filter.saveStateName,
+      displayName: filter.displayName,
+      iterationCount: filter.iterationCount,
+      dateModified: filter.dateModified,
+    }));
+    if (input.dryRun) {
+      return {candidates, deleted: [], backups: [], errors: [], dryRun: true};
+    }
+    const deleted: string[] = [];
+    const backups: string[] = [];
+    const errors: Array<{saveStateName: string; error: string}> = [];
+    for (const candidate of candidates) {
+      try {
+        const current = await this.status();
+        const result = await this.myFiltersDelete(
+          candidate.saveStateName,
+          current.revision,
+          candidate.iterationCount,
+          "DELETE",
+        );
+        deleted.push(candidate.saveStateName);
+        backups.push(result.backupPath);
+      } catch (error) {
+        errors.push({
+          saveStateName: candidate.saveStateName,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return {candidates, deleted, backups, errors, dryRun: false};
   }
 
   async myFiltersSharing(saveStateName: string): Promise<MyFiltersSharingResult> {

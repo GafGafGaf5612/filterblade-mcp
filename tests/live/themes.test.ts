@@ -45,10 +45,29 @@ test("live custom theme create, edit, rename, and delete", {skip: !live}, async 
       assert.equal(styleOfTheme(edited.theme).textColor, "rgb(255, 0, 0)");
       assert.equal(styleOfTheme(edited.theme).fontSize, 42);
 
+      const exported = await session.exportTheme({
+        styleId: createdId,
+        path: "state/live-theme.json",
+      });
+      assert.ok(exported.bytes > 0);
+      const imported = await session.importTheme({
+        path: "state/live-theme.json",
+        expectedRevision: edited.revision,
+        name: `Agent Theme ${suffix} Imported`,
+      });
+      assert.match(imported.styleId, /^\.custom_/);
+      const importedTheme = await session.getTheme(imported.styleId);
+      assert.equal(styleOfTheme(importedTheme.theme).textColor, "rgb(255, 0, 0)");
+      await session.deleteTheme({
+        styleId: imported.styleId,
+        confirm: "DELETE",
+        expectedRevision: imported.revision,
+      });
+
       const renamed = await session.renameTheme({
         styleId: createdId,
         name: secondName,
-        expectedRevision: edited.revision,
+        expectedRevision: (await session.status()).revision,
       });
       const renamedId = String(renamed.theme.styleId);
       assert.notEqual(renamedId, createdId);
@@ -75,5 +94,6 @@ test("live custom theme create, edit, rename, and delete", {skip: !live}, async 
   } finally {
     await cdp.close();
     await rm(backupPath, {force: true});
+    await rm("state/live-theme.json", {force: true});
   }
 });

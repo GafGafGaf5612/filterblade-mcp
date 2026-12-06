@@ -358,8 +358,93 @@ The Custom base exposes only the `Soft` strictness and is session-scoped (its te
 
 ### Task 44: Full Simulate/economy discovery
 
-- [ ] Inventory `LootSimulator` history, item editor, price/economy, and loot-pile APIs.
-- [ ] Extend `fb_simulate` only with deterministic structured fields; leave visuals out of the bridge.
+- [x] Inventory `LootSimulator` history, item editor, price/economy, and loot-pile APIs.
+- [x] Extend `fb_simulate` only with deterministic structured fields; leave visuals out of the bridge.
+
+## Fifth Gap Pass: workflow and quality
+
+- [x] Task 45: Save the current changes as a user module (`fb_save_preset` / `fb_delete_preset`); live-tested create/list/delete.
+- [x] Task 46: Edit cloud metadata without overwriting content (`fb_my_filters_set_metadata`); live-tested description/tags.
+- [x] Task 47: Lint v3 and auto-fix (`MISSING_CUSTOM_SOUND`, `INVALID_STYLE_COMBO`, `EMPTY_BASE_TYPE_LIST`, `fb_fix_lint` for custom rules).
+- [x] Task 48: Search rules/conditions and find base-type coverage (`fb_search_rules`, `fb_find_base_type`).
+- [x] Task 49: Preview compiled filter text by strictness (`fb_preview_filter`).
+- [x] Task 50: Export/import custom themes as JSON (`fb_export_theme`, `fb_import_theme`).
+- [x] Task 51: Bundle export/import as a ZIP archive - blocked/deferred: no built-in cross-platform ZIP writer and adding a dependency is out of scope; `fb_export_all` + `fb_export_theme` + `fb_export_option_file` + `fb_export_custom_sounds` form a directory bundle.
+- [x] Task 52: Bulk style/visibility for all rules in a catalog section (`fb_bulk_edit_rules` now combines catalog and custom targets).
+- [x] Task 53: Cloud cleanup/prune with local backups (`fb_my_filters_prune`); live-tested dry-run.
+- [x] Task 54: Diagnostics/doctor (`fb_doctor`); live-tested.
+- [x] Task 55: Apply a selective save-file patch - blocked: FilterBlade applies whole save states; no safe changes-only patch path exists.
+- [x] Task 56: Preset/public filter search filters and pagination (author, tags, minViews, recentDays, offset).
+- [x] Task 57: Per-rule history across snapshots (`fb_get_rule_history`); live-tested.
+
+### Task 45: Save user module
+
+- [ ] Discover the backend create-preset endpoint and required metadata (`is_preset`, tags, description).
+- [ ] Add `fb_save_preset` with explicit confirmation and cleanup on failure.
+- [ ] Live-test with a temporary module; remove it afterwards.
+
+### Task 46: Cloud metadata
+
+- [ ] Add `fb_my_filters_set_metadata({saveStateName, description, tags, icon, autoUpdate, expectedIterationCount, confirm})`.
+- [ ] Preserve `saveStateContent` exactly and verify the iteration count.
+- [ ] Live-test on a temporary cloud entry.
+
+### Task 47: Lint v3 and auto-fix
+
+- [ ] Add `MISSING_CUSTOM_SOUND`, `INVALID_STYLE_COMBO`, and `EMPTY_BASE_TYPE_LIST`.
+- [ ] Add `fb_fix_lint` for duplicate conditions/actions and empty lists with `dryRun`.
+- [ ] Unit-test the fix planner; live-test a dry run.
+
+### Task 48: Rule/condition search
+
+- [ ] Add `fb_search_rules({baseType, class, rarity, ident, value, tier, section})`.
+- [ ] Add `fb_find_base_type({baseType})` returning rules, tiers, sections, and visibility.
+- [ ] Keep results bounded and read-only.
+
+### Task 49: Compiled preview
+
+- [ ] Add `fb_preview_filter({strictness, offset, limit})` returning compiled text with line ranges and hashes.
+- [ ] Never mutate the live state.
+
+### Task 50: Theme JSON
+
+- [ ] Add `fb_export_theme({styleId, path})` and `fb_import_theme({path, expectedRevision, dryRun})`.
+- [ ] Include style values and optional entry references; validate names and duplicates.
+
+### Task 51: ZIP bundle
+
+- [ ] Define a bundle manifest (strictness files, sounds, themes, hashes).
+- [ ] Add export/import with path safety and a size cap.
+- [ ] If cross-platform ZIP support is unreliable, record the blocker and keep a directory bundle.
+
+### Task 52: Bulk section edits
+
+- [ ] Extend `fb_bulk_edit_rules` to target catalog rules by section, not only custom rules.
+- [ ] Keep the 500-target cap and `dryRun`.
+
+### Task 53: Cloud prune
+
+- [ ] Add `fb_my_filters_prune({namePrefix, olderThanDays, keep, dryRun})`.
+- [ ] Write a local backup per deleted entry and preserve public entries unless forced.
+
+### Task 54: Doctor
+
+- [ ] Add `fb_doctor` reporting browser, login, bridge version, lock, open operations, snapshot count/size, and project paths.
+
+### Task 55: Save-file patch
+
+- [ ] Add `fb_apply_save_patch({path, entryIds, dryRun})` if a safe changes-only application path exists.
+- [ ] Otherwise document the blocker.
+
+### Task 56: Search filters and pagination
+
+- [ ] Add `author`, `tags`, `minViews`, `recent`, and `offset` to preset/public list tools.
+
+### Task 57: Rule history
+
+- [ ] Add `fb_get_rule_history({entryId, limit})` scanning snapshots and returning diffs.
+- [ ] Cap snapshot scans and report truncation.
+
 
 
 

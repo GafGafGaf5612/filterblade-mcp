@@ -230,6 +230,90 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_preview_filter",
+    {
+      title: "Preview compiled filter text",
+      description:
+        "Compile the filter for one or all strictness levels and return a sliced text preview without writing files or changing the live state.",
+      inputSchema: {
+        strictness: z.string().min(1).optional(),
+        offset: z.number().int().min(0).optional(),
+        limit: z.number().int().min(1).max(5000).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.previewFilter({
+          ...(args.strictness == null ? {} : {strictness: args.strictness}),
+          ...(args.offset == null ? {} : {offset: args.offset}),
+          ...(args.limit == null ? {} : {limit: args.limit}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_search_rules",
+    {
+      title: "Search rules by condition",
+      description:
+        "Read-only rule search by name, baseType, class, rarity, tier, section, or a specific condition ident/value.",
+      inputSchema: {
+        query: z.string().min(1).optional(),
+        baseType: z.string().min(1).optional(),
+        class: z.string().min(1).optional(),
+        rarity: z.string().min(1).optional(),
+        ident: z.string().min(1).optional(),
+        value: z.unknown().optional(),
+        tier: z.string().min(1).optional(),
+        section: z.string().min(1).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+        offset: z.number().int().min(0).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.searchRules({
+          ...(args.query == null ? {} : {query: args.query}),
+          ...(args.baseType == null ? {} : {baseType: args.baseType}),
+          ...(args.class == null ? {} : {class: args.class}),
+          ...(args.rarity == null ? {} : {rarity: args.rarity}),
+          ...(args.ident == null ? {} : {ident: args.ident}),
+          ...(args.value === undefined ? {} : {value: args.value}),
+          ...(args.tier == null ? {} : {tier: args.tier}),
+          ...(args.section == null ? {} : {section: args.section}),
+          ...(args.limit == null ? {} : {limit: args.limit}),
+          ...(args.offset == null ? {} : {offset: args.offset}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_find_base_type",
+    {
+      title: "Find a base type",
+      description:
+        "Find every rule, tier-list placement, and BTM layer assignment for one base type.",
+      inputSchema: {baseType: z.string().min(1)},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.findBaseType(args.baseType)),
+  );
+
+  server.registerTool(
+    "fb_doctor",
+    {
+      title: "Diagnose the FilterBlade bridge",
+      description:
+        "Check browser, login, bridge fingerprint, filter state, open operations, snapshots, paths, and lock file.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.doctor()),
+  );
+
+  server.registerTool(
     "fb_get_filter_stats",
     {
       title: "Filter statistics",
@@ -239,6 +323,26 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       annotations: {readOnlyHint: true},
     },
     () => handle(() => session.filterStats()),
+  );
+
+  server.registerTool(
+    "fb_fix_lint",
+    {
+      title: "Fix safe lint issues",
+      description:
+        "Remove duplicate conditions and empty BaseType conditions from custom rules. Catalog rules are not modified. Use dryRun first.",
+      inputSchema: {
+        codes: z.array(z.enum(["DUPLICATE_CONDITION", "EMPTY_BASE_TYPE_LIST"])).min(1).optional(),
+        dryRun: z.boolean().optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.fixLint({
+          ...(args.codes == null ? {} : {codes: args.codes}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+        }),
+      ),
   );
 
   server.registerTool(
@@ -563,6 +667,58 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_save_preset",
+    {
+      title: "Save the current changes as a module",
+      description:
+        "Save the current change groups as a user module/preset with a name, description, and tags. Requires expectedRevision and confirm: SAVE.",
+      inputSchema: {
+        name: z.string().min(1).max(100),
+        description: z.string().max(5000).optional(),
+        tags: z.array(z.number().int().min(0)).max(50).optional(),
+        expectedRevision: z.string().min(1),
+        confirm: z.enum(["SAVE"]),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.savePreset({
+          name: args.name,
+          ...(args.description == null ? {} : {description: args.description}),
+          ...(args.tags == null ? {} : {tags: args.tags}),
+          expectedRevision: args.expectedRevision,
+          confirm: args.confirm,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_delete_preset",
+    {
+      title: "Delete a saved module",
+      description:
+        "Delete a user module by id with a local confirmation. Requires expectedIterationCount and confirm: DELETE.",
+      inputSchema: {
+        presetId: z.string().min(1),
+        expectedIterationCount: z.number().int().min(0),
+        confirm: z.enum(["DELETE"]),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.deletePreset({
+          presetId: args.presetId,
+          expectedIterationCount: args.expectedIterationCount,
+          confirm: args.confirm,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
     "fb_list_presets",
     {
       title: "List modules/presets",
@@ -571,7 +727,12 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       inputSchema: {
         scope: z.enum(["official", "public", "my"]).optional(),
         query: z.string().min(1).max(200).optional(),
+        author: z.string().min(1).max(200).optional(),
+        tags: z.array(z.string().min(1)).max(50).optional(),
+        minViews: z.number().int().min(0).optional(),
+        recentDays: z.number().int().min(0).max(3650).optional(),
         limit: z.number().int().min(1).max(100).optional(),
+        offset: z.number().int().min(0).optional(),
       },
       annotations: {readOnlyHint: true},
     },
@@ -580,7 +741,12 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         session.listPresets({
           ...(args.scope == null ? {} : {scope: args.scope}),
           ...(args.query == null ? {} : {query: args.query}),
+          ...(args.author == null ? {} : {author: args.author}),
+          ...(args.tags == null ? {} : {tags: args.tags}),
+          ...(args.minViews == null ? {} : {minViews: args.minViews}),
+          ...(args.recentDays == null ? {} : {recentDays: args.recentDays}),
           ...(args.limit == null ? {} : {limit: args.limit}),
+          ...(args.offset == null ? {} : {offset: args.offset}),
         }),
       ),
   );
@@ -593,7 +759,12 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         "List public profile filters for the current game from FilterBlade's browse endpoint. Returns saveStateName, name, author, views, tags, and description.",
       inputSchema: {
         query: z.string().min(1).max(200).optional(),
+        author: z.string().min(1).max(200).optional(),
+        tags: z.array(z.string().min(1)).max(50).optional(),
+        minViews: z.number().int().min(0).optional(),
+        recentDays: z.number().int().min(0).max(3650).optional(),
         limit: z.number().int().min(1).max(100).optional(),
+        offset: z.number().int().min(0).optional(),
       },
       annotations: {readOnlyHint: true},
     },
@@ -601,7 +772,12 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       handle(() =>
         session.listPublicFilters({
           ...(args.query == null ? {} : {query: args.query}),
+          ...(args.author == null ? {} : {author: args.author}),
+          ...(args.tags == null ? {} : {tags: args.tags}),
+          ...(args.minViews == null ? {} : {minViews: args.minViews}),
+          ...(args.recentDays == null ? {} : {recentDays: args.recentDays}),
           ...(args.limit == null ? {} : {limit: args.limit}),
+          ...(args.offset == null ? {} : {offset: args.offset}),
         }),
       ),
   );
@@ -728,6 +904,50 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       handle(() =>
         session.exportCustomSounds({
           ...(args.path == null ? {} : {path: args.path}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_export_theme",
+    {
+      title: "Export a theme as JSON",
+      description: "Write a theme's style values to a project-local JSON file.",
+      inputSchema: {
+        styleId: z.string().min(1),
+        path: z.string().min(1).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.exportTheme({
+          styleId: args.styleId,
+          ...(args.path == null ? {} : {path: args.path}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_import_theme",
+    {
+      title: "Import a theme from JSON",
+      description:
+        "Create a custom theme from a JSON file. dryRun validates the file without changing the filter. Requires expectedRevision.",
+      inputSchema: {
+        path: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        name: z.string().min(1).max(60).optional(),
+        dryRun: z.boolean().optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.importTheme({
+          path: args.path,
+          expectedRevision: args.expectedRevision,
+          ...(args.name == null ? {} : {name: args.name}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
         }),
       ),
   );
@@ -1626,6 +1846,21 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_get_rule_history",
+    {
+      title: "Read rule history",
+      description:
+        "Scan recent snapshots and return diffs that touched one entry. Read-only; the scan is capped and reports truncation.",
+      inputSchema: {
+        entryId: entryIdInputSchema,
+        limit: z.number().int().min(1).max(50).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.getRuleHistory(String(args.entryId), args.limit)),
+  );
+
+  server.registerTool(
     "fb_diff",
     {
       title: "Diff state",
@@ -1829,6 +2064,64 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       annotations: {readOnlyHint: true},
     },
     (args) => handle(() => session.myFiltersSharing(args.saveStateName)),
+  );
+
+  server.registerTool(
+    "fb_my_filters_set_metadata",
+    {
+      title: "Edit cloud filter metadata",
+      description:
+        "Update description, tags, icon, or autoUpdate on a My Filters entry without changing its saved filter content. Requires expectedIterationCount and confirm: SAVE.",
+      inputSchema: {
+        saveStateName: z.string().min(1),
+        description: z.string().nullable().optional(),
+        tags: z.array(z.number().int().min(0)).max(50).optional(),
+        icon: z.string().nullable().optional(),
+        autoUpdate: z.string().nullable().optional(),
+        expectedIterationCount: z.number().int().min(0),
+        confirm: z.enum(["SAVE"]),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.myFiltersSetMetadata({
+          saveStateName: args.saveStateName,
+          ...(args.description === undefined ? {} : {description: args.description}),
+          ...(args.tags === undefined ? {} : {tags: args.tags}),
+          ...(args.icon === undefined ? {} : {icon: args.icon}),
+          ...(args.autoUpdate === undefined ? {} : {autoUpdate: args.autoUpdate}),
+          expectedIterationCount: args.expectedIterationCount,
+          confirm: args.confirm,
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_my_filters_prune",
+    {
+      title: "Prune cloud filters",
+      description:
+        "Delete matching non-public My Filters entries with a local backup per entry. Filters by name prefix, age, and keep count; supports dryRun. Requires confirm: PRUNE when applying.",
+      inputSchema: {
+        namePrefix: z.string().min(1).max(200).optional(),
+        olderThanDays: z.number().int().min(0).max(36500).optional(),
+        keep: z.number().int().min(0).max(1000).optional(),
+        includePublic: z.boolean().optional(),
+        dryRun: z.boolean().optional(),
+        confirm: z.enum(["PRUNE"]).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.myFiltersPrune({
+          ...(args.namePrefix == null ? {} : {namePrefix: args.namePrefix}),
+          ...(args.olderThanDays == null ? {} : {olderThanDays: args.olderThanDays}),
+          ...(args.keep == null ? {} : {keep: args.keep}),
+          ...(args.includePublic == null ? {} : {includePublic: args.includePublic}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.confirm == null ? {} : {confirm: args.confirm}),
+        }),
+      ),
   );
 
   server.registerTool(

@@ -25,7 +25,18 @@ test("live public filter list and load", {skip: !live}, async () => {
     const saved = await session.saveState("state/live-public-backup.filterBladeSaveFile");
     assert.equal(saved.revision, before.revision);
     try {
-      const listed = await session.listPublicFilters({limit: 100});
+      const listed = await (async () => {
+        let lastError: unknown = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            return await session.listPublicFilters({limit: 100});
+          } catch (error) {
+            lastError = error;
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+        }
+        throw lastError;
+      })();
       assert.ok(listed.filters.length > 0);
       const filter = listed.filters[0];
       const loaded = await session.loadPublicFilter({

@@ -28,6 +28,7 @@ export type ListRulesFilter = {
   query?: string;
   type?: string;
   tier?: string;
+  section?: string;
   activeOnly?: boolean;
   hasDelta?: boolean;
   cursor?: string;
@@ -755,6 +756,9 @@ export type LintIssue = {
     | "DUPLICATE_STYLE"
     | "TIER_LIST_DUPLICATE_BASE"
     | "BTM_MULTI_TIER"
+    | "INVALID_STYLE_COMBO"
+    | "MISSING_CUSTOM_SOUND"
+    | "EMPTY_BASE_TYPE_LIST"
     | "LINE_TOO_LONG";
   message: string;
   entryId: string | number;

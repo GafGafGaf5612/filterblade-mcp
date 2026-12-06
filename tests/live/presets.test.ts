@@ -25,7 +25,18 @@ test("live preset list, apply, and remove", {skip: !live}, async () => {
     const before = await session.status();
     const saved = await session.saveState("state/live-preset-backup.filterBladeSaveFile");
     assert.equal(saved.revision, before.revision);
-    const listed = await session.listPresets({scope: "official", limit: 100});
+    const listed = await (async () => {
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          return await session.listPresets({scope: "official", limit: 100});
+        } catch (error) {
+          lastError = error;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+      }
+      throw lastError;
+    })();
     assert.ok(listed.presets.length > 0);
     const preset = listed.presets[0];
     const presetId = String(preset.saveStateName);

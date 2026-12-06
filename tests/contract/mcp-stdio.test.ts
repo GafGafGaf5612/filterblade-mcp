@@ -89,7 +89,7 @@ test("stdio server keeps stdout pure JSON-RPC", {skip: !enabled}, async () => {
     send({jsonrpc: "2.0", method: "notifications/initialized"});
     const listed = await request(2, "tools/list", {});
     const listResult = listed.result as {tools?: Array<{name: string}>};
-    assert.equal(listResult.tools?.length, 85);
+    assert.equal(listResult.tools?.length, 97);
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_status"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_list_entries"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_get_operation"));
@@ -152,6 +152,18 @@ test("stdio server keeps stdout pure JSON-RPC", {skip: !enabled}, async () => {
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_import_option_file"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_list_public_filters"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_load_public_filter"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_preview_filter"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_search_rules"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_find_base_type"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_doctor"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_my_filters_set_metadata"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_export_theme"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_import_theme"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_my_filters_prune"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_get_rule_history"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_save_preset"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_delete_preset"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_fix_lint"));
 
     const status = await request(3, "tools/call", {name: "fb_status", arguments: {}});
     const statusResult = status.result as {content?: Array<{type: string; text: string}>};

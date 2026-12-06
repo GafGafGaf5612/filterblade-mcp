@@ -55,6 +55,23 @@ test("live entry read model", {skip: !live}, async (t) => {
       assert.ok(lint.ruleCount > 0);
       assert.ok(Array.isArray(lint.issues));
       assert.equal(lint.ok, lint.summary.error === 0);
+      const fix = await session.fixLint({dryRun: true});
+      assert.equal(fix.dryRun, true);
+      assert.ok(Array.isArray(fix.planned));
+    });
+
+    await t.test("bulk edits a catalog section", async () => {
+      const sections = await session.listSections();
+      const section = sections.sections.find((candidate) => candidate.entryId != null);
+      assert.ok(section != null);
+      const result = await session.bulkEditRules({
+        target: {section: String(section.entryId), limit: 10},
+        style: {fontSize: 42},
+        detachStyleCombos: true,
+        expectedRevision: (await session.status()).revision,
+        dryRun: true,
+      });
+      assert.ok(result.matched > 0);
     });
 
     await t.test("reports filter statistics", async () => {

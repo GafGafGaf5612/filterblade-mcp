@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 99;
+export const BRIDGE_VERSION = 106;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -2856,6 +2856,120 @@ export const BRIDGE_SOURCE = String.raw`
       return {files};
     },
 
+    presetGet(name) {
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return Promise.resolve({error: {code: "NOT_LOGGED_IN"}});
+      }
+      return new Promise((resolve) => {
+        BackendFacade.getManyProfileSaveStates(
+          (states) => {
+            const list = Array.isArray(states) ? states : (states && Array.isArray(states.value) ? states.value : []);
+            const found = list.find((state) => state && state.save_state_name === name) || null;
+            if (found) resolve({saveState: found});
+            else resolve({error: {code: "PRESET_NOT_FOUND", details: {name}}});
+          },
+          (error, status) => resolve({error: {code: "PRESET_NOT_FOUND", details: {name, error: String(error), status}}}),
+          [{save_state_name: name, iteration_count: -1}],
+          true
+        );
+      });
+    },
+
+    async savePreset(input, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+          return {error: {code: "NOT_LOGGED_IN"}};
+        }
+        if (input.confirm !== "SAVE") return {error: {code: "CONFIRM_REQUIRED", details: {expected: "SAVE"}}};
+        const current = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        if (!current) return {error: {code: "STATE_INVALID", message: "no autosave"}};
+        const beforeRevision = await sha256(canonicalJson(current));
+        if (input.expectedRevision && input.expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        const now = Date.now();
+        const presetId = typeof randomString === "function" ? randomString(14, "aA#") : String(now);
+        const target = Object.assign({}, current, {
+          isNull: true,
+          save_state_name: presetId,
+          display_name: String(input.name),
+          uuid: PoeOAuthUtils.uuid,
+          user_name: PoeOAuthUtils.userName,
+          tags: Array.isArray(input.tags) ? input.tags.map((tag) => Number(tag)).filter((tag) => Number.isInteger(tag) && tag >= 0) : [],
+          is_preset: 1,
+          is_public: 0,
+          date_created: now,
+          date_modified: now,
+          iteration_count: 0,
+          meta_json_string: Object.assign({}, current.meta_json_string, {
+            saveStateDescription: input.description == null ? "" : String(input.description),
+            changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0
+          })
+        });
+        let uiError = null;
+        try {
+          await ProfileSaveStateEditingUI.updateSaveState(target, true, true);
+        } catch (error) {
+          uiError = String(error && error.message ? error.message : error);
+        }
+        let saved = null;
+        for (let attempt = 0; attempt < 10 && saved == null; attempt++) {
+          const listed = await this.listPresets({scope: "my", query: String(input.name), limit: 100});
+          if (!listed.error) {
+            saved = listed.presets.find((preset) => preset.displayName === String(input.name)) || null;
+          }
+          if (saved == null) await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        if (!saved) {
+          return {error: {code: "PRESET_SAVE_FAILED", message: uiError || "preset not visible", details: {presetId}}};
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+            presetId: String(saved.saveStateName),
+            displayName: String(saved.displayName),
+            iterationCount: Number(saved.iterationCount) || 0
+          }
+        };
+      });
+    },
+
+    async deletePreset(name, expectedIterationCount, confirm, opId) {
+      return withOperation(opId, async () => {
+        if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+          return {error: {code: "NOT_LOGGED_IN"}};
+        }
+        if (confirm !== "DELETE") return {error: {code: "CONFIRM_REQUIRED", details: {expected: "DELETE"}}};
+        const listed = await this.listPresets({scope: "my", limit: 100});
+        if (listed.error) return listed;
+        const existing = listed.presets.find((preset) => String(preset.saveStateName) === String(name)) || null;
+        if (!existing) return {error: {code: "PRESET_NOT_FOUND", details: {name}}};
+        if (expectedIterationCount != null && Number(existing.iterationCount) !== expectedIterationCount) {
+          return {error: {code: "CLOUD_CONFLICT", details: {expected: expectedIterationCount, actual: existing.iterationCount}}};
+        }
+        const deleted = await new Promise((resolve) => {
+          BackendFacade.deleteProfileSaveState(
+            () => resolve({ok: true}),
+            (error, status) => resolve({error: {code: "PRESET_DELETE_FAILED", details: {error: String(error), status}}}),
+            PoeOAuthUtils.token,
+            name,
+            true,
+            PoeOAuthUtils.userName
+          );
+        });
+        if (deleted.error) return deleted;
+        const verified = await this.listPresets({scope: "my", limit: 100});
+        if (!verified.error && verified.presets.some((preset) => String(preset.saveStateName) === String(name))) {
+          return {error: {code: "PRESET_DELETE_FAILED", details: {reason: "preset still visible", name}}};
+        }
+        return {data: {presetId: name, deleted: true}};
+      });
+    },
+
     async listCustomThemes() {
       const f = app();
       const gate = requireLoaded(f);
@@ -3130,18 +3244,25 @@ export const BRIDGE_SOURCE = String.raw`
       const gate = requireLoaded(f);
       if (gate) return gate;
       const limit = Math.max(1, Math.min(Number(input && input.limit) || 50, 100));
+      const offset = Math.max(0, Number(input && input.offset) || 0);
       const text = input && input.query != null ? String(input.query).toLowerCase().trim() : "";
+      const author = input && input.author != null ? String(input.author).toLowerCase().trim() : "";
+      const minViews = Math.max(0, Number(input && input.minViews) || 0);
+      const recentDays = Math.max(0, Number(input && input.recentDays) || 0);
+      const wantedTags = Array.isArray(input && input.tags) ? input.tags.map(String) : [];
+      const body = {
+        is_preset: false,
+        display_name_lower: text,
+        user_name_lower: author,
+        tags: wantedTags.map((tag) => (/^\d+$/.test(tag) ? Number(tag) : tag)),
+        times_loaded: minViews
+      };
+      if (recentDays > 0) body.date_modified = Math.floor(Date.now() / 1000) - recentDays * 86400;
       const response = await new Promise((resolve) => {
         try {
           BackendFacade.sendRequest(
             "profileSaveStates/browse",
-            JSON.stringify({
-              is_preset: false,
-              display_name_lower: text,
-              user_name_lower: "",
-              tags: [],
-              times_loaded: 0
-            }),
+            JSON.stringify(body),
             (result) => resolve({result}),
             (error, status) => resolve({error: String(error), status}),
             null
@@ -3180,9 +3301,12 @@ export const BRIDGE_SOURCE = String.raw`
             gameType: meta.lastGameType ? String(meta.lastGameType) : "Poe1"
           };
         })
-        .filter((filter) => filter.saveStateName.length > 0)
+        .filter((filter) => filter.saveStateName.length > 0 &&
+          (filter.views || 0) >= minViews &&
+          (author.length === 0 || String(filter.userName || "").toLowerCase().includes(author)) &&
+          (wantedTags.length === 0 || wantedTags.every((tag) => filter.tags.some((value) => String(value) === tag))))
         .sort((left, right) => (right.views || 0) - (left.views || 0))
-        .slice(0, limit);
+        .slice(offset, offset + limit);
       return {
         revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
         filters
@@ -3207,22 +3331,34 @@ export const BRIDGE_SOURCE = String.raw`
         return {error: {code: "NOT_LOGGED_IN"}};
       }
       const limit = Math.max(1, Math.min(Number(input && input.limit) || 50, 100));
+      const offset = Math.max(0, Number(input && input.offset) || 0);
       const text = input && input.query != null ? String(input.query).toLowerCase().trim() : "";
+      const author = input && input.author != null ? String(input.author).toLowerCase().trim() : "";
+      const minViews = Math.max(0, Number(input && input.minViews) || 0);
+      const recentDays = Math.max(0, Number(input && input.recentDays) || 0);
+      const wantedTags = Array.isArray(input && input.tags) ? input.tags.map(String) : [];
       const officialTag = typeof PresetBrowserUI !== "undefined" && typeof PresetBrowserUI.getTagByName === "function"
         ? PresetBrowserUI.getTagByName("official")
         : null;
       const body = {
         is_preset: true,
         display_name_lower: text,
-        user_name_lower: "",
+        user_name_lower: author,
         tags: [],
-        times_loaded: 0
+        times_loaded: minViews
       };
-      if (scope === "official" && officialTag && officialTag.tagID != null) {
+      for (const tag of wantedTags) {
+        const numeric = /^\d+$/.test(tag) ? Number(tag) : tag;
+        if (body.tags.indexOf(numeric) < 0) body.tags.push(numeric);
+      }
+      if (scope === "official" && officialTag && officialTag.tagID != null && body.tags.indexOf(officialTag.tagID) < 0) {
         body.tags.push(officialTag.tagID);
       }
       if (scope === "public" && officialTag && officialTag.tagID != null) {
         body.illegalTags = [officialTag.tagID];
+      }
+      if (recentDays > 0) {
+        body.date_modified = Math.floor(Date.now() / 1000) - recentDays * 86400;
       }
       if (scope === "my") {
         body.access_token = PoeOAuthUtils.token;
@@ -3264,6 +3400,7 @@ export const BRIDGE_SOURCE = String.raw`
             userName: preset.user_name == null ? null : String(preset.user_name),
             dateModified: preset.date_modified == null ? null : Number(preset.date_modified),
             views: preset.times_loaded == null ? null : Number(preset.times_loaded),
+            iterationCount: preset.iteration_count == null ? 0 : Number(preset.iteration_count),
             tags: Array.isArray(preset.tags) ? preset.tags.map(String) : [],
             description: meta.saveStateDescription == null ? null : String(meta.saveStateDescription),
             changeCount: meta.changeCount == null ? null : Number(meta.changeCount),
@@ -3271,9 +3408,12 @@ export const BRIDGE_SOURCE = String.raw`
             gameType: meta.lastGameType ? String(meta.lastGameType) : "Poe1"
           };
         })
-        .filter((preset) => preset.saveStateName.length > 0)
+        .filter((preset) => preset.saveStateName.length > 0 &&
+          (preset.views || 0) >= minViews &&
+          (author.length === 0 || String(preset.userName || "").toLowerCase().includes(author)) &&
+          (wantedTags.length === 0 || wantedTags.every((tag) => preset.tags.some((value) => String(value) === tag))))
         .sort((left, right) => (right.views || 0) - (left.views || 0))
-        .slice(0, limit);
+        .slice(offset, offset + limit);
       return {
         revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
         scope,
@@ -6155,6 +6295,7 @@ export const BRIDGE_SOURCE = String.raw`
       const options = f.loggedGlobals.OptionBasedItems;
       const query = filter && filter.query ? String(filter.query).toLowerCase() : null;
       const deltas = deltaKeys(f.changeStorage.getAutoSave());
+      const lintSections = sectionMap(f.filterData.filterEntries, targetMap(f.changeStorage.getAutoSave()));
       let rules = [];
       for (const [id, item] of Object.entries(options)) {
         const entry = FilterSearch.getEntryByItem_Default(item);
@@ -6171,12 +6312,14 @@ export const BRIDGE_SOURCE = String.raw`
           activeAtCurrentStrictness: entry.isActive_ForUser(),
           inactiveReason: entry.getStrictnessInfo() || null,
           hasDelta: deltas.has(id) || deltas.has(tag) || hasDelta(entry),
+          section: lintSections.get(String(entry.entryId)) ?? null,
           style: styleOf(entry)
         });
       }
       if (query) rules = rules.filter((rule) => (rule.name + " " + rule.itemTag).toLowerCase().includes(query));
       if (filter && filter.type) rules = rules.filter((rule) => rule.type === filter.type);
       if (filter && filter.tier) rules = rules.filter((rule) => rule.tier === filter.tier);
+      if (filter && filter.section) rules = rules.filter((rule) => rule.section === filter.section);
       if (filter && filter.activeOnly) rules = rules.filter((rule) => rule.activeAtCurrentStrictness);
       if (filter && filter.hasDelta) rules = rules.filter((rule) => rule.hasDelta);
       rules.sort((a, b) => a.name.localeCompare(b.name));
@@ -6184,6 +6327,133 @@ export const BRIDGE_SOURCE = String.raw`
       const limit = Math.max(1, Math.min(filter && filter.limit ? Number(filter.limit) : 50, 100));
       const page = rules.slice(offset, offset + limit);
       return {rules: page, nextCursor: offset + limit < rules.length ? String(offset + limit) : null};
+    },
+
+    searchRules(filter) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+      const save = f.changeStorage.getAutoSave();
+      const sections = sectionMap(entries, targetMap(save));
+      const wanted = (value, input) => {
+        if (input == null || String(input).length === 0) return true;
+        const needle = String(input).toLowerCase();
+        const values = Array.isArray(value) ? value : (value == null ? [] : [value]);
+        return values.some((item) => String(item).toLowerCase() === needle);
+      };
+      const query = filter && filter.query ? String(filter.query).toLowerCase() : null;
+      const ident = filter && filter.ident ? String(filter.ident) : null;
+      const identValue = filter && filter.value != null ? String(filter.value).toLowerCase() : null;
+      const limit = Math.max(1, Math.min(Number(filter && filter.limit) || 50, 200));
+      const offset = Math.max(0, Number(filter && filter.offset) || 0);
+      const rules = [];
+      for (const entry of entries) {
+        const kind = entryKind(entry);
+        if (kind !== "catalog" && kind !== "custom" && kind !== "tier") continue;
+        const conditions = entryConditions(entry);
+        const baseTypeCondition = conditions.find((condition) => condition.ident === "BaseType");
+        const classCondition = conditions.find((condition) => condition.ident === "Class");
+        const rarityCondition = conditions.find((condition) => condition.ident === "Rarity");
+        if (filter && filter.baseType != null && !wanted(baseTypeCondition && baseTypeCondition.value, filter.baseType)) continue;
+        if (filter && filter.class != null && !wanted(classCondition && classCondition.value, filter.class)) continue;
+        if (filter && filter.rarity != null && !wanted(rarityCondition && rarityCondition.value, filter.rarity)) continue;
+        if (ident != null && identValue != null) {
+          const hit = conditions.some((condition) =>
+            condition.ident === ident && JSON.stringify(condition.value == null ? null : condition.value).toLowerCase().includes(identValue)
+          );
+          if (!hit) continue;
+        }
+        if (filter && filter.tier != null) {
+          const tier = entry.tierTagTier == null ? "" : String(entry.tierTagTier);
+          if (tier !== String(filter.tier)) continue;
+        }
+        if (filter && filter.section != null) {
+          const section = sections.get(String(entry.entryId));
+          if (String(section == null ? "" : section) !== String(filter.section)) continue;
+        }
+        const name = displayNameOf(entry);
+        if (query != null && !(name + " " + String(entry.entryId) + " " + (entry.tierTagType || "")).toLowerCase().includes(query)) {
+          continue;
+        }
+        rules.push({
+          entryId: String(entry.entryId),
+          name,
+          kind,
+          tierType: entry.tierTagType == null ? null : String(entry.tierTagType),
+          tier: entry.tierTagTier == null ? null : String(entry.tierTagTier),
+          section: sections.get(String(entry.entryId)) ?? null,
+          active: typeof entry.isActive_ForUser === "function" ? !!entry.isActive_ForUser() : true,
+          showHide: safeDynamic(entry, "ShowHide"),
+          style: styleOf(entry),
+          conditions: conditions.map((condition) => ({
+            ident: condition.ident,
+            kind: condition.kind,
+            operator: condition.operator,
+            value: condition.value
+          }))
+        });
+      }
+      return {
+        revision: null,
+        total: rules.length,
+        rules: rules.slice(offset, offset + limit)
+      };
+    },
+
+    async findBaseType(baseType) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const needle = String(baseType == null ? "" : baseType).trim();
+      if (needle.length === 0) return {error: {code: "BASE_TYPE_REQUIRED"}};
+      const found = this.searchRules({baseType: needle, limit: 200});
+      if (found && found.error) return found;
+      const tierLists = [];
+      try {
+        const lists = f.filterData.tierListData && f.filterData.tierListData.tierLists
+          ? f.filterData.tierListData.tierLists
+          : {};
+        for (const tierListId of Object.keys(lists)) {
+          const list = lists[tierListId];
+          for (const entry of list && Array.isArray(list.filterEntries) ? list.filterEntries : []) {
+            const values = safeDynamic(entry, "BaseType", 1, []);
+            if (Array.isArray(values) && values.some((value) => String(value).toLowerCase() === needle.toLowerCase())) {
+              tierLists.push({
+                tierListId: String(tierListId),
+                tier: entry.tierTagTier == null ? null : String(entry.tierTagTier),
+                entryId: String(entry.entryId),
+                locked: typeof entry.getTierList === "function" && entry.getTierList() && typeof entry.getTierList().isItemLocked === "function"
+                  ? !!entry.getTierList().isItemLocked(needle)
+                  : false
+              });
+            }
+          }
+        }
+      } catch (error) {
+        // Tier-list introspection is best effort.
+      }
+      const btmLayersFound = [];
+      try {
+        const layers = btmLayers(f.changeStorage.getAutoSave());
+        for (const [btmName, layer] of layers) {
+          for (const change of layer && Array.isArray(layer.changes) ? layer.changes : []) {
+            if (change && String(change.baseType || "").toLowerCase() === needle.toLowerCase()) {
+              btmLayersFound.push({btmName: String(btmName), tier: change.tier, mode: change.mode, locked: !!change.locked});
+            }
+          }
+        }
+      } catch (error) {
+        // BTM introspection is best effort.
+      }
+      return {
+        baseType: needle,
+        total: found.total,
+        rules: found.rules,
+        tierLists,
+        btmLayers: btmLayersFound,
+        revision: await sha256(canonicalJson(f.changeStorage.getAutoSave()))
+      };
     },
 
     async filterStats() {
@@ -6365,6 +6635,37 @@ export const BRIDGE_SOURCE = String.raw`
       let catchAll = null;
       for (const rule of rules) {
         const base = {entryId: rule.entryId, ruleName: rule.name, order: rule.order};
+        if (rule.styleCombo && !styleComboExists(rule.styleCombo)) {
+          add({
+            ...base,
+            severity: "warning",
+            code: "INVALID_STYLE_COMBO",
+            message: "Style combo " + rule.styleCombo + " does not exist.",
+            property: "styleCombo"
+          });
+        }
+        if (rule.sound && (rule.sound.ident === "CustomAlertSound" || rule.sound.ident === "CommunitySound") &&
+            typeof CustomSoundFileSetup !== "undefined" &&
+            CustomSoundFileSetup.getIndexOfName(String(rule.sound.id)) < 0) {
+          add({
+            ...base,
+            severity: "warning",
+            code: "MISSING_CUSTOM_SOUND",
+            message: "Custom sound " + String(rule.sound.id) + " is not registered in this session.",
+            property: "sound"
+          });
+        }
+        for (const condition of rule.conditions) {
+          if (condition.ident === "BaseType" && Array.isArray(condition.value) && condition.value.length === 0) {
+            add({
+              ...base,
+              severity: "warning",
+              code: "EMPTY_BASE_TYPE_LIST",
+              message: "BaseType condition has an empty list.",
+              property: "BaseType"
+            });
+          }
+        }
         if (rule.showHide === "Show") {
           const foreground = parseRgbColor(rule.style && rule.style.textColor);
           const background = parseRgbColor(rule.style && rule.style.backgroundColor);
@@ -6973,6 +7274,87 @@ export const BRIDGE_SOURCE = String.raw`
         displayName: String(target.display_name),
         isPublic: isPublic,
         iterationCount: actualIteration
+      };
+    },
+
+    async myFiltersSetMetadata(name, meta, expectedIterationCount, confirm) {
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return {error: {code: "NOT_LOGGED_IN"}};
+      }
+      if (confirm !== "SAVE") {
+        return {error: {code: "CONFIRM_REQUIRED", details: {expected: "SAVE"}}};
+      }
+      const fresh = await this.myFiltersGet(name);
+      if (fresh.error) return fresh;
+      const existing = fresh.saveState;
+      if (!existing) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name}}};
+      if (expectedIterationCount != null && existing.iteration_count !== expectedIterationCount) {
+        return {error: {code: "CLOUD_CONFLICT", details: {expected: expectedIterationCount, actual: existing.iteration_count}}};
+      }
+      const target = JSON.parse(JSON.stringify(existing));
+      if (meta && own(meta, "description")) {
+        target.meta_json_string = target.meta_json_string || {};
+        target.meta_json_string.saveStateDescription = String(meta.description == null ? "" : meta.description);
+      }
+      if (meta && own(meta, "tags") && Array.isArray(meta.tags)) {
+        const tags = meta.tags.map((tag) => Number(tag));
+        if (tags.some((tag) => !Number.isInteger(tag) || tag < 0)) {
+          return {error: {code: "MY_FILTERS_TAG_INVALID", details: {tags: meta.tags}}};
+        }
+        target.tags = tags;
+      }
+      if (meta && own(meta, "icon")) {
+        target.meta_json_string = target.meta_json_string || {};
+        target.meta_json_string.customUserIcon = meta.icon == null ? null : String(meta.icon);
+      }
+      if (meta && own(meta, "autoUpdate")) {
+        target.meta_json_string = target.meta_json_string || {};
+        target.meta_json_string.autoUpdate = meta.autoUpdate == null ? null : String(meta.autoUpdate);
+      }
+      target.date_modified = Date.now();
+      let uiError = null;
+      try {
+        await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
+      } catch (error) {
+        uiError = String(error && error.message ? error.message : error);
+      }
+      let saved = null;
+      for (let attempt = 0; attempt < 10 && saved == null; attempt++) {
+        const verified = await this.myFiltersGet(name);
+        saved = verified && !verified.error ? verified.saveState : null;
+        if (saved == null) await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      const savedMeta = saved ? (saved.meta_json_string || {}) : {};
+      const expectedDescription = meta && own(meta, "description")
+        ? String(meta.description == null ? "" : meta.description)
+        : null;
+      const expectedTags = meta && own(meta, "tags") && Array.isArray(meta.tags)
+        ? meta.tags.map((tag) => Number(tag))
+        : null;
+      const expectedIcon = meta && own(meta, "icon") && meta.icon != null ? String(meta.icon) : null;
+      const expectedAutoUpdate = meta && own(meta, "autoUpdate") && meta.autoUpdate != null ? String(meta.autoUpdate) : null;
+      const matches = !!saved &&
+        (expectedDescription == null || String(savedMeta.saveStateDescription == null ? "" : savedMeta.saveStateDescription) === expectedDescription) &&
+        (expectedTags == null || JSON.stringify((saved.tags || []).map((tag) => Number(tag))) === JSON.stringify(expectedTags)) &&
+        (expectedIcon == null || String(savedMeta.customUserIcon == null ? "" : savedMeta.customUserIcon) === expectedIcon) &&
+        (expectedAutoUpdate == null || String(savedMeta.autoUpdate == null ? "" : savedMeta.autoUpdate) === expectedAutoUpdate);
+      if (!matches) {
+        return {
+          error: {
+            code: "MY_FILTERS_METADATA_FAILED",
+            message: uiError || "metadata update not visible",
+            details: {name, saved: !!saved, uiError}
+          }
+        };
+      }
+      return {
+        saveStateName: String(saved.save_state_name || name),
+        displayName: String(saved.display_name || name),
+        description: savedMeta.saveStateDescription == null ? null : String(savedMeta.saveStateDescription),
+        tags: Array.isArray(saved.tags) ? saved.tags.map((tag) => Number(tag)) : [],
+        icon: savedMeta.customUserIcon == null ? null : String(savedMeta.customUserIcon),
+        autoUpdate: savedMeta.autoUpdate == null ? null : String(savedMeta.autoUpdate),
+        iterationCount: Number(saved.iteration_count) || 0
       };
     },
 
