@@ -1599,7 +1599,6 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
       description: "Load the newest local snapshot after checking expectedRevision.",
       inputSchema: {
         expectedRevision: z.string().min(1),
-        async: z.boolean().optional(),
       },
     },
     (args) => handle(() => session.restoreLatest(args.expectedRevision)),
