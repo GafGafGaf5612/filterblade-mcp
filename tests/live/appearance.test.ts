@@ -1,30 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {CdpConnection, selectFilterBladeTarget, waitForAppPage} from "../../src/browser/cdp.js";
-import {Bridge} from "../../src/filterblade/bridge.js";
-import {FilterBladeSession} from "../../src/filterblade/session.js";
 import {revisionOf} from "../../src/core/revision.js";
-import {StateStore} from "../../src/state/store.js";
+import {connectLive} from "./support.js";
 
 const live = process.env.FILTERBLADE_LIVE === "1";
-const endpoint = `http://127.0.0.1:${process.env.FILTERBLADE_CDP_PORT ?? "9222"}`;
 
-test("live appearance writes", {skip: !live}, async () => {
-  const target = await selectFilterBladeTarget(endpoint);
-  const cdp = await CdpConnection.connect(target.webSocketDebuggerUrl, 60_000);
+test("live appearance writes", {skip: !live}, async (t) => {
+  const {cdp, session} = await connectLive();
   try {
-    await waitForAppPage(cdp, "https://www.filterblade.xyz");
-    const bridge = new Bridge(cdp);
-    await bridge.inject();
-    const session = new FilterBladeSession(bridge, new StateStore(process.cwd()));
-
     const before = await session.status();
     const beforeState = await session.getState() as {saveStateContent: string};
     const beforeContent = revisionOf(JSON.parse(beforeState.saveStateContent));
-    const rule = (await session.listRules({query: "S - 1+ divine", limit: 10})).rules.find(
-      (candidate) => candidate.id === "Uniques Tier 1",
-    );
-    assert.ok(rule, "Uniques Tier 1");
+    const rule = await session.getRule("Uniques Tier 1").catch(() => null);
+    if (!rule) {
+      t.skip("Uniques Tier 1 is not present in the loaded filter");
+      return;
+    }
     const original = await session.getEntry(rule.entryId);
 
     const options = await session.appearanceOptions();
@@ -39,6 +30,7 @@ test("live appearance writes", {skip: !live}, async () => {
     let restoreError: unknown = null;
     try {
       const style = {
+        styleCombo: null,
         sound: {ident: "PlayAlertSoundPositional" as const, id: 6, volume: 154},
         effect: {color: "White", temp: true},
         minimap: {size: 2, color: "White", shape: "Circle"},
@@ -73,6 +65,7 @@ test("live appearance writes", {skip: !live}, async () => {
         edits: [{
           entryId: rule.entryId,
           style: {
+            styleCombo: null,
             textColor: null,
             fontSize: null,
             sound: null,

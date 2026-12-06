@@ -97,11 +97,11 @@ In OpenCode, config changes apply live; use `/reload` if the server does not app
 2. Call `fb_status`. The first call launches a visible Chrome window with a dedicated profile at `%LOCALAPPDATA%\poe2-filter-agent\chrome-profile` and opens `https://www.filterblade.xyz/?game=Poe2`.
 3. Log in with PoE OAuth manually in that window.
 4. Call `fb_self_test` once. It checks the bridge symbols, loads the golden fixture, exports all seven strictnesses, compares hashes, applies a color/border/background/font/visibility edit check, restores the previous state, verifies the restored content, and only then records the app fingerprint in `state/verified-fingerprints.json`. Until verification succeeds, every state-changing operation is blocked with `APP_CHANGED_UNVERIFIED`.
-5. If FilterBlade changes its app build, self-test returns `GOLDEN_HASH_MISMATCH` and does not record the new fingerprint. Regenerate the baseline with `FILTERBLADE_LIVE=1` and `FILTERBLADE_CDP_PORT` set:
+5. If FilterBlade changes its filter data or app build, self-test returns `GOLDEN_HASH_MISMATCH` and does not record the new fingerprint. Regenerate the baseline with `FILTERBLADE_LIVE=1` and `FILTERBLADE_CDP_PORT` set. First run prints the old/new hashes and refuses to write:
    ```powershell
    $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<port from fb_status>"; npm.cmd run golden:update
    ```
-   Then run `fb_self_test` again.
+   Review the diff, then repeat with `$env:FILTERBLADE_GOLDEN_CONFIRM="1"`. The script restores your working filter afterwards. Then run `fb_self_test` again.
 6. Load your working filter:
    - local file: `fb_load_state` with the save file and the current `expectedRevision`;
    - cloud copy: `fb_my_filters_list`, then `fb_my_filters_load`.
@@ -262,13 +262,13 @@ $env:FILTERBLADE_CONTRACT="1"; npm.cmd run test:contract
 
 Contract tests launch a real Chrome against a fake FilterBlade app and must run sequentially; `test:contract` already sets `--test-concurrency=1`.
 
-Live tests attach to the Chrome DevTools port from `fb_status` (default 9222 if unset):
+Live tests attach to the Chrome DevTools port from `fb_status` (default 9222 if unset). `npm run test:live` runs through `scripts/run-live.ts`, which saves your current filter, runs the suite, and restores it afterwards even when a test fails:
 
 ```powershell
 $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<port from fb_status>"; npm.cmd run test:live
 ```
 
-`tests/live/golden.test.ts` loads the golden fixture into the live tab, runs the golden export, one color edit round-trip, and `selfTest`. `tests/live/appearance.test.ts` applies, clears, and re-checks sound/effect/minimap/`DisableDropSound`, then sets and clears a style combo on `Uniques Tier 1` in the currently loaded filter before restoring the original content. `tests/live/tier-model.test.ts` reads tier lists and BTM layers without changing content. `tests/live/tiering.test.ts` dry-runs and applies one BTM tier change and one Uniques tier-list move, returns each to its original placement, and verifies the content fixpoint. `tests/live/tier-structure.test.ts` adds, renames, and removes an empty custom tier entry and verifies the content fixpoint; fixed/hidden and non-empty guards are covered by the contract suite. All mutation tests restore the pre-test state when possible.
+The suite uses `tests/live/support.ts` to open Customize and to add a temporary custom rule when the loaded filter has none; such rules are removed again. Tests skip with a message when the data they need is absent instead of asserting a specific FilterBlade version. `tests/live/golden.test.ts` loads the golden fixture, runs the golden export, one color edit round-trip, and `selfTest`. `tests/live/appearance.test.ts` applies, clears, and re-checks sound/effect/minimap/`DisableDropSound`, then sets and clears a style combo on `Uniques Tier 1` before restoring the original content. `tests/live/tier-model.test.ts` reads tier lists and BTM layers without changing content and checks invariants rather than hard-coded counts. `tests/live/tiering.test.ts` picks a BTM layer that actually has writable changes, dry-runs and applies one tier change and one Uniques tier-list move, returns each to its original placement, and verifies the content fixpoint. `tests/live/tier-structure.test.ts` adds, renames, and removes an empty custom tier entry and verifies the content fixpoint.
 
 Optional live My Filters smoke test:
 

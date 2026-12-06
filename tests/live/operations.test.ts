@@ -28,7 +28,7 @@ test("live operation journal", {skip: !live}, async (t) => {
         expectedRevision: before.revision,
         dryRun: true,
         idempotencyKey: `live-s0a-${Date.now()}`,
-        edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(7, 8, 9)"}}],
+        edits: [{id: "Uniques Tier 1", style: {styleCombo: null, textColor: "rgb(7, 8, 9)"}}],
       };
       const first = await session.editRules(input);
       assert.ok(first.operationId);

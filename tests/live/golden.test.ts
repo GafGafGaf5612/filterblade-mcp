@@ -50,7 +50,7 @@ test("live FilterBlade", {skip: !live}, async (t) => {
         const before = await session.status();
         await session.editRules({
           expectedRevision: before.revision,
-          edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(255, 215, 0)"}}],
+          edits: [{id: "Uniques Tier 1", style: {styleCombo: null, textColor: "rgb(255, 215, 0)"}}],
         });
         const saved = await session.saveState();
         await session.loadState(saved.path, (await session.status()).revision);
@@ -67,7 +67,7 @@ test("live FilterBlade", {skip: !live}, async (t) => {
       const dry = await session.editRules({
         expectedRevision: before.revision,
         dryRun: true,
-        edits: [{id: "Uniques Tier 1", style: {textColor: "rgb(1, 2, 3)"}, visibility: "Hide"}],
+        edits: [{id: "Uniques Tier 1", style: {styleCombo: null, textColor: "rgb(1, 2, 3)"}, visibility: "Hide"}],
       });
       const after = await session.status();
       assert.equal(dry.revision, after.revision);

@@ -77,7 +77,7 @@ test("live tier list writes", {skip: !live}, async () => {
         }],
       });
       assert.equal(applied.dryRun, false);
-      assert.equal(applied.changes[0]?.to.entryId, destination.entryId);
+      assert.equal(applied.changes[0]?.to?.entryId, destination.entryId);
       const moved = await session.getTierList(listId);
       assert.equal(
         moved.entries.find((entry) => entry.entryId === source.entryId)?.baseTypes.includes(item),
@@ -102,7 +102,7 @@ test("live tier list writes", {skip: !live}, async () => {
           targetEntryId: source.entryId,
         }],
       });
-      assert.equal(back.changes[0]?.to.entryId, source.entryId);
+      assert.equal(back.changes[0]?.to?.entryId, source.entryId);
       const restored = await session.getTierList(listId);
       assert.ok(
         restored.entries.find((entry) => entry.entryId === source.entryId)?.baseTypes.includes(item),
@@ -164,7 +164,7 @@ test("live tier list writes", {skip: !live}, async () => {
   }
 });
 
-test("live btm writes", {skip: !live}, async () => {
+test("live btm writes", {skip: !live}, async (t) => {
   const target = await selectFilterBladeTarget(endpoint);
   const cdp = await CdpConnection.connect(target.webSocketDebuggerUrl, 60_000);
   try {
@@ -176,28 +176,36 @@ test("live btm writes", {skip: !live}, async () => {
     const before = await session.status();
     const beforeState = await session.getState() as {saveStateContent: string};
     const beforeContent = revisionOf(JSON.parse(beforeState.saveStateContent));
-    const btm = await session.getBtm("MasterBtmGear");
-    assert.ok(btm.changeCount > 200);
-    const candidates = ["Akoyan Spear", "Fortified Hammer", "Adherent Cuffs"];
-    let baseType: string | null = null;
-    let original: {tier: number; mode: number} | null = null;
-    for (const candidate of candidates) {
-      const change = btm.changes.find((entry) => entry.baseType === candidate);
-      if (change) {
-        baseType = candidate;
-        original = {tier: change.tier, mode: change.mode};
-        break;
-      }
+    const allBtms = await session.listBtm();
+    let candidate: {name: string; details: Awaited<ReturnType<typeof session.getBtm>>} | null = null;
+    for (const summary of allBtms.btms) {
+      if ((summary.tierCount ?? 0) < 2) continue;
+      const details = await session.getBtm(summary.btmName);
+      if (details.changes.length === 0) continue;
+      candidate = {name: summary.btmName, details};
+      break;
     }
-    assert.ok(baseType && original, "no usable BTM base type in the live filter");
-    const targetTier = original.tier === 3 ? 1 : 3;
+    if (!candidate) {
+      t.skip("no BTM with writable changes and at least two tiers");
+      cdp.close();
+      return;
+    }
+    const btmName = candidate.name;
+    const btm = candidate.details;
+    const change = btm.changes.find((entry) => entry.baseType.length > 0);
+    assert.ok(change, "no usable BTM base type in the live filter");
+    const baseType = change.baseType;
+    const original: {tier: number; mode: number} = {tier: change.tier, mode: change.mode};
+    const tierCount = allBtms.btms.find((entry) => entry.btmName === btmName)?.tierCount ?? 0;
+    const targetTier = original.tier === 0 ? 1 : 0;
+    assert.ok(targetTier < tierCount);
     const stamp = Date.now();
     let restoreError: unknown = null;
     let mutated = false;
     try {
       const dry = await session.editBtm({
         expectedRevision: (await session.status()).revision,
-        btmName: "MasterBtmGear",
+        btmName,
         dryRun: true,
         ops: [{op: "set", baseType, tier: targetTier}],
       });
@@ -217,7 +225,7 @@ test("live btm writes", {skip: !live}, async () => {
       mutated = true;
       const applied = await session.editBtm({
         expectedRevision: (await session.status()).revision,
-        btmName: "MasterBtmGear",
+        btmName,
         idempotencyKey: `live-btm-${stamp}-set`,
         ops: [{op: "set", baseType, tier: targetTier}],
       });
@@ -227,19 +235,19 @@ test("live btm writes", {skip: !live}, async () => {
         from: original,
         to: {tier: targetTier, mode: 0},
       }]);
-      const setEntry = (await session.getBtm("MasterBtmGear")).changes.find(
+      const setEntry = (await session.getBtm(btmName)).changes.find(
         (entry) => entry.baseType === baseType,
       );
       assert.equal(setEntry?.tier, targetTier);
 
       const back = await session.editBtm({
         expectedRevision: (await session.status()).revision,
-        btmName: "MasterBtmGear",
+        btmName,
         idempotencyKey: `live-btm-${stamp}-back`,
         ops: [{op: "set", baseType, tier: original.tier, mode: original.mode as 0 | 2}],
       });
       assert.equal(back.changes[0]?.to.tier, original.tier);
-      const backEntry = (await session.getBtm("MasterBtmGear")).changes.find(
+      const backEntry = (await session.getBtm(btmName)).changes.find(
         (entry) => entry.baseType === baseType,
       );
       assert.deepEqual(
@@ -251,7 +259,7 @@ test("live btm writes", {skip: !live}, async () => {
       await assert.rejects(
         () => session.editBtm({
           expectedRevision: `sha256:${"0".repeat(64)}`,
-          btmName: "MasterBtmGear",
+          btmName,
           ops: [{op: "set", baseType, tier: targetTier}],
         }),
         /STATE_CHANGED/,

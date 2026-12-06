@@ -1,21 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {CdpConnection, selectFilterBladeTarget, waitForAppPage} from "../../src/browser/cdp.js";
-import {Bridge} from "../../src/filterblade/bridge.js";
-import {FilterBladeSession} from "../../src/filterblade/session.js";
-import {StateStore} from "../../src/state/store.js";
+import {connectLive, ensureCustomizer} from "./support.js";
 
 const live = process.env.FILTERBLADE_LIVE === "1";
-const endpoint = `http://127.0.0.1:${process.env.FILTERBLADE_CDP_PORT ?? "9222"}`;
 
-test("live custom rule lifecycle", {skip: !live}, async () => {
-  const target = await selectFilterBladeTarget(endpoint);
-  const cdp = await CdpConnection.connect(target.webSocketDebuggerUrl, 60_000);
+test("live custom rule lifecycle", {skip: !live}, async (t) => {
+  const {cdp, bridge, session} = await connectLive();
   try {
-    await waitForAppPage(cdp, "https://www.filterblade.xyz");
-    const bridge = new Bridge(cdp);
-    await bridge.inject();
-    const session = new FilterBladeSession(bridge, new StateStore(process.cwd()));
+    if (!(await ensureCustomizer(cdp))) {
+      t.skip("Customize did not load");
+      return;
+    }
     const status = await session.status();
     if (!status.saveLoaded) {
       const result = await bridge.call<any>("applyCustomRuleEdits", [[
@@ -94,7 +89,7 @@ test("live custom rule lifecycle", {skip: !live}, async () => {
         });
       }
       await assert.rejects(() => session.getCustomRule(sourceId), /CUSTOM_RULE_NOT_FOUND/);
-      if (cloneId) await assert.rejects(() => session.getCustomRule(cloneId), /CUSTOM_RULE_NOT_FOUND/);
+      if (cloneId) await assert.rejects(() => session.getCustomRule(cloneId!), /CUSTOM_RULE_NOT_FOUND/);
       const afterSave = await bridge.call<any>("saveState", []);
       assert.equal(JSON.stringify(JSON.parse(afterSave.saveStateContent)), beforeContent);
     }

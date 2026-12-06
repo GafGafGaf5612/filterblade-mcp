@@ -1,38 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {CdpConnection, selectFilterBladeTarget, waitForAppPage} from "../../src/browser/cdp.js";
-import {Bridge} from "../../src/filterblade/bridge.js";
-import {FilterBladeSession} from "../../src/filterblade/session.js";
-import {StateStore} from "../../src/state/store.js";
+import {connectLive, ensureCustomRule, removeCustomRule} from "./support.js";
 
 const live = process.env.FILTERBLADE_LIVE === "1";
-const endpoint = `http://127.0.0.1:${process.env.FILTERBLADE_CDP_PORT ?? "9222"}`;
 
-test("live cross-section rule move", {skip: !live}, async () => {
-  const target = await selectFilterBladeTarget(endpoint);
-  const cdp = await CdpConnection.connect(target.webSocketDebuggerUrl, 60_000);
+test("live cross-section rule move", {skip: !live}, async (t) => {
+  const {cdp, session, store} = await connectLive();
+  const ensured = await ensureCustomRule(session, cdp);
+  if (!ensured) {
+    t.skip("no loaded custom rule or frozen template is available");
+    cdp.close();
+    return;
+  }
   try {
-    await waitForAppPage(cdp, "https://www.filterblade.xyz");
-    const bridge = new Bridge(cdp);
-    await bridge.inject();
-    const store = new StateStore(process.cwd());
-    const session = new FilterBladeSession(bridge, store);
     const status = await session.status();
-    if (!status.saveLoaded) {
-      const result = await bridge.call<any>("applyCustomRuleEdits", [[], {
-        expectedRevision: status.revision,
-        dryRun: true,
-      }]);
-      assert.equal(result.error.code, "CUSTOMIZER_NOT_LOADED");
-      return;
-    }
-
     const sections = await session.listSections();
     assert.ok(sections.sections.length > 1);
     assert.ok(sections.sections.every((section) => section.capabilities.includes("read")));
-    const rules = await session.listCustomRules();
-    const rule = rules.rules.find((candidate) => candidate.targetWaypoint != null);
-    assert.ok(rule, "a loaded custom rule with a target is required");
+    const rule = ensured.rule;
+    if (rule.targetWaypoint == null) {
+      t.skip("the custom rule has no target section");
+      return;
+    }
     const beforeTarget = rule.targetWaypoint;
     const beforeSection = rule.targetSection;
     const destination = sections.sections.find((section) => section.id !== beforeTarget);
@@ -60,7 +49,7 @@ test("live cross-section rule move", {skip: !live}, async () => {
       assert.equal(moved.targetWaypoint, destination.id);
       assert.equal(moved.targetSection, destination.name);
     } finally {
-      if (pre) {
+      if (pre && !ensured.created) {
         await session.revert(pre.id, applied.revision);
       } else {
         await session.editCustomRule({
@@ -74,6 +63,7 @@ test("live cross-section rule move", {skip: !live}, async () => {
       assert.equal((await session.status()).pendingOperation, null);
     }
   } finally {
+    if (ensured.created) await removeCustomRule(session, ensured.rule.entryId).catch(() => undefined);
     cdp.close();
   }
 });
