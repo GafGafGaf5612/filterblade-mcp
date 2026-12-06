@@ -1,6 +1,6 @@
 # Stage D3 — Custom-Rule Lifecycle Implementation Plan
 
-> **Status (2026-12-05): loaded live acceptance passed; D3 production-ready.** The D3 slice shipped at bridge `v48` (current after D4: `v50`). Loaded `scibob baza` add → read → clone → read → dry-run remove → remove → full page reload and cloud reload passed with no test rules left behind. Contract 144/144, unit 109/109. Condition/style overrides on `add`/`clone` remain deferred to the D2 tools after creation.
+> **Status (2026-12-05): loaded live acceptance passed; D3 production-ready.** The D3 slice shipped at bridge `v48` (current after D4: `v50`). Loaded `the golden filter` add → read → clone → read → dry-run remove → remove → full page reload and cloud reload passed with no test rules left behind. Contract 144/144, unit 109/109. Condition/style overrides on `add`/`clone` remain deferred to the D2 tools after creation.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
@@ -348,7 +348,7 @@ Run build, custom-rule contract, editor contract, unit. Commit: `git commit -m "
 
 **Files:**
 - Create: `tests/live/custom-rule-lifecycle.test.ts`
-- Modify: `README.md`, `skill/SKILL.md`, `.opencode/skills/poe2-lootfilter/SKILL.md`, `docs/scibob-baza-gap-report.md`, this plan
+- Modify: `README.md`, `skill/SKILL.md`, `.opencode/skills/poe2-lootfilter/SKILL.md`, `docs/live-acceptance-report.md`, this plan
 - Review: fresh subagent on the D3 diff
 
 **Interfaces:**
@@ -382,7 +382,7 @@ Dispatch a fresh reviewer on the whole D3 diff. Focus: deterministic ID/idempote
 - [x] **Step 5: Commit**
 
 ```bash
-git add tests/live/custom-rule-lifecycle.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md docs/superpowers/plans/2026-12-02-stage-d3-custom-rule-lifecycle.md
+git add tests/live/custom-rule-lifecycle.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/live-acceptance-report.md docs/superpowers/plans/2026-12-02-stage-d3-custom-rule-lifecycle.md
 git commit -m "docs: record stage d3 custom rule lifecycle"
 ```
 
@@ -401,13 +401,13 @@ git commit -m "docs: record stage d3 custom rule lifecycle"
 
 ## Loaded live acceptance (2026-12-05)
 
-- Loaded `scibob baza` (5668 changes) in a visible Chrome profile and ran the lane:
+- Loaded `the golden filter` (5668 changes) in a visible Chrome profile and ran the lane:
   `add → read → clone → read → dry-run remove → remove clone → remove source → full page reload → cloud reload`.
 - The created IDs contained the builder name (`?CUniversalCustomRuleDD...`); add wrote the default
   `Target`, enabled the entry, and kept `currentEntries`/`childElements` aligned. Clone copied
   conditions/style/target/priority. Remove cleared the tier entry, conditional changes, element-adder
   slot, and left the save content byte-identical to the pre-test content.
-- Full page reload plus a fresh cloud load of `scibob baza` showed no test rules and 5668 changes.
+- Full page reload plus a fresh cloud load of `the golden filter` showed no test rules and 5668 changes.
 - Verification after the fix pass: build clean, unit 109/109, contract 144/144, loaded live
   add/clone/remove/reload pass. Bridge is `v48`, global `__fbBridge_v48`, 35 tools.
 - Deferred: condition/style overrides on `add`/`clone` use the D2 tools after creation.

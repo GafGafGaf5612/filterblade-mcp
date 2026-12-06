@@ -1,11 +1,11 @@
-# `scibob baza` gap report
+# `the golden filter` gap report
 
 Date: 2026-11-30
 Scope: Stage A + B2 + C1 + C2 + D MCP against a real 1.6 MB user filter. The B1 read model, S0 journal/async work, B2 catalog appearance writes, C1 tier-list/BTM reads, C2a/C2b tiering writes, and D1-D5 custom-rule, section-read, and tier-entry lifecycle work are implemented.
 
 ## 1. Filter shape
 
-Loaded from My Filters as `OSNR1KPPVE6IAV` (`scibob baza`, iteration 0).
+Loaded from My Filters as `TEST_FILTER_SAVE_STATE` (`the golden filter`, iteration 0).
 
 | Measure | Value |
 |---|---:|
@@ -51,7 +51,7 @@ rules.
    120 s; loading took 47 s.
 8. Self-test was tied to the currently loaded filter version. It compared the fixture's
    `metaData.filterVersion` (`0.10.4a.2026.333.13`) with `getCurrentFilterVersion()` of the
-   loaded filter (`0.10.4a` for `scibob baza`) and refused to record the fingerprint. The
+   loaded filter (`0.10.4a` for `the golden filter`) and refused to record the fingerprint. The
    self-test now always compares the golden export hashes, allows the fixture base-version
    mismatch, and leaves the user's filter restored. The fingerprint covers the FilterBlade
    app build and appearance-ident table, not the loaded filter.
@@ -132,7 +132,7 @@ tier lists and both BTM layers read-only; C2a adds BTM writes, and C2b owns tier
 
 ### 3.7 Cloud load is not a byte-identical fixpoint
 
-Loading `scibob baza` reports two warnings:
+Loading `the golden filter` reports two warnings:
 
 - `base version mismatch: cloud 0.10.4, site 0.10.4a.2026.333.13`;
 - `load fixpoint mismatch: cloud sha256:4418...267a2, page sha256:c306...bcc5`.
@@ -223,7 +223,7 @@ only flat catalog rules and cannot list sections, move a rule, or change priorit
   numeric or string `entryId`, matching the numeric id returned by `fb_list_rules`.
 - `fb_diff` maps the new appearance idents to `sound`, `effect`, `minimap`,
   `disableDropSound`, and `styleCombo`.
-- Live verification on `scibob baza`: sound (positional), effect, minimap, and
+- Live verification on `the golden filter`: sound (positional), effect, minimap, and
   `DisableDropSound` were applied, cleared with `null`, and read back; a style combo was set
   and cleared non-dry; `Uniques Tier 1` (`entryId` 355) was restored from a pre-edit snapshot
   to fixpoint `sha256:c3063374...bcc5` with no open operations.
@@ -305,7 +305,7 @@ names.
 
 ### C1 implemented: read-only tier lists and BTM
 
-- `fb_list_tier_lists` returns 82 lists on `scibob baza`, each with a stable `tierListId`,
+- `fb_list_tier_lists` returns 82 lists on `the golden filter`, each with a stable `tierListId`,
   label, entry count, tier keys, groups, builder ids, and lock count.
 - `fb_get_tier_list` accepts a string or numeric `tierListId` and returns each entry's tier,
   base types, visibility, style combo, and locked base types. `1000016` is the Uniques list;
@@ -438,7 +438,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   `TierChange.removeConditionalChangesByEntryID`; the postcondition also checks the element-adder
   slot. Lifecycle dry runs validate preconditions without mutating; actual failures restore the
   pre-edit snapshot.
-- **D3 is production-ready.** A loaded `scibob baza` run passed
+- **D3 is production-ready.** A loaded `the golden filter` run passed
   add → read → clone → read → dry-run remove → remove clone → remove source, left the save content
   byte-identical to the pre-test content, and a full page reload plus cloud reload showed no test
   rules. The bridge is `v50` and the server registers 35 tools.
@@ -447,7 +447,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
 ### D4 implemented: read-only section metadata and live rule placement
 
 - FilterBlade's Structure screen states that its changes are not saved by the save/load system, and
-  the loaded `scibob baza` save contains only `normal`, `tier`, `conditional`, and `dynamic`
+  the loaded `the golden filter` save contains only `normal`, `tier`, `conditional`, and `dynamic`
   change types. There is no comment/section change class, so section rename, section reorder,
   create, and delete cannot be persisted or restored. No `fb_edit_section` tool was added.
 - `fb_list_sections` now returns `capabilities: ["read"]` for sections and orphan comments. Orphans
@@ -455,7 +455,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
 - Rule placement across existing sections is covered by `fb_edit_custom_rule.setTarget`
   (`Target.waypointId`) and `setPriority` (`ConditionalEntryPriorityIndex`). Metadata dry runs are
   non-mutating, so a target dry run leaves the revision unchanged.
-- A loaded `scibob baza` run moved a custom rule to a different section, verified the new
+- A loaded `the golden filter` run moved a custom rule to a different section, verified the new
   `targetWaypoint`/`targetSection`, and restored the original target through the pre-edit snapshot
   with no pending operation. The bridge was `v50` at D4 completion; D5 raises it to `v58`.
 
@@ -484,7 +484,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
   count, tier changes, conditional/non-conditional changes, builder/adder cleanup, placements, and
   locks. The immediate `tierListData` UI list can stay stale until reload; the save content is the
   source of truth.
-- A loaded `scibob baza` run on app `1.1.7051` dry-ran and added an empty custom tier, renamed it,
+- A loaded `the golden filter` run on app `1.1.7051` dry-ran and added an empty custom tier, renamed it,
   dry-ran and removed it, verified the canonical save content matched the pre-test content, and left
   no pending operation. Contract coverage adds fixed/hidden rejection with a fixed entry present in
   the adder, non-empty rejection and recovery after moving the item, HTML-special names, stale
@@ -532,7 +532,7 @@ its lock, restored content fixpoint `sha256:c3063374...bcc5`, and left no open o
    - D4 read-only section metadata and rule placement: implemented and live-verified.
    - D5 tier-entry lifecycle: implemented and live-verified; fixed tier-level create/delete, tier
      reorder, and non-empty removal disposition remain deferred.
-4. A second live acceptance pass on `scibob baza`, using dry runs and restoring the cloud
+4. A second live acceptance pass on `the golden filter`, using dry runs and restoring the cloud
    iteration 0 state after the test.
 
 Do not merge Stage B-D into `fb_edit_rules` without `expectedRevision`, dry run, pre/post

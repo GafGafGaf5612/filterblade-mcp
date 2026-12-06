@@ -66,7 +66,7 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 
 Tier-list writes and BTM writes are implemented. Use the read tools to choose the exact tier list, BTM, entry, and base type before any write.
 
-- `fb_list_tier_lists` returns every tier list with a stable `tierListId`, a human-friendly `label`, entry/tier counts, tier keys, groups, builder ids, and lock count. The result includes the auto-save `revision`. On the current `scibob baza` filter there are 82 lists; `1000016` is the Uniques list.
+- `fb_list_tier_lists` returns every tier list with a stable `tierListId`, a human-friendly `label`, entry/tier counts, tier keys, groups, builder ids, and lock count. The result includes the auto-save `revision`. Tier-list ids are stable; `1000016` is the Uniques list.
 - `fb_get_tier_list` accepts a string or numeric `tierListId`. It returns each entry's `entryId`, name, tier key, group, visibility, style combo, base types, and locked base types, plus `lockedItems` for the whole list. Entries with an empty tier key are preserved with `tier: ""`.
 - `fb_list_btm` returns the BTM definitions parsed from the option file plus current layers: `btmName`, version, tier count, catchall flag, change count, lock count, and layer id/version. The result includes the auto-save `revision`. The live filter uses `MasterBtmGear` and `MasterBtmJewellery`.
 - `fb_get_btm` returns the layer's changes as `{baseType, tier, mode, locked}`, every tier from `0` through the catchall tier, locked base types, and `unknownBaseTypes` for changes that do not match the item data. `mode: 2` means locked.

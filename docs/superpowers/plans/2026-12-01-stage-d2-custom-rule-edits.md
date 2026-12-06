@@ -477,7 +477,7 @@ Run build, editor contract, custom-rule contract, and unit. Commit: `git commit 
 
 **Files:**
 - Create: `tests/live/custom-rule-edits.test.ts`
-- Modify: `README.md`, `skill/SKILL.md`, `.opencode/skills/poe2-lootfilter/SKILL.md`, `docs/scibob-baza-gap-report.md`, `docs/superpowers/plans/2026-12-01-stage-d2-custom-rule-edits.md`
+- Modify: `README.md`, `skill/SKILL.md`, `.opencode/skills/poe2-lootfilter/SKILL.md`, `docs/live-acceptance-report.md`, `docs/superpowers/plans/2026-12-01-stage-d2-custom-rule-edits.md`
 - Review: fresh subagent on the whole D2 diff
 
 **Interfaces:**
@@ -518,7 +518,7 @@ Dispatch a fresh general-purpose reviewer on the D2 diff (`git diff <D2 base>..H
 - [x] **Step 5: Commit**
 
 ```bash
-git add tests/live/custom-rule-edits.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md docs/superpowers/plans/2026-12-01-stage-d2-custom-rule-edits.md
+git add tests/live/custom-rule-edits.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/live-acceptance-report.md docs/superpowers/plans/2026-12-01-stage-d2-custom-rule-edits.md
 git commit -m "docs: record stage d2 custom rule edits"
 ```
 

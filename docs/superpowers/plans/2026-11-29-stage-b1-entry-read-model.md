@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript, Node.js >= 22.14, zod, MCP SDK, Chrome DevTools Protocol.
 
-**Spec:** `docs/superpowers/specs/2026-11-29-filterblade-agent-design.md` and `docs/scibob-baza-gap-report.md` (Stage B1 and the cross-cutting requirements).
+**Spec:** `docs/superpowers/specs/2026-11-29-filterblade-agent-design.md` and `docs/live-acceptance-report.md` (Stage B1 and the cross-cutting requirements).
 
 ## Global Constraints
 
@@ -500,7 +500,7 @@ git commit -m "test: cover entry catalog cache and cursor invalidation"
 - Modify: `README.md`
 - Modify: `skill/SKILL.md`
 - Modify: `.opencode/skills/poe2-lootfilter/SKILL.md`
-- Modify: `docs/scibob-baza-gap-report.md`
+- Modify: `docs/live-acceptance-report.md`
 
 - [ ] **Step 1: Write the live test**
 
@@ -560,7 +560,7 @@ Expected: build clean; all unit and contract tests pass; live tests pass except 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add tests/live/entries.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md
+git add tests/live/entries.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/live-acceptance-report.md
 git commit -m "docs: document the full entry read model"
 ```
 

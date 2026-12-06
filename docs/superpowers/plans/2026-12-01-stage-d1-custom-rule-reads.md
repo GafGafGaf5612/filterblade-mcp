@@ -588,7 +588,7 @@ git commit -m "feat: add section reads"
 
 **Files:**
 - Create: `tests/live/custom-rules.test.ts`
-- Modify: `README.md`, `skill/SKILL.md`, `.opencode/skills/poe2-lootfilter/SKILL.md`, `docs/scibob-baza-gap-report.md`
+- Modify: `README.md`, `skill/SKILL.md`, `.opencode/skills/poe2-lootfilter/SKILL.md`, `docs/live-acceptance-report.md`
 - Modify: `docs/superpowers/plans/2026-12-01-stage-d1-custom-rule-reads.md` (check off completed steps)
 - Review: fresh subagent on the whole D1 diff
 
@@ -669,7 +669,7 @@ Dispatch a fresh general-purpose subagent to review the D1 diff read-only. Focus
 - [x] **Step 5: Commit**
 
 ```bash
-git add tests/live/custom-rules.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md docs/superpowers/plans/2026-12-01-stage-d1-custom-rule-reads.md
+git add tests/live/custom-rules.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/live-acceptance-report.md docs/superpowers/plans/2026-12-01-stage-d1-custom-rule-reads.md
 git commit -m "docs: record stage d1 custom rule reads"
 ```
 

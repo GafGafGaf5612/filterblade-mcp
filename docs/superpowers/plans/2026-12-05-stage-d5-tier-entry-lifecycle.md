@@ -1,6 +1,6 @@
 # Stage D5 — Tier-Entry Lifecycle Implementation Plan
 
-> **Status (2026-12-05): implemented and live-verified. Add/rename/remove tier entries; non-empty removal requires moving items with `fb_edit_tier_list` first.** FilterBlade's "Add tier" button calls `ElementAdder_Tier.addTier()`, creating a new tier entry/panel, not a new fixed `t1/t2` level. Fixed tier panels can be renamed through `CustomUserEntryDisplayName` (verified live); fixed tiers cannot be deleted. New tier entries persist as a `tier` add change. Non-empty removal is refused because `CustomSetManager.deletePanel` drops the panel's items; the caller must move them first. `moveEntriesTo` is deferred; `reorderTier` is UI-only and not exposed. Bridge `v58`, 36 tools. Live `scibob baza` add → rename → remove passed with matching canonical save content and no open operation; contract, unit, and full contract suites pass.
+> **Status (2026-12-05): implemented and live-verified. Add/rename/remove tier entries; non-empty removal requires moving items with `fb_edit_tier_list` first.** FilterBlade's "Add tier" button calls `ElementAdder_Tier.addTier()`, creating a new tier entry/panel, not a new fixed `t1/t2` level. Fixed tier panels can be renamed through `CustomUserEntryDisplayName` (verified live); fixed tiers cannot be deleted. New tier entries persist as a `tier` add change. Non-empty removal is refused because `CustomSetManager.deletePanel` drops the panel's items; the caller must move them first. `moveEntriesTo` is deferred; `reorderTier` is UI-only and not exposed. Bridge `v58`, 36 tools. Live `the golden filter` add → rename → remove passed with matching canonical save content and no open operation; contract, unit, and full contract suites pass.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
@@ -187,7 +187,7 @@ git commit -m "feat: remove empty tier entries"
 
 **Files:**
 - Modify: `README.md`, `skill/SKILL.md`, `.opencode/skills/poe2-lootfilter/SKILL.md`
-- Modify: `docs/scibob-baza-gap-report.md`
+- Modify: `docs/live-acceptance-report.md`
 - Modify: `docs/superpowers/specs/2026-12-01-stage-d-custom-rules-sections-tiers-design.md`
 - Modify: `docs/superpowers/plans/2026-12-05-stage-d5-tier-entry-lifecycle.md`
 
@@ -207,7 +207,7 @@ $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<current port>"; node --im
 - [x] **Step 3: Commit**
 
 ```bash
-git add README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md docs/superpowers/specs/2026-12-01-stage-d-custom-rules-sections-tiers-design.md docs/superpowers/plans/2026-12-05-stage-d5-tier-entry-lifecycle.md
+git add README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/live-acceptance-report.md docs/superpowers/specs/2026-12-01-stage-d-custom-rules-sections-tiers-design.md docs/superpowers/plans/2026-12-05-stage-d5-tier-entry-lifecycle.md
 git commit -m "docs: record d5 tier entry lifecycle"
 ```
 

@@ -1,6 +1,6 @@
 # Stage D4 — Sections and Rule Ordering Implementation Plan
 
-> **Status (2026-12-05): implemented and live-verified.** Section metadata is read-only by app design; no `fb_edit_section` tool was added. FilterBlade's own Structure screen states that its changes are not saved by the save/load system, and the 4100 change values in the loaded `scibob baza` save contain only `normal`, `tier`, `conditional`, and `dynamic` types — no comment/section change type exists. Rule placement across existing sections is persisted through `fb_edit_custom_rule.setTarget` / `setPriority`; a loaded cross-section move and restore passed. Bridge is `v50`, 35 tools.
+> **Status (2026-12-05): implemented and live-verified.** Section metadata is read-only by app design; no `fb_edit_section` tool was added. FilterBlade's own Structure screen states that its changes are not saved by the save/load system, and the 4100 change values in the loaded `the golden filter` save contain only `normal`, `tier`, `conditional`, and `dynamic` types — no comment/section change type exists. Rule placement across existing sections is persisted through `fb_edit_custom_rule.setTarget` / `setPriority`; a loaded cross-section move and restore passed. Bridge is `v50`, 35 tools.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -120,7 +120,7 @@ git commit -m "fix: expose section capabilities and dry-run metadata without mut
 - Modify: `README.md`
 - Modify: `skill/SKILL.md`
 - Modify: `.opencode/skills/poe2-lootfilter/SKILL.md`
-- Modify: `docs/scibob-baza-gap-report.md`
+- Modify: `docs/live-acceptance-report.md`
 - Modify: `docs/superpowers/specs/2026-12-01-stage-d-custom-rules-sections-tiers-design.md`
 - Modify: `docs/superpowers/plans/2026-12-05-stage-d4-sections-ordering.md`
 
@@ -140,7 +140,7 @@ $env:FILTERBLADE_LIVE="1"; $env:FILTERBLADE_CDP_PORT="<current port>"; node --im
 - [x] **Step 3: Commit**
 
 ```bash
-git add README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md docs/superpowers/specs/2026-12-01-stage-d-custom-rules-sections-tiers-design.md docs/superpowers/plans/2026-12-05-stage-d4-sections-ordering.md
+git add README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/live-acceptance-report.md docs/superpowers/specs/2026-12-01-stage-d-custom-rules-sections-tiers-design.md docs/superpowers/plans/2026-12-05-stage-d4-sections-ordering.md
 git commit -m "docs: record d4 section read-only decision"
 ```
 

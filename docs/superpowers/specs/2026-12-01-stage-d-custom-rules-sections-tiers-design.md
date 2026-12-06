@@ -329,7 +329,7 @@ Each slice is a separate commit with build/unit/contract/live verification and a
   targets, unsupported paths, no-op with a non-change-group content mutation, postcondition
   rollback, exception rollback, and no open operations.
 - Unit tests: tool registration/forwarding and the updated tool count.
-- Live acceptance on `scibob baza`, after the user loads the filter in Customize:
+- Live acceptance on `the golden filter`, after the user loads the filter in Customize:
   - dry-run then apply a rename/condition/target/priority change on a disposable custom rule,
     verify the effective values, then restore the exact content fixpoint;
   - create/clone/remove a test custom rule and restore;

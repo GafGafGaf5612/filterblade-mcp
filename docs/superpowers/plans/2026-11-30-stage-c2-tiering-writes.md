@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript, Node test runner, MCP SDK, Zod, Chrome DevTools Protocol, FilterBlade page globals (`BaseTypeMatrixData`, `CustomSet`, `TierList`).
 
-**Spec:** `docs/scibob-baza-gap-report.md` section 5, and the Stage C1 plan.
+**Spec:** `docs/live-acceptance-report.md` section 5, and the Stage C1 plan.
 
 ## Global Constraints
 
@@ -151,7 +151,7 @@ git commit -m "feat: add fb_edit_btm"
 - Modify: `README.md`
 - Modify: `skill/SKILL.md`
 - Modify: `.opencode/skills/poe2-lootfilter/SKILL.md`
-- Modify: `docs/scibob-baza-gap-report.md`
+- Modify: `docs/live-acceptance-report.md`
 
 **Interfaces:**
 - Live test reads `MasterBtmGear`, picks one base type, runs dry run, applies a reversible tier change, clears it, and restores the pre-edit snapshot.

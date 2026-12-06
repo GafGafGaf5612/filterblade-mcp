@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript, Node.js >= 22.14, zod, MCP SDK, atomic JSON files.
 
-**Spec:** `docs/superpowers/specs/2026-11-29-filterblade-agent-design.md`, `docs/scibob-baza-gap-report.md`, and the Opus review in the S0/B1 consultation.
+**Spec:** `docs/superpowers/specs/2026-11-29-filterblade-agent-design.md`, `docs/live-acceptance-report.md`, and the Opus review in the S0/B1 consultation.
 
 ## Global Constraints
 
@@ -379,7 +379,7 @@ git commit -m "feat: expose operation recovery"
 - Modify: `README.md`
 - Modify: `skill/SKILL.md`
 - Modify: `.opencode/skills/poe2-lootfilter/SKILL.md`
-- Modify: `docs/scibob-baza-gap-report.md`
+- Modify: `docs/live-acceptance-report.md`
 
 - [ ] **Step 1: Write the live test**
 
@@ -420,7 +420,7 @@ Expected: build clean; all unit and contract tests pass; live tests pass except 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add tests/live/operations.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md
+git add tests/live/operations.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/live-acceptance-report.md
 git commit -m "docs: document operation recovery"
 ```
 

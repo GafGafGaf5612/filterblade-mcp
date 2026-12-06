@@ -77,8 +77,15 @@ For another client, put `skill/SKILL.md` in that client's skills directory. The 
 4. Poll `fb_status` every few seconds until `loggedIn` is `true` and `pendingOperation`/`recoveryRequired` are clear. Do not start a mutation before login.
 5. Call `fb_self_test` once.
    - If it returns `ok: true` and `restored: true`, continue.
-   - If it returns `APP_CHANGED_UNVERIFIED` or `SELF_CHECK_FAILED`, stay read-only and report the exact reason. Do not regenerate goldens or record a fingerprint unless the user is working on this repository and explicitly agrees.
-   - If it returns `GOLDEN_HASH_MISMATCH`, the FilterBlade data changed. Stay read-only and ask the maintainer to run `npm.cmd run golden:update` with `FILTERBLADE_GOLDEN_CONFIRM=1` and review the hash diff.
+   - If it returns `APP_CHANGED_UNVERIFIED` or `SELF_CHECK_FAILED`, stay read-only and report the exact reason. Do not record a fingerprint unless the user is working on this repository and explicitly agrees.
+   - If it returns `GOLDEN_HASH_MISMATCH`, FilterBlade updated its filter data since the repository baseline. Explain that to the user, ask permission to refresh the local baseline, then run this in the install directory and rerun `fb_self_test`:
+     ```powershell
+     $env:FILTERBLADE_LIVE="1"
+     $env:FILTERBLADE_CDP_PORT="<port from fb_status>"
+     $env:FILTERBLADE_GOLDEN_CONFIRM="1"
+     npm.cmd run golden:update
+     ```
+     The script prints the old/new hashes, loads the fixture, and restores the user's filter afterwards. Review the diff; if any expected file changed unexpectedly, stop and report instead of recording the new truth.
 6. Call `fb_status` again and report the loaded filter, strictness, revision, `unsavedChanges`, and `atRiskRules`.
 7. Ask whether to load the user's existing filter:
    - local file: `fb_load_state` with the path and current `expectedRevision`;

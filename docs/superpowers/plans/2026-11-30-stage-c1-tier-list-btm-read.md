@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript, Node 22, Zod, MCP SDK, the existing CDP bridge/session/journal stack.
 
-**Spec:** `docs/scibob-baza-gap-report.md` (sections 3.6, 5, and 8)
+**Spec:** `docs/live-acceptance-report.md` (sections 3.6, 5, and 8)
 
 ## Global Constraints
 
@@ -265,7 +265,7 @@ git commit -m "feat: expose tier and btm read tools"
 - Modify: `README.md`
 - Modify: `skill/SKILL.md`
 - Modify: `.opencode/skills/poe2-lootfilter/SKILL.md`
-- Modify: `docs/scibob-baza-gap-report.md`
+- Modify: `docs/live-acceptance-report.md`
 
 **Interfaces:**
 - Consumes: the four MCP tools and session methods from Tasks 1-3.
@@ -274,7 +274,7 @@ git commit -m "feat: expose tier and btm read tools"
 
 Create `tests/live/tier-model.test.ts`:
 - attach to the live page with `FILTERBLADE_LIVE=1`;
-- `listTierLists()` returns 82 lists on the current `scibob baza` filter;
+- `listTierLists()` returns 82 lists on the current `the golden filter` filter;
 - list `1000016` labels/groups as `Uniques` and `getTierList(1000016)` contains `Uniques Tier 1` (`entryId` 355, display name `S - 1+ divine`) with base types;
 - `listBtm()` includes `MasterBtmGear` (301 changes, tierCount 4, catchall true) and `MasterBtmJewellery` (14 changes, tierCount 4, catchall false);
 - `getBtm("MasterBtmGear")` includes `Pyrophyte Staff` at tier 4 and tiers 0-4.
@@ -307,6 +307,6 @@ Expected: build clean; unit, contract, and live read tests pass.
 Dispatch one fresh reviewer for the C1 diff. Fix any Critical/Important findings, rerun affected checks, then:
 
 ```bash
-git add tests/live/tier-model.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/scibob-baza-gap-report.md
+git add tests/live/tier-model.test.ts README.md skill/SKILL.md .opencode/skills/poe2-lootfilter/SKILL.md docs/live-acceptance-report.md
 git commit -m "docs: document tier and btm read model"
 ```
