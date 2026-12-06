@@ -1,7 +1,9 @@
 import {copyFile, mkdir, readFile, rm, stat, writeFile} from "node:fs/promises";
+import {createHash} from "node:crypto";
 import path from "node:path";
 import {z} from "zod";
 import {assertInsideProject} from "../core/paths.js";
+import {exportBaseName, sanitizeFileComponent} from "../core/naming.js";
 import {revisionOf} from "../core/revision.js";
 import type {SnapshotMeta, StateStore} from "../state/store.js";
 import {diffSaveStates, textDiffOfChanges} from "./diff.js";
@@ -1622,6 +1624,168 @@ export class FilterBladeSession {
     return {...result, matched: targets.length, targets: sorted};
   }
 
+  async bulkRemoveCustomRules(input: {
+    expectedRevision: string;
+    target: Omit<BulkRuleTarget, "tier" | "type">;
+    dryRun?: boolean;
+    idempotencyKey?: string;
+  }): Promise<CustomRuleEditResult & {matched: number; targets: Array<{entryId: string | number; name: string}>}> {
+    this.assertBulkTarget(input.target);
+    const limit = this.bulkLimit(input.target);
+    const targets = await this.resolveBulkCustomTargets(input.target);
+    if (targets.length === 0) throw new Error("NO_MATCHING_CUSTOM_RULES");
+    if (targets.length > limit) throw new Error(`TOO_MANY_TARGETS: ${targets.length} > ${limit}`);
+    const sorted = [...targets].sort((left, right) =>
+      String(right.entryId).localeCompare(String(left.entryId)),
+    );
+    const changes: CustomRuleChange[] = [];
+    let result: CustomRuleEditResult | null = null;
+    for (const [index, target] of sorted.entries()) {
+      const revision = result == null ? input.expectedRevision : result.revision;
+      result = await this.editCustomRule({
+        expectedRevision: revision,
+        ops: [{entryId: target.entryId, op: "remove"}],
+        allowInactive: input.target.includeInactive === true,
+        ...(input.dryRun == null ? {} : {dryRun: input.dryRun}),
+        ...(input.idempotencyKey == null ? {} : {idempotencyKey: `${input.idempotencyKey}:${index}`}),
+      });
+      changes.push(...result.changes);
+    }
+    if (result == null) throw new Error("NO_MATCHING_CUSTOM_RULES");
+    return {...result, changes, matched: targets.length, targets};
+  }
+
+  async bulkRenameCustomRules(input: {
+    expectedRevision: string;
+    target: Omit<BulkRuleTarget, "tier" | "type">;
+    prefix?: string;
+    suffix?: string;
+    find?: string;
+    replace?: string;
+    dryRun?: boolean;
+    idempotencyKey?: string;
+  }): Promise<CustomRuleEditResult & {matched: number; targets: Array<{entryId: string | number; name: string}>}> {
+    this.assertBulkTarget(input.target);
+    if (input.prefix == null && input.suffix == null && input.find == null) {
+      throw new Error("RENAME_REQUIRED: provide prefix, suffix, or find");
+    }
+    const limit = this.bulkLimit(input.target);
+    const targets = await this.resolveBulkCustomTargets(input.target);
+    if (targets.length === 0) throw new Error("NO_MATCHING_CUSTOM_RULES");
+    if (targets.length > limit) throw new Error(`TOO_MANY_TARGETS: ${targets.length} > ${limit}`);
+    const ops = targets.map((target) => {
+      let name = target.name;
+      if (input.find != null) name = name.split(input.find).join(input.replace ?? "");
+      name = `${input.prefix ?? ""}${name}${input.suffix ?? ""}`;
+      return {entryId: target.entryId, op: "rename", name} as CustomRuleOp;
+    });
+    const result = await this.editCustomRule({
+      expectedRevision: input.expectedRevision,
+      ops,
+      allowInactive: input.target.includeInactive === true,
+      ...(input.dryRun == null ? {} : {dryRun: input.dryRun}),
+      ...(input.idempotencyKey == null ? {} : {idempotencyKey: input.idempotencyKey}),
+    });
+    return {...result, matched: targets.length, targets};
+  }
+
+  async bulkCloneCustomRules(input: {
+    expectedRevision: string;
+    target: Omit<BulkRuleTarget, "tier" | "type">;
+    count?: number;
+    nameSuffix?: string;
+    targetWaypoint?: string;
+    dryRun?: boolean;
+    idempotencyKey?: string;
+  }): Promise<CustomRuleEditResult & {matched: number; clones: number; createdEntryIds: string[]; targets: Array<{entryId: string | number; name: string}>}> {
+    this.assertBulkTarget(input.target);
+    const count = input.count ?? 1;
+    if (!Number.isInteger(count) || count < 1 || count > 50) throw new Error("CLONE_COUNT_INVALID: 1..50");
+    const limit = this.bulkLimit(input.target);
+    const targets = await this.resolveBulkCustomTargets(input.target);
+    if (targets.length === 0) throw new Error("NO_MATCHING_CUSTOM_RULES");
+    if (targets.length > limit) throw new Error(`TOO_MANY_TARGETS: ${targets.length} > ${limit}`);
+    const suffix = input.nameSuffix ?? " copy";
+    const changes: CustomRuleChange[] = [];
+    const created: string[] = [];
+    let result: CustomRuleEditResult | null = null;
+    let batch = 0;
+    for (const target of targets) {
+      for (let index = 1; index <= count; index++) {
+        const name = count === 1 ? `${target.name}${suffix}` : `${target.name}${suffix} ${index}`;
+        const revision = result == null ? input.expectedRevision : result.revision;
+        result = await this.editCustomRule({
+          expectedRevision: revision,
+          ops: [{
+            entryId: target.entryId,
+            op: "clone",
+            name,
+            ...(input.targetWaypoint == null ? {} : {targetWaypoint: input.targetWaypoint}),
+          }],
+          allowInactive: input.target.includeInactive === true,
+          ...(input.dryRun == null ? {} : {dryRun: input.dryRun}),
+          ...(input.idempotencyKey == null ? {} : {idempotencyKey: `${input.idempotencyKey}:${batch}`}),
+        });
+        batch++;
+        changes.push(...result.changes);
+        if (result.createdEntryId) created.push(result.createdEntryId);
+      }
+    }
+    if (result == null) throw new Error("NO_MATCHING_CUSTOM_RULES");
+    return {...result, changes, matched: targets.length, clones: batch, createdEntryIds: created, targets};
+  }
+
+  async strictnessSummary(): Promise<{
+    revision: string;
+    levels: Array<{strictness: string; bytes: number; lines: number}>;
+  }> {
+    const raw = await this.bridge.call<
+      {files: Array<{strictness: string; text: string}>; saveState: unknown} | BridgeError
+    >("exportVariants", [null], 180_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return {
+      revision: revisionOf(raw.saveState),
+      levels: raw.files.map((file) => ({
+        strictness: file.strictness,
+        bytes: file.text.length,
+        lines: file.text.split(/\r?\n/).length,
+      })),
+    };
+  }
+
+  async compareStrictness(left: string, right: string): Promise<{
+    left: string;
+    right: string;
+    leftBytes: number;
+    rightBytes: number;
+    onlyInLeft: string[];
+    onlyInRight: string[];
+    truncated: boolean;
+  }> {
+    if (!left || !right) throw new Error("STRICTNESS_REQUIRED");
+    const raw = await this.bridge.call<
+      {files: Array<{strictness: string; text: string}>; saveState: unknown} | BridgeError
+    >("exportVariants", [null], 180_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    const leftFile = raw.files.find((file) => file.strictness === left);
+    const rightFile = raw.files.find((file) => file.strictness === right);
+    if (!leftFile || !rightFile) throw new Error("STRICTNESS_NOT_FOUND");
+    const normalize = (text: string) => text.split(/\r?\n/).map((line) => line.trimEnd());
+    const leftLines = new Set(normalize(leftFile.text).filter((line) => line.length > 0));
+    const rightLines = new Set(normalize(rightFile.text).filter((line) => line.length > 0));
+    const onlyInLeft = [...leftLines].filter((line) => !rightLines.has(line)).slice(0, 1000);
+    const onlyInRight = [...rightLines].filter((line) => !leftLines.has(line)).slice(0, 1000);
+    return {
+      left,
+      right,
+      leftBytes: leftFile.text.length,
+      rightBytes: rightFile.text.length,
+      onlyInLeft,
+      onlyInRight,
+      truncated: onlyInLeft.length >= 1000 || onlyInRight.length >= 1000,
+    };
+  }
+
   async previewFilter(input: {strictness?: string; offset?: number; limit?: number} = {}): Promise<{
     revision: string;
     files: Array<{
@@ -1656,6 +1820,62 @@ export class FilterBladeSession {
       });
     if (wanted != null && files.length === 0) throw new Error("STRICTNESS_NOT_FOUND");
     return {revision: revisionOf(raw.saveState), files};
+  }
+
+  async suggestContrast(entryId: string): Promise<{
+    entryId: string;
+    name: string;
+    current: {textColor: string | null; backgroundColor: string | null; ratio: number};
+    suggestions: Array<{textColor: string | null; backgroundColor: string | null; ratio: number}>;
+  }> {
+    if (!entryId) throw new Error("ENTRY_ID_REQUIRED");
+    const raw = await this.bridge.call<
+      | {
+          entryId: string;
+          name: string;
+          current: {textColor: string | null; backgroundColor: string | null; ratio: number};
+          suggestions: Array<{textColor: string | null; backgroundColor: string | null; ratio: number}>;
+        }
+      | BridgeError
+    >("suggestContrast", [entryId], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async findUncoveredBaseTypes(input: {limit?: number} = {}): Promise<{
+    total: number;
+    dictionarySize: number;
+    coveredCount: number;
+    baseTypes: string[];
+    truncated: boolean;
+  }> {
+    const raw = await this.bridge.call<
+      | {total: number; dictionarySize: number; coveredCount: number; baseTypes: string[]; truncated: boolean}
+      | BridgeError
+    >("findUncoveredBaseTypes", [input], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async coverageReport(baseTypes: string[]): Promise<{
+    revision: string;
+    requested: number;
+    covered: number;
+    uncovered: string[];
+    report: Array<Record<string, unknown>>;
+  }> {
+    if (!Array.isArray(baseTypes) || baseTypes.length === 0) throw new Error("BASE_TYPE_REQUIRED");
+    const raw = await this.bridge.call<
+      | {
+          requested: number;
+          covered: number;
+          uncovered: string[];
+          report: Array<Record<string, unknown>>;
+        }
+      | BridgeError
+    >("coverageReport", [baseTypes], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return {revision: revisionOf(await this.getState()), ...raw};
   }
 
   async searchRules(input: {
@@ -1879,6 +2099,14 @@ export class FilterBladeSession {
         "PRESET_SAVE_FAILED",
         "PRESET_DELETE_FAILED",
         "PRESET_NOT_FOUND",
+        "PRESET_ORDER_REQUIRED",
+        "PRESET_ORDER_INVALID",
+        "PRESET_ORDER_FAILED",
+        "PRESET_HIDE_FAILED",
+        "PRESET_UPDATE_FAILED",
+        "PRESET_SHARING_UNAVAILABLE",
+        "GAME_INVALID",
+        "GAME_SWITCH_FAILED",
         "NOT_LOGGED_IN",
         "OPTION_TEXT_REQUIRED",
         "OPTION_FILE_TOO_LARGE",
@@ -2131,6 +2359,198 @@ export class FilterBladeSession {
     );
   }
 
+  async listActivePresets(): Promise<{
+    revision: string;
+    allPresets: Array<{saveStateName: string; displayName: string; isHidden: boolean; changeCount: number}>;
+    activePresets: Array<{saveStateName: string; displayName: string; isHidden: boolean; changeCount: number}>;
+    hiddenPresets: Array<{saveStateName: string; displayName: string; isHidden: boolean; changeCount: number}>;
+  }> {
+    const raw = await this.bridge.call<{
+      allPresets: Array<{saveStateName: string; displayName: string; isHidden: boolean; changeCount: number}>;
+      activePresets: Array<{saveStateName: string; displayName: string; isHidden: boolean; changeCount: number}>;
+      hiddenPresets: Array<{saveStateName: string; displayName: string; isHidden: boolean; changeCount: number}>;
+    } | BridgeError>("listActivePresets", []);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return {...raw, revision: (await this.status()).revision};
+  }
+
+  async reorderPresets(input: {
+    order: string[];
+    expectedRevision: string;
+    idempotencyKey?: string;
+  }): Promise<{beforeRevision: string; order: string[]; revision: string}> {
+    if (!Array.isArray(input.order) || input.order.length === 0) throw new Error("PRESET_ORDER_REQUIRED");
+    return this.themeCall("fb_reorder_presets", input, (opId) =>
+      this.bridge.call<{data: {beforeRevision: string; order: string[]}} | BridgeError>(
+        "reorderPresets",
+        [input.order, input.expectedRevision, opId],
+        120_000,
+      ),
+    );
+  }
+
+  async setPresetHidden(input: {
+    presetId: string;
+    hidden: boolean;
+    expectedRevision: string;
+    idempotencyKey?: string;
+  }): Promise<{
+    beforeRevision: string;
+    presetId: string;
+    hidden: boolean;
+    activePresets: string[];
+    hiddenPresets: string[];
+    revision: string;
+  }> {
+    if (!input.presetId) throw new Error("PRESET_ID_REQUIRED");
+    return this.themeCall(input.hidden ? "fb_hide_preset" : "fb_unhide_preset", input, (opId) =>
+      this.bridge.call<{
+        data: {
+          beforeRevision: string;
+          presetId: string;
+          hidden: boolean;
+          activePresets: string[];
+          hiddenPresets: string[];
+        };
+      } | BridgeError>("setPresetHidden", [input.presetId, input.hidden, input.expectedRevision, opId], 180_000),
+    );
+  }
+
+  async updatePresetMetadata(input: {
+    presetId: string;
+    displayName?: string;
+    description?: string;
+    tags?: number[];
+    isPublic?: boolean;
+    expectedIterationCount: number;
+    confirm: "UPDATE";
+    idempotencyKey?: string;
+  }): Promise<{
+    presetId: string;
+    displayName: string;
+    description: string | null;
+    tags: string[];
+    isPublic: boolean;
+    iterationCount: number;
+    revision: string;
+  }> {
+    if (!input.presetId) throw new Error("PRESET_ID_REQUIRED");
+    if (input.confirm !== "UPDATE") throw new Error("CONFIRM_REQUIRED: expected UPDATE");
+    const current = await this.status();
+    const patch = {
+      ...(input.displayName == null ? {} : {displayName: input.displayName}),
+      ...(input.description == null ? {} : {description: input.description}),
+      ...(input.tags == null ? {} : {tags: input.tags}),
+      ...(input.isPublic == null ? {} : {isPublic: input.isPublic}),
+    };
+    return this.themeCall("fb_update_preset_metadata", {expectedRevision: current.revision, ...input}, (opId) =>
+      this.bridge.call<{
+        data: {
+          presetId: string;
+          displayName: string;
+          description: string | null;
+          tags: string[];
+          isPublic: boolean;
+          iterationCount: number;
+        };
+      } | BridgeError>("updatePresetMetadata", [
+        input.presetId,
+        patch,
+        input.expectedIterationCount,
+        input.confirm,
+        opId,
+      ], 180_000),
+    );
+  }
+
+  async presetSharing(presetId: string): Promise<{
+    presetId: string;
+    displayName: string;
+    isPublic: boolean;
+    link: string;
+  }> {
+    if (!presetId) throw new Error("PRESET_ID_REQUIRED");
+    const raw = await this.bridge.call<{
+      presetId: string;
+      displayName: string;
+      isPublic: boolean;
+      link: string;
+    } | BridgeError>("presetSharing", [presetId], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async listRuleTemplates(input: {query?: string; limit?: number; offset?: number} = {}): Promise<{
+    revision: string;
+    total: number;
+    templates: Array<{
+      key: string;
+      name: string;
+      internal: boolean;
+      priorityIndex: number | null;
+      defaultTarget: unknown;
+      targets: unknown[];
+      tierListGroup: number | null;
+      integrationData: string[];
+    }>;
+  }> {
+    const raw = await this.bridge.call<{
+      total: number;
+      templates: Array<{
+        key: string;
+        name: string;
+        internal: boolean;
+        priorityIndex: number | null;
+        defaultTarget: unknown;
+        targets: unknown[];
+        tierListGroup: number | null;
+        integrationData: string[];
+      }>;
+    } | BridgeError>("listRuleTemplates", [input], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return {...raw, revision: (await this.status()).revision};
+  }
+
+  async listSaveStateIcons(): Promise<{count: number; icons: string[]}> {
+    const raw = await this.bridge.call<{count: number; icons: string[]} | BridgeError>("listSaveStateIcons", []);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async listPresetTags(): Promise<{
+    count: number;
+    tags: Array<{tagID: number; name: string; category: string | null; isAdminOnly: boolean}>;
+  }> {
+    const raw = await this.bridge.call<{
+      count: number;
+      tags: Array<{tagID: number; name: string; category: string | null; isAdminOnly: boolean}>;
+    } | BridgeError>("listPresetTags", []);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async listGames(): Promise<{current: string | null; games: Array<{id: string; name: string}>}> {
+    const raw = await this.bridge.call<{
+      current: string | null;
+      games: Array<{id: string; name: string}>;
+    } | BridgeError>("listGames", []);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return raw;
+  }
+
+  async setGame(input: {
+    game: string;
+    expectedRevision: string;
+    idempotencyKey?: string;
+  }): Promise<{beforeRevision: string; previousGame: string; game: string; revision: string}> {
+    if (input.game !== "Poe1" && input.game !== "Poe2") throw new Error("GAME_INVALID");
+    return this.themeCall("fb_set_game", input, (opId) =>
+      this.bridge.call<{
+        data: {beforeRevision: string; previousGame: string; game: string};
+      } | BridgeError>("setGame", [input.game, input.expectedRevision, opId], 120_000),
+    );
+  }
+
   async exportTheme(input: {styleId: string; path?: string}): Promise<{
     path: string;
     styleId: string;
@@ -2220,6 +2640,32 @@ export class FilterBladeSession {
     }
     const planned: Array<{entryId: string; code: string; ident: string; lineIndex: number; identIndex: number}> = [];
     const ops: CustomRuleOp[] = [];
+    const styleEdits: Array<{entryId: string; style: EditStyle}> = [];
+    const lowContrastSeen = new Set<string>();
+    for (const issue of lint.issues) {
+      if (!wanted.has(issue.code)) continue;
+      const entryId = String(issue.entryId);
+      if (entryId.length === 0) continue;
+      if (issue.code === "INVALID_STYLE_COMBO") {
+        planned.push({entryId, code: "INVALID_STYLE_COMBO", ident: "styleCombo", lineIndex: -1, identIndex: -1});
+        styleEdits.push({entryId, style: {styleCombo: null}});
+      } else if (issue.code === "LOW_CONTRAST") {
+        if (lowContrastSeen.has(entryId)) continue;
+        lowContrastSeen.add(entryId);
+        try {
+          const contrast = await this.suggestContrast(entryId);
+          const best = contrast.suggestions[0];
+          if (!best) continue;
+          planned.push({entryId, code: "LOW_CONTRAST", ident: "textColor", lineIndex: -1, identIndex: -1});
+          styleEdits.push({
+            entryId,
+            style: {styleCombo: null, textColor: best.textColor, backgroundColor: best.backgroundColor},
+          });
+        } catch {
+          continue;
+        }
+      }
+    }
     for (const [entryId, codes] of byEntry) {
       let details: CustomRuleDetails;
       try {
@@ -2250,15 +2696,30 @@ export class FilterBladeSession {
       }
     }
     const current = await this.status();
-    if (input.dryRun || ops.length === 0) {
+    if (input.dryRun || (ops.length === 0 && styleEdits.length === 0)) {
       return {planned, applied: 0, dryRun: !!input.dryRun, revision: current.revision};
     }
-    const result = await this.editCustomRule({
-      expectedRevision: current.revision,
-      ops,
-      dryRun: false,
-    });
-    return {planned, applied: ops.length, dryRun: false, revision: result.revision};
+    let revision = current.revision;
+    let applied = 0;
+    if (styleEdits.length > 0) {
+      const styleResult = await this.editRules({
+        expectedRevision: revision,
+        edits: styleEdits,
+        dryRun: false,
+      });
+      revision = styleResult.revision;
+      applied += styleEdits.length;
+    }
+    if (ops.length > 0) {
+      const result = await this.editCustomRule({
+        expectedRevision: revision,
+        ops,
+        dryRun: false,
+      });
+      revision = result.revision;
+      applied += ops.length;
+    }
+    return {planned, applied, dryRun: false, revision};
   }
 
   async listCustomThemes(): Promise<{
@@ -3652,6 +4113,172 @@ export class FilterBladeSession {
   async exportAll(input: ExportInput = {}, idempotencyKey?: string): Promise<ExportResult> {
     const spec = this.exportAllSpec(input, idempotencyKey);
     return this.runPageOperation(spec.input, spec.run);
+  }
+
+  async verifyExports(input: {outDir?: string; name?: string} = {}): Promise<{
+    revision: string;
+    outDir: string;
+    baseName: string;
+    checked: number;
+    verified: number;
+    missing: number;
+    mismatched: number;
+    files: Array<{
+      strictness: string;
+      path: string;
+      expectedSha256: string;
+      actualSha256: string | null;
+      expectedBytes: number;
+      actualBytes: number | null;
+      exists: boolean;
+      matches: boolean;
+    }>;
+  }> {
+    const outDir = assertInsideProject(this.store.root, input.outDir ?? "filters");
+    const source = await this.bridge.call<VariantSource | BridgeError>("exportVariants", [null], 120_000);
+    if (isBridgeError(source)) throw new Error(errorMessage(source.error));
+    if (!isSaveState(source.saveState)) throw new Error("STATE_INVALID: export returned no saveState");
+    const saveState = source.saveState as {saveStateContent?: unknown; display_name?: unknown};
+    let content: Record<string, unknown> = {};
+    if (typeof saveState.saveStateContent === "string") {
+      try {
+        const parsed = JSON.parse(saveState.saveStateContent) as unknown;
+        if (parsed != null && typeof parsed === "object" && !Array.isArray(parsed)) {
+          content = parsed as Record<string, unknown>;
+        }
+      } catch {
+        content = {};
+      }
+    }
+    let manifest: {baseName?: unknown; files?: Array<{strictness?: unknown; name?: unknown}>} | null = null;
+    try {
+      manifest = JSON.parse(await readFile(path.join(outDir, "manifest.json"), "utf8")) as {
+        baseName?: unknown;
+        files?: Array<{strictness?: unknown; name?: unknown}>;
+      };
+    } catch {
+      manifest = null;
+    }
+    const baseName = manifest && typeof manifest.baseName === "string"
+      ? manifest.baseName
+      : exportBaseName({
+          ...(input.name ? {name: input.name} : {}),
+          ...(typeof saveState.display_name === "string" ? {displayName: saveState.display_name} : {}),
+          ...(typeof content.filterName === "string" ? {filterName: content.filterName} : {}),
+          ...(typeof source.branchName === "string" ? {branchName: source.branchName} : {}),
+        });
+    const nameByStrictness = new Map<string, string>();
+    for (const entry of manifest && Array.isArray(manifest.files) ? manifest.files : []) {
+      if (entry && entry.strictness != null && entry.name != null) {
+        nameByStrictness.set(String(entry.strictness), String(entry.name));
+      }
+    }
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+    const files = [];
+    for (const variant of source.files) {
+      const strictness = sanitizeFileComponent(String(variant.strictness), `level-${variant.index}`);
+      const fileName = nameByStrictness.get(strictness) ??
+        `${sanitizeFileComponent(baseName, "filter")}_${variant.index}_${strictness}.filter`;
+      const filePath = assertInsideProject(this.store.root, path.join(outDir, fileName));
+      let actual: string | null = null;
+      try {
+        actual = await readFile(filePath, "utf8");
+      } catch {
+        actual = null;
+      }
+      const expectedSha256 = sha(variant.text);
+      const actualSha256 = actual == null ? null : sha(actual);
+      files.push({
+        strictness,
+        path: filePath,
+        expectedSha256,
+        actualSha256,
+        expectedBytes: Buffer.byteLength(variant.text, "utf8"),
+        actualBytes: actual == null ? null : Buffer.byteLength(actual, "utf8"),
+        exists: actual != null,
+        matches: actualSha256 === expectedSha256,
+      });
+    }
+    const verified = files.filter((file) => file.matches).length;
+    const missing = files.filter((file) => !file.exists).length;
+    return {
+      revision: revisionOf(source.saveState),
+      outDir,
+      baseName,
+      checked: files.length,
+      verified,
+      missing,
+      mismatched: files.length - verified - missing,
+      files,
+    };
+  }
+
+  async validateSaveFile(filePath: string): Promise<{
+    path: string;
+    valid: boolean;
+    error: string | null;
+    bytes: number | null;
+    filterVersion: string | null;
+    gameType: string | null;
+    filterName: string | null;
+    branchName: string | null;
+    changeGroups: number;
+    changeCount: number;
+    outerKeys: string[];
+    contentKeys: string[];
+  }> {
+    if (!filePath) throw new Error("STATE_PATH_REQUIRED");
+    const target = assertInsideProject(this.store.root, filePath);
+    const base = {
+      path: target,
+      bytes: null as number | null,
+      filterVersion: null as string | null,
+      gameType: null as string | null,
+      filterName: null as string | null,
+      branchName: null as string | null,
+      changeGroups: 0,
+      changeCount: 0,
+      outerKeys: [] as string[],
+      contentKeys: [] as string[],
+    };
+    let info = null;
+    try {
+      info = await stat(target);
+    } catch {
+      return {...base, valid: false, error: "STATE_FILE_NOT_FOUND"};
+    }
+    try {
+      const parsed = await readSaveStateFile(target);
+      const content = parsed.content;
+      const metaData = content.metaData != null && typeof content.metaData === "object"
+        ? (content.metaData as Record<string, unknown>)
+        : {};
+      const outerMeta = parsed.outer.meta_json_string != null && typeof parsed.outer.meta_json_string === "object"
+        ? (parsed.outer.meta_json_string as Record<string, unknown>)
+        : {};
+      const gameType = metaData.lastGameType ?? outerMeta.lastGameType ?? null;
+      return {
+        ...base,
+        valid: true,
+        error: null,
+        bytes: info.size,
+        filterVersion: saveStateFilterVersion(parsed),
+        gameType: gameType == null ? null : String(gameType),
+        filterName: content.filterName == null ? null : String(content.filterName),
+        branchName: content.branchName == null ? null : String(content.branchName),
+        changeGroups: Array.isArray(content.changeGroups) ? content.changeGroups.length : 0,
+        changeCount: saveStateChangeCount(parsed),
+        outerKeys: Object.keys(parsed.outer),
+        contentKeys: Object.keys(content),
+      };
+    } catch (error) {
+      return {
+        ...base,
+        valid: false,
+        error: error instanceof Error ? error.message : String(error),
+        bytes: info.size,
+      };
+    }
   }
 
   async exportStrictness(

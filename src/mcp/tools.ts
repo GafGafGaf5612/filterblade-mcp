@@ -253,6 +253,32 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_strictness_summary",
+    {
+      title: "Summarize strictness levels",
+      description: "Compile every strictness level and report bytes and line counts.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.strictnessSummary()),
+  );
+
+  server.registerTool(
+    "fb_compare_strictness",
+    {
+      title: "Compare two strictness levels",
+      description:
+        "Compile two strictness levels and return line counts plus lines only present in each level.",
+      inputSchema: {
+        left: z.string().min(1),
+        right: z.string().min(1),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.compareStrictness(args.left, args.right)),
+  );
+
+  server.registerTool(
     "fb_search_rules",
     {
       title: "Search rules by condition",
@@ -302,6 +328,49 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_suggest_contrast",
+    {
+      title: "Suggest readable colors",
+      description:
+        "Return the current text/background contrast and ranked alternatives for one entry.",
+      inputSchema: {entryId: entryIdInputSchema},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.suggestContrast(String(args.entryId))),
+  );
+
+  server.registerTool(
+    "fb_find_uncovered_base_types",
+    {
+      title: "Find uncovered base types",
+      description:
+        "List item base types from the game dictionary that no rule's BaseType condition covers.",
+      inputSchema: {limit: z.number().int().min(1).max(1000).optional()},
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.findUncoveredBaseTypes({
+          ...(args.limit == null ? {} : {limit: args.limit}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_coverage_report",
+    {
+      title: "Base-type coverage report",
+      description:
+        "For each requested base type, return matching rules with tier, section, visibility, and uncovered entries.",
+      inputSchema: {
+        baseTypes: z.array(z.string().min(1)).min(1).max(200),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.coverageReport(args.baseTypes)),
+  );
+
+  server.registerTool(
     "fb_doctor",
     {
       title: "Diagnose the FilterBlade bridge",
@@ -330,9 +399,12 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Fix safe lint issues",
       description:
-        "Remove duplicate conditions and empty BaseType conditions from custom rules. Catalog rules are not modified. Use dryRun first.",
+        "Remove duplicate conditions and empty BaseType conditions from custom rules, and optionally fix invalid style combos and low-contrast colors on any rule. Use dryRun first.",
       inputSchema: {
-        codes: z.array(z.enum(["DUPLICATE_CONDITION", "EMPTY_BASE_TYPE_LIST"])).min(1).optional(),
+        codes: z
+          .array(z.enum(["DUPLICATE_CONDITION", "EMPTY_BASE_TYPE_LIST", "LOW_CONTRAST", "INVALID_STYLE_COMBO"]))
+          .min(1)
+          .optional(),
         dryRun: z.boolean().optional(),
       },
     },
@@ -719,6 +791,181 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_list_active_presets",
+    {
+      title: "List active/hidden modules",
+      description:
+        "List modules currently loaded in the working filter, split into visible (active), hidden, and all. Read-only.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listActivePresets()),
+  );
+
+  server.registerTool(
+    "fb_reorder_presets",
+    {
+      title: "Reorder active modules",
+      description:
+        "Reorder loaded change groups. order must contain every active module id exactly once. Requires expectedRevision.",
+      inputSchema: {
+        order: z.array(z.string().min(1)).min(1).max(200),
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.reorderPresets({
+          order: args.order,
+          expectedRevision: args.expectedRevision,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_hide_preset",
+    {
+      title: "Hide a loaded module",
+      description:
+        "Mark a loaded module hidden so its changes are excluded from the filter, then rebuild. Requires expectedRevision.",
+      inputSchema: {
+        presetId: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.setPresetHidden({
+          presetId: args.presetId,
+          hidden: true,
+          expectedRevision: args.expectedRevision,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_unhide_preset",
+    {
+      title: "Unhide a loaded module",
+      description:
+        "Re-enable a hidden module and rebuild. Requires expectedRevision.",
+      inputSchema: {
+        presetId: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.setPresetHidden({
+          presetId: args.presetId,
+          hidden: false,
+          expectedRevision: args.expectedRevision,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_update_preset_metadata",
+    {
+      title: "Update module metadata",
+      description:
+        "Rename a saved module, change its description/tags, or set public visibility without overwriting its content. Requires expectedIterationCount and confirm: UPDATE.",
+      inputSchema: {
+        presetId: z.string().min(1),
+        displayName: z.string().min(1).max(100).optional(),
+        description: z.string().max(5000).optional(),
+        tags: z.array(z.number().int().min(0)).max(50).optional(),
+        isPublic: z.boolean().optional(),
+        expectedIterationCount: z.number().int().min(0),
+        confirm: z.enum(["UPDATE"]),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.updatePresetMetadata({
+          presetId: args.presetId,
+          ...(args.displayName == null ? {} : {displayName: args.displayName}),
+          ...(args.description == null ? {} : {description: args.description}),
+          ...(args.tags == null ? {} : {tags: args.tags}),
+          ...(args.isPublic == null ? {} : {isPublic: args.isPublic}),
+          expectedIterationCount: args.expectedIterationCount,
+          confirm: args.confirm,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_publish_preset",
+    {
+      title: "Publish a module",
+      description:
+        "Set a saved module public. Requires expectedIterationCount and confirm: UPDATE.",
+      inputSchema: {
+        presetId: z.string().min(1),
+        expectedIterationCount: z.number().int().min(0),
+        confirm: z.enum(["UPDATE"]),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.updatePresetMetadata({
+          presetId: args.presetId,
+          isPublic: true,
+          expectedIterationCount: args.expectedIterationCount,
+          confirm: args.confirm,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_unpublish_preset",
+    {
+      title: "Unpublish a module",
+      description:
+        "Set a saved module private. Requires expectedIterationCount and confirm: UPDATE.",
+      inputSchema: {
+        presetId: z.string().min(1),
+        expectedIterationCount: z.number().int().min(0),
+        confirm: z.enum(["UPDATE"]),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.updatePresetMetadata({
+          presetId: args.presetId,
+          isPublic: false,
+          expectedIterationCount: args.expectedIterationCount,
+          confirm: args.confirm,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_preset_sharing",
+    {
+      title: "Get a module sharing link",
+      description: "Return FilterBlade's sharing URL for one saved module. Read-only.",
+      inputSchema: {
+        presetId: z.string().min(1),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.presetSharing(args.presetId)),
+  );
+
+  server.registerTool(
     "fb_list_presets",
     {
       title: "List modules/presets",
@@ -948,6 +1195,84 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           expectedRevision: args.expectedRevision,
           ...(args.name == null ? {} : {name: args.name}),
           ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_list_rule_templates",
+    {
+      title: "List rule templates",
+      description:
+        "List entry-builder templates accepted by fb_create_custom_rule, with key, name, priority, targets, waypoint group, and whether the template is internal (keys starting with ?). Read-only.",
+      inputSchema: {
+        query: z.string().min(1).max(200).optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+        offset: z.number().int().min(0).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.listRuleTemplates({
+          ...(args.query == null ? {} : {query: args.query}),
+          ...(args.limit == null ? {} : {limit: args.limit}),
+          ...(args.offset == null ? {} : {offset: args.offset}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_list_save_state_icons",
+    {
+      title: "List save-state icons",
+      description: "List the icon file names available for saved filters/modules. Read-only.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listSaveStateIcons()),
+  );
+
+  server.registerTool(
+    "fb_list_preset_tags",
+    {
+      title: "List module tags",
+      description: "List FilterBlade module tags with numeric id, category, and admin-only flag. Read-only.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listPresetTags()),
+  );
+
+  server.registerTool(
+    "fb_list_games",
+    {
+      title: "List games",
+      description: "Report the current game and the supported game ids. Read-only.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listGames()),
+  );
+
+  server.registerTool(
+    "fb_set_game",
+    {
+      title: "Switch game",
+      description:
+        "Switch the FilterBlade UI between Poe1 and Poe2 using its own game switch. This does not load a filter; load or reload one afterwards. Requires expectedRevision.",
+      inputSchema: {
+        game: z.enum(["Poe1", "Poe2"]),
+        expectedRevision: z.string().min(1),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.setGame({
+          game: args.game,
+          expectedRevision: args.expectedRevision,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
         }),
       ),
   );
@@ -1547,6 +1872,110 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_bulk_remove_custom_rules",
+    {
+      title: "Bulk remove custom rules",
+      description:
+        "Remove every matching loaded custom rule. Select by section, query, or entryIds; catalog rules are excluded. Requires expectedRevision. Supports dryRun. Default limit 100, hard cap 500.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        target: z.object({
+          query: z.string().min(1).optional(),
+          section: z.string().min(1).optional(),
+          entryIds: z.array(z.union([z.string().min(1), z.number().int()])).min(1).max(500).optional(),
+          includeInactive: z.boolean().optional(),
+          limit: z.number().int().min(1).max(500).optional(),
+        }),
+        dryRun: z.boolean().optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.bulkRemoveCustomRules({
+          expectedRevision: args.expectedRevision,
+          target: args.target,
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_bulk_rename_custom_rules",
+    {
+      title: "Bulk rename custom rules",
+      description:
+        "Rename every matching loaded custom rule using a prefix, suffix, or find/replace. Select by section, query, or entryIds. Requires expectedRevision. Supports dryRun.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        target: z.object({
+          query: z.string().min(1).optional(),
+          section: z.string().min(1).optional(),
+          entryIds: z.array(z.union([z.string().min(1), z.number().int()])).min(1).max(500).optional(),
+          includeInactive: z.boolean().optional(),
+          limit: z.number().int().min(1).max(500).optional(),
+        }),
+        prefix: z.string().max(100).optional(),
+        suffix: z.string().max(100).optional(),
+        find: z.string().min(1).max(200).optional(),
+        replace: z.string().max(200).optional(),
+        dryRun: z.boolean().optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.bulkRenameCustomRules({
+          expectedRevision: args.expectedRevision,
+          target: args.target,
+          ...(args.prefix == null ? {} : {prefix: args.prefix}),
+          ...(args.suffix == null ? {} : {suffix: args.suffix}),
+          ...(args.find == null ? {} : {find: args.find}),
+          ...(args.replace == null ? {} : {replace: args.replace}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_bulk_clone_custom_rules",
+    {
+      title: "Bulk clone custom rules",
+      description:
+        "Clone each matching loaded custom rule a number of times, optionally into another section. Select by section, query, or entryIds. Requires expectedRevision. Supports dryRun.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        target: z.object({
+          query: z.string().min(1).optional(),
+          section: z.string().min(1).optional(),
+          entryIds: z.array(z.union([z.string().min(1), z.number().int()])).min(1).max(500).optional(),
+          includeInactive: z.boolean().optional(),
+          limit: z.number().int().min(1).max(500).optional(),
+        }),
+        count: z.number().int().min(1).max(50).optional(),
+        nameSuffix: z.string().max(100).optional(),
+        targetWaypoint: z.string().min(1).optional(),
+        dryRun: z.boolean().optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.bulkCloneCustomRules({
+          expectedRevision: args.expectedRevision,
+          target: args.target,
+          ...(args.count == null ? {} : {count: args.count}),
+          ...(args.nameSuffix == null ? {} : {nameSuffix: args.nameSuffix}),
+          ...(args.targetWaypoint == null ? {} : {targetWaypoint: args.targetWaypoint}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
     "fb_lint_filter",
     {
       title: "Lint filter",
@@ -1743,6 +2172,41 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           : session.exportAll(input, args.idempotencyKey),
       );
     },
+  );
+
+  server.registerTool(
+    "fb_verify_exports",
+    {
+      title: "Verify exported files",
+      description:
+        "Recompile every strictness and compare it against the .filter files and manifest in outDir. Read-only; reports matched, missing, and mismatched files.",
+      inputSchema: {
+        outDir: z.string().min(1).optional(),
+        name: z.string().min(1).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.verifyExports({
+          ...(args.outDir == null ? {} : {outDir: args.outDir}),
+          ...(args.name == null ? {} : {name: args.name}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_validate_save_file",
+    {
+      title: "Validate a save file",
+      description:
+        "Parse a FilterBlade save file and report schema, filter version, game, base/change counts, and change-group count without loading it.",
+      inputSchema: {
+        path: z.string().min(1),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.validateSaveFile(args.path)),
   );
 
   server.registerTool(

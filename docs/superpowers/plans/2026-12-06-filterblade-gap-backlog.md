@@ -442,8 +442,89 @@ The Custom base exposes only the `Soft` strictness and is session-scoped (its te
 
 ### Task 57: Rule history
 
-- [ ] Add `fb_get_rule_history({entryId, limit})` scanning snapshots and returning diffs.
-- [ ] Cap snapshot scans and report truncation.
+- [x] Add `fb_get_rule_history({entryId, limit})` scanning snapshots and returning diffs.
+- [x] Cap snapshot scans and report truncation.
+
+## Sixth Gap Pass: workflow completion
+
+- [x] Task 58: Active module list/reorder/hide (`fb_list_active_presets`, `fb_reorder_presets`, `fb_hide_preset`, `fb_unhide_preset`); live-tested.
+- [x] Task 59: Preset metadata, publish/unpublish, and sharing link (`fb_update_preset_metadata`, `fb_publish_preset`, `fb_unpublish_preset`, `fb_preset_sharing`); live-tested.
+- [x] Task 60: Rule template catalog (`fb_list_rule_templates`); live-tested.
+- [x] Task 61: Bulk custom-rule remove/rename/clone (`fb_bulk_remove_custom_rules`, `fb_bulk_rename_custom_rules`, `fb_bulk_clone_custom_rules`); live dry-run tested.
+- [x] Task 62: Strictness comparison and summary (`fb_strictness_summary`, `fb_compare_strictness`); live-tested.
+- [x] Task 63: Coverage and uncovered base types (`fb_find_uncovered_base_types`, `fb_coverage_report`); live-tested.
+- [x] Task 64: Contrast suggestions and catalog style auto-fix (`fb_suggest_contrast`; `fb_fix_lint` now handles `LOW_CONTRAST` and `INVALID_STYLE_COMBO`); live dry-run tested.
+- [x] Task 65: Save-state icon and preset-tag catalogs (`fb_list_save_state_icons`, `fb_list_preset_tags`); live-tested.
+- [x] Task 66: Export verification and save-file validation (`fb_verify_exports`, `fb_validate_save_file`); live-tested.
+- [x] Task 67: Game list and game switch (`fb_list_games`, `fb_set_game`); live-tested no-op switch.
+- [x] Task 68: Host-level ZIP bundle and backup scheduler scripts (`scripts/zip-bundle.ps1`, `scripts/install-backup-task.ps1`).
+- [x] Task 69: Selective save-file patch — blocked (whole-state apply only).
+- [x] Task 70: Final docs, tracker, and full test pass.
+
+### Task 58: Active modules
+
+- [ ] Add `fb_list_active_presets`, `fb_reorder_presets`, `fb_hide_preset`, and `fb_unhide_preset`.
+- [ ] Use `changeGroupManager.getPresetIds`, `applyPresetOrder`, and `setHiddenPresetList`; snapshot and rollback.
+- [ ] Live-test with a temporary module.
+
+### Task 59: Preset metadata/sharing
+
+- [ ] Add `fb_update_preset_metadata`, `fb_publish_preset`, and `fb_unpublish_preset` if the backend supports preset edits.
+- [ ] Add `fb_preset_sharing` using `ProfileSaveStateElementUI.generateSharingLink`.
+- [ ] Live-test on a temporary module; delete it afterwards.
+
+### Task 60: Rule templates
+
+- [ ] Probe `commandManager.entryBuilderDictionary` and expose builder names, targets, priority, and section.
+- [ ] Add `fb_list_rule_templates`.
+
+### Task 61: Bulk custom-rule lifecycle
+
+- [ ] Add `fb_bulk_remove_custom_rules`, `fb_bulk_rename_custom_rules`, and `fb_bulk_clone_custom_rules`.
+- [ ] Reuse `editCustomRule`, cap targets at 500, support dryRun, and snapshot/rollback.
+
+### Task 62: Strictness comparison
+
+- [ ] Add `fb_compare_strictness({left,right})` using compiled variants and rule counts.
+- [ ] Add `fb_strictness_summary` with line/rule/byte counts per level.
+
+### Task 63: Coverage
+
+- [ ] Add `fb_find_uncovered_base_types` from `itemsBasetypeDictionary` vs rule BaseType data.
+- [ ] Add `fb_coverage_report({baseTypes})` with rules, tiers, and visibility.
+
+### Task 64: Contrast and style fixes
+
+- [ ] Add `fb_suggest_contrast({entryId})`.
+- [ ] Extend `fb_fix_lint` to apply `LOW_CONTRAST` and `INVALID_STYLE_COMBO` fixes to catalog rules via `fb_edit_rules`.
+
+### Task 65: Catalogs
+
+- [ ] Add `fb_list_save_state_icons` and `fb_list_preset_tags`.
+- [ ] Keep them read-only and cache-free.
+
+### Task 66: Verification
+
+- [ ] Add `fb_verify_exports` comparing compiled text with exported files and hashes.
+- [ ] Add `fb_validate_save_file({path})`.
+
+### Task 67: Game type
+
+- [ ] Probe `updateCoreDataValues` and game-type switching.
+- [ ] Add `fb_list_games`; implement `fb_set_game` only if a safe reload path exists.
+
+### Task 68: Host scripts
+
+- [ ] Add a PowerShell ZIP bundle script.
+- [ ] Add a Windows Task Scheduler backup installer using `scripts/backup-once.ts`.
+
+### Task 69: Selective patch
+
+- [x] Blocked: FilterBlade applies whole save states; no safe changes-only patch path.
+
+### Task 70: Final verification
+
+- [ ] Update README/SKILL/tracker, run build, unit, contract, and every live test.
 
 
 

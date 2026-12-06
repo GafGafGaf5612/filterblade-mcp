@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 106;
+export const BRIDGE_VERSION = 108;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -3549,6 +3549,342 @@ export const BRIDGE_SOURCE = String.raw`
       });
     },
 
+    listActivePresets() {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const manager = f.changeStorage.changeGroupManager;
+      if (!manager || typeof manager.getPresetIds !== "function") {
+        return {error: {code: "PRESET_UI_UNAVAILABLE"}};
+      }
+      const groups = Array.isArray(manager.storage && manager.storage.changeGroups)
+        ? manager.storage.changeGroups
+        : [];
+      const meta = new Map();
+      for (const group of groups) {
+        const preset = group && group.presetDataObj ? group.presetDataObj : null;
+        if (!preset) continue;
+        const id = String(preset.save_state_name || "");
+        if (id.length === 0) continue;
+        meta.set(id, {
+          saveStateName: id,
+          displayName: String(preset.display_name || id),
+          isHidden: !!group.isHidden,
+          changeCount: Array.isArray(group.changes) ? group.changes.length : 0
+        });
+      }
+      const decorate = (id) => meta.get(String(id)) || {saveStateName: String(id), displayName: String(id), isHidden: false, changeCount: 0};
+      return {
+        revision: null,
+        allPresets: manager.getPresetIds(false, false).map(decorate),
+        activePresets: manager.getPresetIds(false, true).map(decorate),
+        hiddenPresets: manager.getPresetIds(true).map(decorate)
+      };
+    },
+
+    async reorderPresets(orderedIds, expectedRevision, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const manager = f.changeStorage.changeGroupManager;
+        if (!manager || typeof manager.applyPresetOrder !== "function") {
+          return {error: {code: "PRESET_UI_UNAVAILABLE"}};
+        }
+        const wanted = Array.isArray(orderedIds) ? orderedIds.map(String) : [];
+        if (wanted.length === 0) return {error: {code: "PRESET_ORDER_REQUIRED"}};
+        const current = manager.getPresetIds(false, false).map(String);
+        if (wanted.length !== current.length || wanted.some((id) => current.indexOf(id) < 0)) {
+          return {error: {code: "PRESET_ORDER_INVALID", details: {expected: current, got: wanted}}};
+        }
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (expectedRevision != null && expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        const previousOrder = current.slice();
+        try {
+          manager.applyPresetOrder(wanted);
+        } catch (error) {
+          return {error: {code: "PRESET_ORDER_FAILED", message: String(error && error.message ? error.message : error)}};
+        }
+        const afterOrder = manager.getPresetIds(false, false).map(String);
+        if (afterOrder.join("\u0000") !== wanted.join("\u0000")) {
+          try { manager.applyPresetOrder(previousOrder); } catch (error) { /* best effort */ }
+          return {error: {code: "PRESET_ORDER_FAILED", details: {expected: wanted, actual: afterOrder}}};
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+            order: afterOrder
+          }
+        };
+      });
+    },
+
+    async setPresetHidden(presetId, hidden, expectedRevision, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const id = String(presetId == null ? "" : presetId);
+        if (id.length === 0) return {error: {code: "PRESET_ID_REQUIRED"}};
+        const manager = f.changeStorage.changeGroupManager;
+        const groups = manager && manager.storage && Array.isArray(manager.storage.changeGroups)
+          ? manager.storage.changeGroups
+          : null;
+        if (!groups) return {error: {code: "PRESET_UI_UNAVAILABLE"}};
+        const group = groups.find((candidate) =>
+          candidate && candidate.presetDataObj && String(candidate.presetDataObj.save_state_name) === id);
+        if (!group) return {error: {code: "PRESET_NOT_ACTIVE", details: {presetId: id}}};
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (expectedRevision != null && expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        const previous = !!group.isHidden;
+        group.isHidden = !!hidden;
+        try {
+          await f.changeStorage.applyPresets();
+          const started = Date.now();
+          while (Date.now() - started < 60000) {
+            if (!f.changeStorage.isCurrentlyLoadingSaveState && f.isLoaded) break;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        } catch (error) {
+          group.isHidden = previous;
+          try { await f.changeStorage.applyPresets(); } catch (restoreError) { /* best effort */ }
+          return {
+            error: {
+              code: "PRESET_HIDE_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {presetId: id, hidden: previous}
+            }
+          };
+        }
+        const nowHidden = manager.getPresetIds(true).map(String).indexOf(id) >= 0;
+        if (nowHidden !== !!hidden) {
+          group.isHidden = previous;
+          try { await f.changeStorage.applyPresets(); } catch (restoreError) { /* best effort */ }
+          return {error: {code: "PRESET_HIDE_FAILED", details: {presetId: id, expectedHidden: !!hidden, actualHidden: nowHidden}}};
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+            presetId: id,
+            hidden: !!hidden,
+            activePresets: manager.getPresetIds(false, true).map(String),
+            hiddenPresets: manager.getPresetIds(true).map(String)
+          }
+        };
+      });
+    },
+
+    async updatePresetMetadata(presetId, patch, expectedIterationCount, confirm, opId) {
+      return withOperation(opId, async () => {
+        if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+          return {error: {code: "NOT_LOGGED_IN"}};
+        }
+        if (confirm !== "UPDATE") return {error: {code: "CONFIRM_REQUIRED", details: {expected: "UPDATE"}}};
+        if (typeof ProfileSaveStateEditingUI === "undefined") {
+          return {error: {code: "PRESET_UI_UNAVAILABLE"}};
+        }
+        const id = String(presetId == null ? "" : presetId);
+        if (id.length === 0) return {error: {code: "PRESET_ID_REQUIRED"}};
+        const fresh = await this.presetGet(id);
+        if (fresh.error) return fresh;
+        const existing = fresh.saveState;
+        if (!existing) return {error: {code: "PRESET_NOT_FOUND", details: {presetId: id}}};
+        if (expectedIterationCount != null && Number(existing.iteration_count) !== expectedIterationCount) {
+          return {error: {code: "CLOUD_CONFLICT", details: {expected: expectedIterationCount, actual: existing.iteration_count}}};
+        }
+        const target = JSON.parse(JSON.stringify(existing));
+        target.isNull = false;
+        target.is_preset = 1;
+        if (patch.displayName != null) {
+          target.display_name = String(patch.displayName);
+          target.display_name_lower = String(patch.displayName).toLowerCase();
+        }
+        if (patch.description != null) {
+          target.meta_json_string = Object.assign({}, target.meta_json_string, {
+            saveStateDescription: String(patch.description)
+          });
+        }
+        if (Array.isArray(patch.tags)) {
+          target.tags = patch.tags.map((tag) => Number(tag)).filter((tag) => Number.isInteger(tag) && tag >= 0);
+        }
+        if (patch.isPublic != null) target.is_public = patch.isPublic ? 1 : 0;
+        let uiError = null;
+        try {
+          await ProfileSaveStateEditingUI.updateSaveState(target, true, false);
+        } catch (error) {
+          uiError = String(error && error.message ? error.message : error);
+        }
+        let verified = null;
+        for (let attempt = 0; attempt < 10 && verified == null; attempt++) {
+          const check = await this.presetGet(id);
+          if (!check.error && check.saveState) {
+            const state = check.saveState;
+            const meta = state.meta_json_string || {};
+            const matches =
+              (patch.displayName == null || String(state.display_name) === String(patch.displayName)) &&
+              (patch.description == null || String(meta.saveStateDescription == null ? "" : meta.saveStateDescription) === String(patch.description)) &&
+              (patch.isPublic == null || !!state.is_public === !!patch.isPublic) &&
+              (!Array.isArray(patch.tags) || JSON.stringify((state.tags || []).map(String)) === JSON.stringify(patch.tags.map(String)));
+            if (matches) verified = state;
+          }
+          if (verified == null) await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        if (!verified) {
+          return {error: {code: "PRESET_UPDATE_FAILED", message: uiError || "preset did not update", details: {presetId: id}}};
+        }
+        return {
+          data: {
+            presetId: id,
+            displayName: String(verified.display_name || id),
+            description: verified.meta_json_string && verified.meta_json_string.saveStateDescription != null
+              ? String(verified.meta_json_string.saveStateDescription)
+              : null,
+            tags: Array.isArray(verified.tags) ? verified.tags.map(String) : [],
+            isPublic: !!verified.is_public,
+            iterationCount: Number(verified.iteration_count) || 0
+          }
+        };
+      });
+    },
+
+    async presetSharing(presetId) {
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return {error: {code: "NOT_LOGGED_IN"}};
+      }
+      const id = String(presetId == null ? "" : presetId);
+      if (id.length === 0) return {error: {code: "PRESET_ID_REQUIRED"}};
+      const fresh = await this.presetGet(id);
+      if (fresh.error) return fresh;
+      const state = fresh.saveState;
+      if (!state) return {error: {code: "PRESET_NOT_FOUND", details: {presetId: id}}};
+      let link = null;
+      if (typeof ProfileSaveStateElementUI !== "undefined" &&
+          typeof ProfileSaveStateElementUI.generateSharingLink === "function") {
+        try { link = String(ProfileSaveStateElementUI.generateSharingLink(state) || ""); } catch (error) { link = null; }
+      }
+      if (!link) return {error: {code: "PRESET_SHARING_UNAVAILABLE"}};
+      return {
+        presetId: id,
+        displayName: String(state.display_name || id),
+        isPublic: !!state.is_public,
+        link
+      };
+    },
+
+    listRuleTemplates(input) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const dictionary = f.commandManager ? f.commandManager.entryBuilderDictionary : null;
+      if (!dictionary) return {error: {code: "RULE_TEMPLATES_UNAVAILABLE"}};
+      const query = input && input.query != null ? String(input.query).toLowerCase() : "";
+      const limit = Math.max(1, Math.min(Number(input && input.limit) || 100, 500));
+      const offset = Math.max(0, Number(input && input.offset) || 0);
+      const all = Object.keys(dictionary).map((key) => {
+        const builder = dictionary[key] || {};
+        return {
+          key,
+          name: String(builder.name || key),
+          internal: key.startsWith("?"),
+          priorityIndex: builder.priorityIndex == null ? null : Number(builder.priorityIndex),
+          defaultTarget: builder.defaultTarget == null ? null : builder.defaultTarget,
+          targets: Array.isArray(builder.targets) ? builder.targets : [],
+          tierListGroup: builder.tierListGroup == null ? null : builder.tierListGroup,
+          integrationData: builder.integrationData && typeof builder.integrationData === "object"
+            ? Object.keys(builder.integrationData)
+            : []
+        };
+      }).filter((template) =>
+        query.length === 0 || (template.key + " " + template.name).toLowerCase().indexOf(query) >= 0);
+      return {
+        revision: null,
+        total: all.length,
+        templates: all.slice(offset, offset + limit)
+      };
+    },
+
+    listSaveStateIcons() {
+      if (typeof ProfileSaveStateEditingUI === "undefined" ||
+          !Array.isArray(ProfileSaveStateEditingUI.customSaveStateIcons)) {
+        return {error: {code: "SAVE_STATE_ICONS_UNAVAILABLE"}};
+      }
+      const icons = ProfileSaveStateEditingUI.customSaveStateIcons.map(String);
+      return {count: icons.length, icons};
+    },
+
+    listPresetTags() {
+      const raw = typeof PresetBrowserUI !== "undefined" && PresetBrowserUI.allTags ? PresetBrowserUI.allTags : null;
+      if (!raw || typeof raw !== "object") return {error: {code: "PRESET_TAGS_UNAVAILABLE"}};
+      const tags = Object.keys(raw).map((key) => {
+        const tag = raw[key] || {};
+        return {
+          tagID: tag.tagID == null ? Number(key) : Number(tag.tagID),
+          name: String(tag.name || key),
+          category: tag.category == null ? null : String(tag.category),
+          isAdminOnly: !!tag.isAdminOnly
+        };
+      }).sort((left, right) => left.tagID - right.tagID);
+      return {count: tags.length, tags};
+    },
+
+    listGames() {
+      const f = app();
+      return {
+        current: typeof f.getGameType === "function" ? String(f.getGameType()) : null,
+        games: [
+          {id: "Poe1", name: "Path of Exile 1"},
+          {id: "Poe2", name: "Path of Exile 2"}
+        ]
+      };
+    },
+
+    async setGame(game, expectedRevision, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        const gate = requireLoaded(f);
+        if (gate) return gate;
+        const wanted = String(game == null ? "" : game);
+        if (wanted !== "Poe1" && wanted !== "Poe2") {
+          return {error: {code: "GAME_INVALID", details: {game: wanted}}};
+        }
+        const beforeGame = String(f.getGameType());
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (expectedRevision != null && expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        if (beforeGame === wanted) {
+          return {data: {beforeRevision, revision: beforeRevision, previousGame: beforeGame, game: wanted}};
+        }
+        try {
+          f.updateCoreDataValues(wanted);
+        } catch (error) {
+          return {error: {code: "GAME_SWITCH_FAILED", message: String(error && error.message ? error.message : error)}};
+        }
+        const now = String(f.getGameType());
+        if (now !== wanted) {
+          try { f.updateCoreDataValues(beforeGame); } catch (error) { /* best effort */ }
+          return {error: {code: "GAME_SWITCH_FAILED", details: {expected: wanted, actual: now}}};
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+            previousGame: beforeGame,
+            game: now
+          }
+        };
+      });
+    },
+
     exportOptionFile() {
       const f = app();
       const gate = requireLoaded(f);
@@ -6327,6 +6663,101 @@ export const BRIDGE_SOURCE = String.raw`
       const limit = Math.max(1, Math.min(filter && filter.limit ? Number(filter.limit) : 50, 100));
       const page = rules.slice(offset, offset + limit);
       return {rules: page, nextCursor: offset + limit < rules.length ? String(offset + limit) : null};
+    },
+
+    suggestContrast(entryId) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const wanted = String(entryId == null ? "" : entryId);
+      const entry = f.filterData && Array.isArray(f.filterData.filterEntries)
+        ? f.filterData.filterEntries.find((candidate) => String(candidate.entryId) === wanted)
+        : null;
+      if (!entry) return {error: {code: "ENTRY_NOT_FOUND", details: {entryId: wanted}}};
+      const style = styleOf(entry);
+      const foreground = parseRgbColor(style.textColor) || {r: 255, g: 255, b: 255, a: 1};
+      const background = parseRgbColor(style.backgroundColor) || {r: 0, g: 0, b: 0, a: 1};
+      const current = contrastRatio(foreground, background);
+      const white = {r: 255, g: 255, b: 255, a: 1};
+      const black = {r: 0, g: 0, b: 0, a: 1};
+      const suggestions = [
+        {textColor: "#ffffff", backgroundColor: style.backgroundColor, ratio: contrastRatio(white, background)},
+        {textColor: "#000000", backgroundColor: style.backgroundColor, ratio: contrastRatio(black, background)},
+        {textColor: style.textColor, backgroundColor: "#000000", ratio: contrastRatio(foreground, black)},
+        {textColor: style.textColor, backgroundColor: "#ffffff", ratio: contrastRatio(foreground, white)}
+      ].sort((left, right) => right.ratio - left.ratio);
+      return {
+        entryId: wanted,
+        name: displayNameOf(entry),
+        current: {
+          textColor: style.textColor,
+          backgroundColor: style.backgroundColor,
+          ratio: Number(current.toFixed(2))
+        },
+        suggestions: suggestions.map((suggestion) => ({
+          ...suggestion,
+          ratio: Number(suggestion.ratio.toFixed(2))
+        }))
+      };
+    },
+
+    findUncoveredBaseTypes(input) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const dictionary = f.itemsData && f.itemsData.itemsBasetypeDictionary
+        ? Object.keys(f.itemsData.itemsBasetypeDictionary)
+        : [];
+      const covered = new Set();
+      for (const entry of f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : []) {
+        const values = safeDynamic(entry, "BaseType", 1, []);
+        for (const value of Array.isArray(values) ? values : []) covered.add(String(value));
+      }
+      const limit = Math.max(1, Math.min(Number(input && input.limit) || 200, 1000));
+      const uncovered = dictionary.filter((baseType) => !covered.has(baseType)).sort();
+      return {
+        total: uncovered.length,
+        dictionarySize: dictionary.length,
+        coveredCount: covered.size,
+        baseTypes: uncovered.slice(0, limit),
+        truncated: uncovered.length > limit
+      };
+    },
+
+    coverageReport(baseTypes) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const wanted = Array.isArray(baseTypes) ? baseTypes.map(String).filter((value) => value.length > 0) : [];
+      if (wanted.length === 0) return {error: {code: "BASE_TYPE_REQUIRED"}};
+      const entries = f.filterData && Array.isArray(f.filterData.filterEntries) ? f.filterData.filterEntries : [];
+      const save = f.changeStorage.getAutoSave();
+      const sections = sectionMap(entries, targetMap(save));
+      const report = wanted.slice(0, 200).map((baseType) => {
+        const needle = baseType.toLowerCase();
+        const rules = [];
+        for (const entry of entries) {
+          const values = safeDynamic(entry, "BaseType", 1, []);
+          if (!Array.isArray(values) || !values.some((value) => String(value).toLowerCase() === needle)) continue;
+          rules.push({
+            entryId: String(entry.entryId),
+            name: displayNameOf(entry),
+            kind: entryKind(entry),
+            tier: entry.tierTagTier == null ? null : String(entry.tierTagTier),
+            section: sections.get(String(entry.entryId)) ?? null,
+            active: typeof entry.isActive_ForUser === "function" ? !!entry.isActive_ForUser() : true,
+            showHide: safeDynamic(entry, "ShowHide")
+          });
+        }
+        return {baseType, ruleCount: rules.length, rules: rules.slice(0, 50)};
+      });
+      return {
+        revision: null,
+        requested: wanted.length,
+        covered: report.filter((item) => item.ruleCount > 0).length,
+        uncovered: report.filter((item) => item.ruleCount === 0).map((item) => item.baseType),
+        report
+      };
     },
 
     searchRules(filter) {

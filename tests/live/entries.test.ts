@@ -58,6 +58,9 @@ test("live entry read model", {skip: !live}, async (t) => {
       const fix = await session.fixLint({dryRun: true});
       assert.equal(fix.dryRun, true);
       assert.ok(Array.isArray(fix.planned));
+      const styleFix = await session.fixLint({codes: ["LOW_CONTRAST", "INVALID_STYLE_COMBO"], dryRun: true});
+      assert.equal(styleFix.dryRun, true);
+      assert.ok(Array.isArray(styleFix.planned));
     });
 
     await t.test("bulk edits a catalog section", async () => {
