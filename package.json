@@ -2,6 +2,7 @@
   "name": "filterblade-mcp",
   "version": "0.1.0",
   "description": "Local MCP server for agent-assisted Path of Exile 2 loot-filter editing through a live FilterBlade session.",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "filterblade-mcp": "dist/mcp/server.js"

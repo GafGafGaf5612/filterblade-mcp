@@ -311,3 +311,7 @@ Environment variables:
 | `FILTERBLADE_CONTRACT=1` | Enable contract tests |
 | `FILTERBLADE_LIVE=1` | Enable live tests |
 | `FILTERBLADE_FAKE=1` | Start the stdio server without Chrome for tests |
+
+## License
+
+MIT. See `LICENSE`.
