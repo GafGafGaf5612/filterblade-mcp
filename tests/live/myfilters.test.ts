@@ -50,10 +50,11 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
       assert.ok(list.some((filter) => filter.saveStateName === created?.saveStateName));
 
       const renamedName = `${name} Renamed`;
+      const renameRevision = (await session.status()).revision;
       const renamed = await session.myFiltersRename(
         created.saveStateName,
         renamedName,
-        status.revision,
+        renameRevision,
         updated.iterationCount,
       );
       assert.equal(renamed.displayName, renamedName);
@@ -61,7 +62,7 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
       const duplicate = await session.myFiltersDuplicate({
         name: `${name} Copy`,
         sourceSaveStateName: created.saveStateName,
-        expectedRevision: status.revision,
+        expectedRevision: (await session.status()).revision,
         confirm: "DUPLICATE",
       });
       duplicateId = duplicate.saveStateName;
@@ -87,10 +88,11 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
       }
       if (created) {
         const current = await session.status();
+        const latest = (await session.myFiltersList()).find((filter) => filter.saveStateName === created?.saveStateName);
         const deleted = await session.myFiltersDelete(
           created.saveStateName,
           current.revision,
-          created.iterationCount + 1,
+          latest?.iterationCount ?? created.iterationCount,
           "DELETE",
         );
         assert.equal(deleted.deleted, true);

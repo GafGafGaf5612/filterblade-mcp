@@ -62,7 +62,7 @@
 ### Operational tasks needing permission
 
 - [x] Task 16: refresh golden baseline after site update `0.10.4a.2026.340.9` — golden fixture and all seven expected files updated.
-- [ ] Task 17: live-cloud test My Filters rename/duplicate — blocked by expired/unauthorized OAuth token (`MY_FILTERS_SAVE_FAILED: "unauthorized", 401`). Needs a manual re-login in the dedicated Chrome window.
+- [x] Task 17: live-cloud test My Filters create/update/load/rename/duplicate/delete — passed after manual re-login. Bridge now tolerates FilterBlade's UI list-ref error and returns the backend-assigned saveStateName/iterationCount instead of the locally generated values.
 
 ---
 

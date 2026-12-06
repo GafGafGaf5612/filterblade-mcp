@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 78;
+export const BRIDGE_VERSION = 85;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -5564,14 +5564,41 @@ export const BRIDGE_SOURCE = String.raw`
           target.meta_json_string = Object.assign({}, target.meta_json_string);
           if (input.description != null) target.meta_json_string.saveStateDescription = description;
         }
+        let uiError = null;
+        let resultState = null;
         try {
-          await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
+          resultState = await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
         } catch (error) {
-          return {error: {code: "MY_FILTERS_SAVE_FAILED", message: String(error && error.message ? error.message : error)}};
+          uiError = String(error && error.message ? error.message : error);
+        }
+        let actualName = resultState && resultState.save_state_name
+          ? String(resultState.save_state_name)
+          : String(target.save_state_name);
+        let actualIteration = resultState && resultState.iteration_count != null
+          ? Number(resultState.iteration_count)
+          : Number(target.iteration_count) || 0;
+        if (uiError != null) {
+          let saved = null;
+          for (let attempt = 0; attempt < 10 && saved == null; attempt++) {
+            const listed = await this.myFiltersList();
+            saved = !listed.error && Array.isArray(listed.filters)
+              ? listed.filters
+                  .filter((filter) => filter.displayName === String(target.display_name))
+                  .sort((left, right) => right.dateModified - left.dateModified)[0] || null
+              : null;
+            if (saved == null) await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+          if (saved) {
+            actualName = saved.saveStateName;
+            actualIteration = saved.iterationCount;
+          }
+          if (!saved) {
+            return {error: {code: "MY_FILTERS_SAVE_FAILED", message: uiError}};
+          }
         }
         return {
-          saveStateName: target.save_state_name,
-          iterationCount: target.iteration_count,
+          saveStateName: actualName,
+          iterationCount: actualIteration,
           revision: await sha256(canonicalJson(current))
         };
       });
@@ -5591,15 +5618,34 @@ export const BRIDGE_SOURCE = String.raw`
       const target = JSON.parse(JSON.stringify(existing));
       target.display_name = String(newName);
       target.date_modified = Date.now();
+      let uiError = null;
+      let resultState = null;
       try {
-        await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
+        resultState = await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
       } catch (error) {
-        return {error: {code: "MY_FILTERS_RENAME_FAILED", message: String(error && error.message ? error.message : error)}};
+        uiError = String(error && error.message ? error.message : error);
+      }
+      let actualIteration = resultState && resultState.iteration_count != null
+        ? Number(resultState.iteration_count)
+        : Number(target.iteration_count) || 0;
+      if (uiError != null) {
+        let saved = null;
+        for (let attempt = 0; attempt < 10 && saved == null; attempt++) {
+          const listed = await this.myFiltersList();
+          saved = !listed.error && Array.isArray(listed.filters)
+            ? listed.filters.find((filter) => filter.saveStateName === name && filter.displayName === String(newName)) || null
+            : null;
+          if (saved == null) await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        if (!saved) {
+          return {error: {code: "MY_FILTERS_RENAME_FAILED", message: uiError}};
+        }
+        actualIteration = saved.iterationCount;
       }
       return {
         saveStateName: String(target.save_state_name),
         displayName: String(target.display_name),
-        iterationCount: Number(target.iteration_count) || 0
+        iterationCount: actualIteration
       };
     },
 
@@ -5645,13 +5691,34 @@ export const BRIDGE_SOURCE = String.raw`
           iteration_count: 0,
           meta_json_string: Object.assign({}, source.meta_json_string, {saveStateDescription: input.description || ""})
         });
+        let uiError = null;
+        let resultState = null;
         try {
-          await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
+          resultState = await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
         } catch (error) {
-          return {error: {code: "MY_FILTERS_DUPLICATE_FAILED", message: String(error && error.message ? error.message : error)}};
+          uiError = String(error && error.message ? error.message : error);
+        }
+        let actualName = resultState && resultState.save_state_name
+          ? String(resultState.save_state_name)
+          : String(target.save_state_name);
+        if (uiError != null) {
+          let saved = null;
+          for (let attempt = 0; attempt < 10 && saved == null; attempt++) {
+            const listed = await this.myFiltersList();
+            saved = !listed.error && Array.isArray(listed.filters)
+              ? listed.filters
+                  .filter((filter) => filter.displayName === String(target.display_name))
+                  .sort((left, right) => right.dateModified - left.dateModified)[0] || null
+              : null;
+            if (saved == null) await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+          if (!saved) {
+            return {error: {code: "MY_FILTERS_DUPLICATE_FAILED", message: uiError}};
+          }
+          actualName = saved.saveStateName;
         }
         return {
-          saveStateName: String(target.save_state_name),
+          saveStateName: actualName,
           displayName: String(target.display_name),
           iterationCount: 0,
           revision: await sha256(canonicalJson(source))
