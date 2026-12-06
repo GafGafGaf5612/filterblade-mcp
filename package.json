@@ -43,10 +43,21 @@
   },
   "keywords": [
     "mcp",
+    "mcp-server",
     "model-context-protocol",
     "filterblade",
     "path-of-exile",
-    "loot-filter"
+    "path-of-exile-2",
+    "poe2",
+    "loot-filter",
+    "item-filter",
+    "ai-agent",
+    "claude",
+    "claude-code",
+    "cursor",
+    "opencode",
+    "automation",
+    "chrome-devtools"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

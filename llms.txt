@@ -1,0 +1,38 @@
+# FilterBlade MCP
+
+> MCP (Model Context Protocol) server for AI-assisted Path of Exile 2 loot filter editing in a live FilterBlade session. Works with Claude Code, Claude Desktop, Cursor, OpenCode, and any MCP stdio client on Windows.
+
+## What it does
+
+- Edits rule colors, font size, Show/Hide, sounds, effects, minimap icons, `DisableDropSound`, and style combos.
+- Creates, clones, removes, retargets, reprioritizes, and edits conditions on loaded custom rules.
+- Moves, adds, removes, and locks tier-list items; manages empty custom tier entries.
+- Changes BTM tiers and locks for represented base types.
+- Saves/loads checkpoints, lists snapshots, diffs, reverts, and exports all seven strictness levels.
+- Lists/loads/saves/deletes My Filters cloud entries with explicit confirmations.
+
+## Docs
+
+- [README](README.md)
+- [Agent installation and onboarding](AGENTS.md)
+- [Agent skill](skill/SKILL.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [FilterBlade API notes](docs/rea-notes.md)
+
+## Install
+
+Give an AI agent this repository URL:
+
+```text
+https://github.com/GafGafGaf5612/filterblade-mcp
+```
+
+The agent follows `AGENTS.md`: clone, `npm ci`, `npm run build`, register the local MCP server, call `fb_status` to open Chrome, ask the user to log in with PoE OAuth, run `fb_self_test`, and then explain the available edits.
+
+## Requirements
+
+Windows 10/11, Google Chrome, Node.js >= 22.14, Git, and an MCP client. The user logs in to FilterBlade manually; the server never asks for a password, OAuth token, or cookies.
+
+## License
+
+MIT.

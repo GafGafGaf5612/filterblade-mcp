@@ -1,13 +1,38 @@
 # FilterBlade MCP
 
-Local MCP server for agent-assisted editing of Path of Exile 2 loot filters through a live FilterBlade session.
+**FilterBlade MCP** is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for AI-assisted **Path of Exile 2 loot filter** editing in a live **FilterBlade** session. It works with Claude Code, Claude Desktop, Cursor, OpenCode, and any MCP stdio client on Windows.
+
+Use it to change rule colors, create custom rules, move items between tiers, edit BTM assignments, and export game-ready `.filter` files by asking your agent in natural language. The agent edits the same working state you can tune by hand in FilterBlade: the live page is the working copy, `state/current.filterBladeSaveFile` is a checkpoint, and exported `.filter` files are artifacts.
 
 > **Give your agent this repository link:**
 > **https://github.com/GafGafGaf5612/filterblade-mcp**
 >
 > The agent-facing installation and onboarding flow is in [AGENTS.md](AGENTS.md). The agent clones the repo, builds it, registers the MCP server, opens Chrome, asks you to log in to FilterBlade, runs the self-test, and then explains what it can change.
 
-The agent edits the same working state you can open and tune by hand in FilterBlade. The live page is the working copy; `state/current.filterBladeSaveFile` is a checkpoint; exported `.filter` files are artifacts.
+## Features
+
+- Edit catalog and custom rule appearance: text/border/background color, font size, Show/Hide, sounds, beams/effects, minimap icons, `DisableDropSound`, and style combos.
+- Create, clone, rename, remove, retarget, reprioritize, and edit conditions on loaded custom rules, including moving them between sections.
+- Move, add, remove, and lock tier-list items; add, rename, and remove empty custom tier entries.
+- Inspect and change BTM tiers and locks for base types represented in the BTM layer.
+- Save/load local checkpoints, list snapshots, diff, revert, and export all seven strictness levels as game-ready `.filter` files.
+- List, load, save, and delete My Filters cloud entries with explicit confirmation tokens.
+- Revision-bound edits with `dryRun`, rollback, an operation journal, crash recovery, and a golden self-test.
+
+## Works with
+
+| Client | Integration |
+|---|---|
+| Claude Code / Claude Desktop | Add the local stdio server to the MCP config |
+| Cursor | Add the local MCP server |
+| OpenCode | `opencode.json` (see [Install from GitHub](#install-from-github)) |
+| Any MCP stdio client | `node <install>/dist/mcp/server.js` |
+
+## Quick start
+
+Give your agent the repository link above and it follows [AGENTS.md](AGENTS.md). Manual installation and the MCP config are in [Install from GitHub](#install-from-github).
+
+The server launches a dedicated visible Chrome profile, so you log in to FilterBlade manually. It never asks for your password, OAuth token, or cookies.
 
 - Design: `docs/superpowers/specs/2026-11-29-filterblade-agent-design.md`
 - Plan: `docs/superpowers/plans/2026-11-29-filterblade-mcp-foundation.md`
@@ -308,6 +333,26 @@ Environment variables:
 | `FILTERBLADE_CONTRACT=1` | Enable contract tests |
 | `FILTERBLADE_LIVE=1` | Enable live tests |
 | `FILTERBLADE_FAKE=1` | Start the stdio server without Chrome for tests |
+
+## FAQ
+
+**Does the agent need my FilterBlade password?**
+No. The server opens a visible Chrome window with a dedicated profile. You log in with PoE OAuth yourself; the agent never receives your password, token, cookies, or browser storage.
+
+**Which clients work?**
+Claude Code, Claude Desktop, Cursor, OpenCode, and any client that can launch a local MCP stdio server. The setup instructions use OpenCode.
+
+**Does it work on macOS or Linux?**
+The current launcher is Windows-first because it discovers and starts Chrome by its Windows install path. The MCP protocol and bridge are portable, but the setup and browser launch path are not yet tested on other systems.
+
+**Does it upload my filter?**
+No. State, snapshots, journals, and exports stay in your project under `state/`, `filters/`, and `.data/`. Only explicit My Filters save/load/delete calls touch your FilterBlade cloud account.
+
+**Can it publish or delete a cloud filter by accident?**
+No. Saving requires `confirm: "SAVE"` (or `"PUBLISH"` for a public entry); deleting requires `confirm: "DELETE"` and writes a local backup first.
+
+**Why does the first edit require a self-test?**
+The server checks the live FilterBlade bridge, exports, and an edit round-trip against golden fixtures before allowing mutations. Until it succeeds, state-changing tools fail with `APP_CHANGED_UNVERIFIED`.
 
 ## License
 
