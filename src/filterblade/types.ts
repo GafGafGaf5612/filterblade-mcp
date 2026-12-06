@@ -281,11 +281,18 @@ export type CustomRuleEditResult = {
 export type TierStructureOp =
   | {op: "addTier"; name?: string; builderName?: string}
   | {op: "renameTier"; entryId: string | number; name: string}
-  | {op: "removeTier"; entryId: string | number};
+  | {
+      op: "removeTier";
+      entryId: string | number;
+      mode?: "reject" | "move" | undefined;
+      moveToEntryId?: string | number | undefined;
+      moveToTier?: string | undefined;
+    }
+  | {op: "reorderTiers"; order: Array<string | number>; builderName?: string | undefined};
 
 export type TierStructureChange = {
   entryId: string;
-  property: "addTier" | "renameTier" | "removeTier";
+  property: "addTier" | "renameTier" | "removeTier" | "reorderTiers";
   from: unknown;
   to: unknown;
 };
@@ -431,6 +438,12 @@ export type BtmDetails = BtmSummary & {
   tiers: Array<{tier: number; baseTypes: string[]}>;
   lockedBaseTypes: string[];
   unknownBaseTypes: string[];
+  totalTiers: number | null;
+  catchallTier: number | null;
+  acceptedBaseTypeCount: number;
+  assignedBaseTypeCount: number;
+  unassignedBaseTypes: string[];
+  assignments?: Array<{baseType: string; tier: number; entryIds: string[]; locked: boolean}>;
 };
 
 export type BtmListResult = {
@@ -440,6 +453,8 @@ export type BtmListResult = {
 
 export type BtmEditOp =
   | {op: "set"; baseType: string; tier: number; mode?: 0 | 2 | undefined}
+  | {op: "add"; baseType: string; tier: number; mode?: 0 | 2 | undefined}
+  | {op: "remove"; baseType: string}
   | {op: "clear"; baseType: string};
 
 export type BtmEditInput = {
@@ -459,6 +474,31 @@ export type BtmEditChange = {
 export type BtmEditResult = {
   revision: string;
   changes: BtmEditChange[];
+  snapshot: string;
+  dryRun: boolean;
+  operationId: string;
+};
+
+export type BtmLayerOp = "reset" | "lockAll" | "unlockAll";
+
+export type BtmLayerEditInput = {
+  expectedRevision: string;
+  btmName: string;
+  op: BtmLayerOp;
+  dryRun?: boolean;
+  idempotencyKey?: string;
+};
+
+export type BtmLayerEditChange = {
+  op: BtmLayerOp;
+  btmName: string;
+  changeCount: number;
+  lockedCount: number;
+};
+
+export type BtmLayerEditResult = {
+  revision: string;
+  change: BtmLayerEditChange;
   snapshot: string;
   dryRun: boolean;
   operationId: string;
@@ -500,6 +540,146 @@ export type TierListEditResult = {
   snapshot: string;
   dryRun: boolean;
   operationId: string;
+};
+
+export type ThemeSummary = {
+  name: string;
+  description: string;
+  current: boolean;
+};
+
+export type ThemeListResult = {
+  revision: string;
+  baseFilter: string;
+  baseFilterDisplayName: string;
+  currentTheme: string;
+  themes: ThemeSummary[];
+  themeEditCount: number;
+};
+
+export type SetThemeInput = {
+  expectedRevision: string;
+  theme: string;
+  dryRun?: boolean;
+  idempotencyKey?: string;
+};
+
+export type SetThemeResult = {
+  revision: string;
+  previousTheme: string;
+  theme: string;
+  changes: ChangeDiff[];
+  dryRun: boolean;
+  operationId: string;
+};
+
+export type FilterBaseSummary = {
+  name: string;
+  displayName: string;
+  type: string;
+  current: boolean;
+  strictnessLevels: string[];
+  themes: string[];
+};
+
+export type FilterBasesResult = {
+  revision: string;
+  baseFilter: string;
+  strictness: string;
+  theme: string;
+  bases: FilterBaseSummary[];
+};
+
+export type CreateFilterInput = {
+  expectedRevision: string;
+  baseFilter: string;
+  strictness?: string;
+  theme?: string;
+  dryRun?: boolean;
+  confirm?: string;
+};
+
+export type CreateFilterResult = {
+  revision: string;
+  dryRun: boolean;
+  baseFilter: string;
+  baseFilterDisplayName: string;
+  strictness: string;
+  theme: string;
+  changeCount: number;
+  previous: {
+    baseFilter: string;
+    strictness: string;
+    theme: string;
+    revision: string;
+  };
+};
+
+export type SimulateInput = {
+  count?: number | undefined;
+  seed?: number | undefined;
+  areaLevel?: number | undefined;
+  expensiveMode?: boolean | undefined;
+  bonusModifiers?: string[] | undefined;
+  sections?: string[] | undefined;
+  includeText?: boolean | undefined;
+  includeContinueMatches?: boolean | undefined;
+  limit?: number | undefined;
+  expectedRevision?: string | undefined;
+};
+
+export type SimulatedRuleMatch = {
+  entryId: string;
+  name: string | null;
+  nameSource: "displayName" | "typeTags";
+  typeTags: string[];
+  tierType: string | null;
+  tier: string | null;
+  strictnessGroup: string | null;
+  priorityIndex: number | null;
+  isHideLayer: boolean;
+  isCatchAll: boolean;
+  rawText?: string | null;
+  style: Record<string, unknown>;
+};
+
+export type SimulatedItem = {
+  class: string | null;
+  baseType: string | null;
+  rarity: string | null;
+  stackSize: number | string | null;
+  itemLevel: number | null;
+  areaLevel: number | null;
+  dropLevel: string | number | null;
+  quality: number | string | null;
+  corrupted: string | boolean | null;
+  identified: string | boolean | null;
+  sockets: number | string | null;
+  hasExplicitMod: unknown;
+  matched: SimulatedRuleMatch | null;
+  continueMatches: SimulatedRuleMatch[];
+};
+
+export type SimulateResult = {
+  revision: string;
+  seed: number | null;
+  areaLevel: number;
+  expensiveMode: boolean;
+  sections: string[];
+  bonusModifiers: string[];
+  counts: {
+    rolls: number;
+    nullRolls: number;
+    visible: number;
+    hidden: number;
+    hideLayer: number;
+    catchAll: number;
+  };
+  warnings: string[];
+  total: number;
+  returned: number;
+  truncated: boolean;
+  items: SimulatedItem[];
 };
 
 export type EntryMatch = Pick<EntrySummary, "entryId" | "name" | "kind" | "section" | "conditional"> & {

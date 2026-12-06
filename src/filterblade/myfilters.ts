@@ -34,6 +34,29 @@ export type MyFiltersSaveResult = {
   warnings?: string[];
 };
 
+export type MyFiltersDuplicateInput = {
+  name: string;
+  sourceSaveStateName?: string;
+  description?: string;
+  isPublic?: boolean;
+  tags?: number[];
+  expectedRevision: string;
+  confirm: string;
+};
+
+export type MyFiltersDuplicateResult = {
+  saveStateName: string;
+  displayName: string;
+  iterationCount: number;
+  revision: string;
+};
+
+export type MyFiltersRenameResult = {
+  saveStateName: string;
+  displayName: string;
+  iterationCount: number;
+};
+
 export type MyFiltersDeleteResult = {
   deleted: true;
   backupPath: string;

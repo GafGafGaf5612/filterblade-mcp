@@ -1,7 +1,7 @@
 import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
 import {z} from "zod";
 import type {FilterBladeSession} from "../filterblade/session.js";
-import type {MyFiltersSaveInput} from "../filterblade/myfilters.js";
+import type {MyFiltersDuplicateInput, MyFiltersSaveInput} from "../filterblade/myfilters.js";
 import type {CustomRuleOp, EditOp, EditStyle, ListEntriesFilter, ListRulesFilter, TierStructureOp} from "../filterblade/types.js";
 
 export type ToolHooks = {
@@ -368,6 +368,119 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_simulate",
+    {
+      title: "Simulate drops",
+      description:
+        "Generate virtual drops with FilterBlade's LootSimulator and report the winning rule, visibility, and style for each item. Read-only: the filter revision must be unchanged afterwards. Use seed for repeatable samples, sections to limit item categories, and limit to cap the returned items.",
+      inputSchema: {
+        count: z.number().int().min(1).max(2000).optional(),
+        seed: z.number().int().min(0).max(4294967295).optional(),
+        areaLevel: z.number().int().min(1).max(99).optional(),
+        expensiveMode: z.boolean().optional(),
+        bonusModifiers: z
+          .array(
+            z.enum([
+              "Corrupted",
+              "Quality",
+              "Unique",
+              "Rare",
+              "Synthesized",
+              "Fractured",
+              "Influenced",
+              "Mirrored",
+              "Identified",
+            ]),
+          )
+          .optional(),
+        sections: z.array(z.string().min(1)).min(1).optional(),
+        includeText: z.boolean().optional(),
+        includeContinueMatches: z.boolean().optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+        expectedRevision: z.string().min(1).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.simulate(args)),
+  );
+
+  server.registerTool(
+    "fb_list_themes",
+    {
+      title: "List themes",
+      description:
+        "Read-only list of the filter themes (FilterBlade calls them styles) available for the current base filter, with descriptions and the current theme. Also reports how many Theme-editor changes would block a theme switch.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listThemes()),
+  );
+
+  server.registerTool(
+    "fb_set_theme",
+    {
+      title: "Set theme",
+      description:
+        "Switch the loaded filter to another theme/style, preserving user change groups. Refuses while Theme-editor changes exist because FilterBlade would discard them. Requires expectedRevision; use dryRun first.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        theme: z.string().min(1),
+        dryRun: z.boolean().optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.setTheme({
+          expectedRevision: args.expectedRevision,
+          theme: args.theme,
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_list_filter_bases",
+    {
+      title: "List filter bases",
+      description:
+        "Read-only list of the base filters available in FilterBlade with their strictness levels and themes, plus the current base filter, strictness, and theme.",
+      inputSchema: {},
+      annotations: {readOnlyHint: true},
+    },
+    () => handle(() => session.listFilterBases()),
+  );
+
+  server.registerTool(
+    "fb_create_filter",
+    {
+      title: "Create a filter from a base",
+      description:
+        "Switch the editor to a base filter, strictness, and theme, then discard the previous user change groups so the result is a clean starting filter. This replaces the working filter; take a snapshot first. Requires expectedRevision and confirm: CREATE. Use dryRun to validate the target without changing anything. Save the result to My Filters separately.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        baseFilter: z.string().min(1),
+        strictness: z.string().min(1).optional(),
+        theme: z.string().min(1).optional(),
+        dryRun: z.boolean().optional(),
+        confirm: z.enum(["CREATE"]).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.createFilter({
+          expectedRevision: args.expectedRevision,
+          baseFilter: args.baseFilter,
+          ...(args.strictness == null ? {} : {strictness: args.strictness}),
+          ...(args.theme == null ? {} : {theme: args.theme}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.confirm == null ? {} : {confirm: args.confirm}),
+        }),
+      ),
+  );
+
+  server.registerTool(
     "fb_list_tier_lists",
     {
       title: "List tier lists",
@@ -408,11 +521,14 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Get base tier mapping",
       description:
-        "Read-only view of one BTM layer by btmName, including every tier, base-type assignments, lock modes, and changed base types that are unknown to the item data. The result is bound to the current revision.",
-      inputSchema: {btmName: z.string().min(1)},
+        "Read-only view of one BTM layer by btmName: every tier, layer changes, lock modes, unknown base types, accepted/assigned counts, and the unassigned base types that can be added. Set includeAssignments for the full per-base type list. The result is bound to the current revision.",
+      inputSchema: {
+        btmName: z.string().min(1),
+        includeAssignments: z.boolean().optional(),
+      },
       annotations: {readOnlyHint: true},
     },
-    (args) => handle(() => session.getBtm(args.btmName)),
+    (args) => handle(() => session.getBtm(args.btmName, args.includeAssignments ?? false)),
   );
 
   server.registerTool(
@@ -420,7 +536,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Edit base tier mapping",
       description:
-        "Apply base-tier-mapping (BTM) tier and lock changes in one batch. Target one btmName. Requires expectedRevision from fb_status or fb_get_btm. Use dryRun first. Only base types represented in the BTM's initial tier entries are writable; layer-only names return BASE_TYPE_NOT_APPLICABLE. The catchall tier is read-only.",
+        "Apply base-tier-mapping (BTM) changes in one batch. Target one btmName. Requires expectedRevision from fb_status or fb_get_btm. Use dryRun first. Use add for an accepted but unassigned base from fb_get_btm.unassignedBaseTypes, set to move/relock an assigned base, remove to return it to the catchall tier, and clear to restore its initial tier. Base types outside the BTM's accepted set return BASE_TYPE_NOT_IN_BTM. Catchall removal needs a BTM with a catchall tier.",
       inputSchema: {
         expectedRevision: z.string().min(1),
         btmName: z.string().min(1),
@@ -434,6 +550,16 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
                 baseType: z.string().min(1),
                 tier: z.number().int().min(0).max(100),
                 mode: z.union([z.literal(0), z.literal(2)]).optional(),
+              }),
+              z.object({
+                op: z.literal("add"),
+                baseType: z.string().min(1),
+                tier: z.number().int().min(0).max(100),
+                mode: z.union([z.literal(0), z.literal(2)]).optional(),
+              }),
+              z.object({
+                op: z.literal("remove"),
+                baseType: z.string().min(1),
               }),
               z.object({
                 op: z.literal("clear"),
@@ -452,6 +578,32 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           ops: args.ops,
           ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
           ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_edit_btm_layer",
+    {
+      title: "Edit BTM layer",
+      description:
+        "Reset one BTM layer to its initial tiers, lock every accepted base, or unlock every base. FilterBlade stores exactly one merged BTM layer; create/duplicate/rename layers are not supported. Requires expectedRevision; supports dryRun.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        btmName: z.string().min(1),
+        op: z.enum(["reset", "lockAll", "unlockAll"]),
+        dryRun: z.boolean().optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.editBtmLayer({
+          expectedRevision: args.expectedRevision,
+          btmName: args.btmName,
+          op: args.op,
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
         }),
       ),
   );
@@ -513,7 +665,7 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
     {
       title: "Edit tier entry structure",
       description:
-        "Add, rename, or remove a tier entry in one tierListId. addTier creates an empty custom tier entry (optional name/builderName); renameTier works on fixed and custom tier entries; removeTier only removes an empty custom tier entry. Move its items with fb_edit_tier_list first; non-empty removal fails with TIER_NOT_EMPTY. Fixed and hidden tier entries cannot be removed. Requires expectedRevision; use dryRun first.",
+        "Add, rename, remove, or reorder tier entries in one tierListId. addTier creates an empty custom tier entry; renameTier works on fixed and custom tier entries; removeTier only removes an empty custom tier entry (move items with fb_edit_tier_list first); reorderTiers changes the persisted display order of custom tiers only and does not change the compiled filter order. Fixed tier levels cannot be created, deleted, or reordered. Requires expectedRevision; use dryRun first.",
       inputSchema: {
         expectedRevision: z.string().min(1),
         tierListId: entryIdInputSchema,
@@ -535,6 +687,11 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
               z.object({
                 op: z.literal("removeTier"),
                 entryId: entryIdInputSchema,
+              }),
+              z.object({
+                op: z.literal("reorderTiers"),
+                order: z.array(entryIdInputSchema).min(1).max(200),
+                builderName: z.string().min(1).max(200).optional(),
               }),
             ]),
           )
@@ -1007,6 +1164,65 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
             : {expectedIterationCount: args.expectedIterationCount}),
         };
         return session.myFiltersSave(input, args.idempotencyKey);
+      }),
+  );
+
+  server.registerTool(
+    "fb_my_filters_rename",
+    {
+      title: "Rename My Filters entry",
+      description:
+        "Rename a cloud-saved filter without overwriting its saved content. Requires saveStateName, the current expectedIterationCount, expectedRevision, and confirm: RENAME.",
+      inputSchema: {
+        saveStateName: z.string().min(1),
+        newName: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        expectedIterationCount: z.number().int().min(0),
+        confirm: z.enum(["RENAME"]),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.myFiltersRename(
+          args.saveStateName,
+          args.newName,
+          args.expectedRevision,
+          args.expectedIterationCount,
+          args.idempotencyKey,
+        ),
+      ),
+  );
+
+  server.registerTool(
+    "fb_my_filters_duplicate",
+    {
+      title: "Duplicate a filter in My Filters",
+      description:
+        "Create a new cloud filter from the current working filter or from another cloud save. The source content is copied unchanged; the new entry gets a new saveStateName, display name, and iteration count. Requires expectedRevision and confirm: DUPLICATE.",
+      inputSchema: {
+        name: z.string().min(1),
+        sourceSaveStateName: z.string().min(1).optional(),
+        description: z.string().optional(),
+        isPublic: z.boolean().optional(),
+        tags: z.array(z.number().int()).optional(),
+        expectedRevision: z.string().min(1),
+        confirm: z.enum(["DUPLICATE"]),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() => {
+        const input: MyFiltersDuplicateInput = {
+          name: args.name,
+          expectedRevision: args.expectedRevision,
+          confirm: args.confirm,
+          ...(args.sourceSaveStateName == null ? {} : {sourceSaveStateName: args.sourceSaveStateName}),
+          ...(args.description == null ? {} : {description: args.description}),
+          ...(args.isPublic == null ? {} : {isPublic: args.isPublic}),
+          ...(args.tags == null ? {} : {tags: args.tags}),
+        };
+        return session.myFiltersDuplicate(input, args.idempotencyKey);
       }),
   );
 

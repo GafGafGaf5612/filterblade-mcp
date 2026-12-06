@@ -42,9 +42,9 @@ The server launches a dedicated visible Chrome profile, so you log in to FilterB
 
 ## Implemented scope
 
-Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (D1-D4 and the D5 main path live verified; fixed/hidden/non-empty D5 guards contract-verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, bulk style/visibility and bulk custom-rule condition edits across a tier, type, section, query, or `entryIds` set, read-only filter linting (duplicate rules/conditions, shadowed/unreachable rules, over-long lines), revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Edit mutations support `dryRun`, rollback, and journaling; save/load/revert/strictness/export have no dry run. The server registers 39 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (D1-D4 and the D5 main path live verified; fixed/hidden/non-empty D5 guards contract-verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, bulk style/visibility and bulk custom-rule condition edits across a tier, type, section, query, or `entryIds` set, read-only filter linting (duplicate rules/conditions, shadowed/unreachable rules, over-long lines), theme listing/switching, base-filter listing and clean filter creation, cloud rename/duplicate, BTM additions/removals and layer reset/lock management, persisted custom-tier display order, read-only loot simulation, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Edit mutations support `dryRun`, rollback, and journaling; save/load/revert/strictness/export have no dry run. The server registers 47 tools.
 
-Not implemented / not production-ready: creating/deleting fixed tier levels (`t1`, `t2`, ...), reordering tier entries, and non-empty tier removal in one call. `fb_edit_tier_structure` adds a new custom tier entry/panel, renames fixed or custom tier entries, and removes only empty custom tier entries; move the items with `fb_edit_tier_list` before removing a non-empty tier. Section metadata is read-only by app design: FilterBlade does not persist Structure-screen comment/section changes, so there is no `fb_edit_section` tool. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only for appearance/condition edits. Do not claim those paths work.
+Not implemented / unsupported by the app: creating or deleting fixed tier levels (`t1`, `t2`, ...) and reordering fixed tier panels. Fixed tiers are base-filter comment metadata, not save-state structures; `fb_edit_tier_structure` can rename them and move items in/out. Custom tier display order is persistable through `reorderTiers`, but it does not change compiled filter order. Non-empty custom tier removal still requires moving the items first. Section metadata is read-only by app design: FilterBlade does not persist Structure-screen comment/section changes, so there is no `fb_edit_section` tool. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only for appearance/condition edits. BTM additions are limited to accepted but unassigned base types from `fb_get_btm.unassignedBaseTypes`; base types outside the BTM's accepted set are not persistable. Do not claim unsupported paths work.
 
 ## Verified live (updated 2026-12-06)
 
@@ -66,9 +66,9 @@ Known limitations:
 - `visibility: "Disable"` is accepted by the schema but is not validated live; prefer Show/Hide.
 - To change an individual appearance property on a rule that uses a style combo, include `styleCombo: null` in the same edit to detach it first.
 - My Filters is explicit cloud storage; it never syncs automatically and needs a manual login.
-- BTM writes are limited to base types currently represented by the BTM tier entries; layer-only base types return `BASE_TYPE_NOT_APPLICABLE`. A target tier with no entry clusters returns `TIER_EMPTY` before writing. Catchall-tier writes are deferred and return `TIER_OUT_OF_RANGE`.
+- BTM writes accept any base type in the BTM's accepted set (`fb_get_btm.unassignedBaseTypes` shows the addable ones). `add` requires an unassigned base; `set` moves/relocks; `remove` returns a base to the catchall tier. Base types outside the accepted set return `BASE_TYPE_NOT_IN_BTM` because FilterBlade drops them on reload. A target normal tier with no entry clusters returns `TIER_EMPTY`; a BTM without a catchall rejects `remove` with `BTM_CATCHALL_UNAVAILABLE`.
 - Tier-list item writes do not create or delete tier entries; use `fb_edit_tier_structure`. A tier with multiple sortable entries requires `targetEntryId` (`TIER_TARGET_AMBIGUOUS` otherwise). `add` requires an item not already in the list; `remove` moves it to the hidden tier when one exists, and a repeated remove of a hidden item returns `BASE_TYPE_ALREADY_HIDDEN`. Without a hidden tier, `remove` deletes and unlocks it.
-- Tier-entry structure: `addTier` creates a new empty custom tier entry (not a fixed `t1`/`t2` level). `renameTier` works on fixed and custom tier entries through `CustomUserEntryDisplayName`. `removeTier` only removes an empty custom tier entry; a non-empty entry returns `TIER_NOT_EMPTY` with its items, the dedicated hidden panel returns `TIER_HIDDEN_NOT_DELETABLE`, and fixed tiers return `TIER_STRUCTURE_UNSUPPORTED`. Move items first with `fb_edit_tier_list`. Reorder is UI-only and not exposed.
+- Tier-entry structure: `addTier` creates a new empty custom tier entry (not a fixed `t1`/`t2` level). `renameTier` works on fixed and custom tier entries through `CustomUserEntryDisplayName`. `removeTier` only removes an empty custom tier entry; a non-empty entry returns `TIER_NOT_EMPTY` with its items, the dedicated hidden panel returns `TIER_HIDDEN_NOT_DELETABLE`, and fixed tiers return `TIER_FIXED_NOT_STRUCTURAL`. Move items first with `fb_edit_tier_list`. `reorderTiers` persists custom-tier display order in `CustomRuleGuiOrders`; it does not change compiled filter order, and fixed tiers cannot be reordered or created/deleted.
 - Stage D is split into D1 read-only custom rules/sections, D2 custom-rule edits, D3 custom-rule lifecycle, D4 read-only section metadata with rule placement, and D5 tier-entry lifecycle (all implemented). Section rename/reorder/create/delete is not exposed because FilterBlade does not persist it.
 
 ## Requirements
@@ -175,7 +175,7 @@ The server does not install files into the game folder automatically.
 
 ## MCP tools
 
-The server registers 39 tools.
+The server registers 47 tools.
 
 | Tool | Purpose |
 |---|---|
@@ -188,13 +188,18 @@ The server registers 39 tools.
 | `fb_list_sections` | Read loaded section waypoints (id, name, short name, order, entry, tags, `capabilities: ["read"]`) and orphan section comments |
 | `fb_resolve_entry` | Resolve a display name to all matching `entryId` candidates without choosing one |
 | `fb_list_appearance_options` | Valid sound types/ids, community sounds, effect colors, minimap sizes/colors/shapes, and style combo ids |
+| `fb_list_themes` | Read the available filter themes (styles), descriptions, current theme, and Theme-editor change count |
+| `fb_set_theme` | Switch the filter theme while preserving user change groups; blocks when Theme-editor changes would be discarded; supports `dryRun` |
+| `fb_list_filter_bases` | Read the available base filters with strictness levels, themes, and the current selection |
+| `fb_create_filter` | Switch to a base filter/strictness/theme and reset the previous change groups to start a clean filter; `dryRun`, `confirm: CREATE` |
 | `fb_list_tier_lists` | Read every tier list with stable `tierListId`, label, tier/entry counts, groups, builders, and lock count |
 | `fb_get_tier_list` | Read one tier list's entries, tiers, base types, style combos, and locked base types |
 | `fb_list_btm` | Read BTM definitions and current layers with tier counts, catchall flags, changes, and locks |
-| `fb_get_btm` | Read one BTM layer's tier assignments, lock modes, and unknown base types |
-| `fb_edit_btm` | Batch BTM tier/lock changes for one `btmName`; base type must already be represented; supports `dryRun` |
+| `fb_get_btm` | Read one BTM layer's tier assignments, lock modes, unknown base types, accepted/assigned counts, and unassigned bases available for `add`; `includeAssignments` returns the full list |
+| `fb_edit_btm` | Batch BTM `add`/`set`/`remove`/`clear` changes for one `btmName`; add accepts an unassigned base from `fb_get_btm`; remove returns a base to the catchall tier; supports `dryRun` |
+| `fb_edit_btm_layer` | Reset a BTM layer, lock all accepted bases, or unlock all; one merged layer per BTM; supports `dryRun` |
 | `fb_edit_tier_list` | Batch tier-list move/add/remove/lock changes for one `tierListId`; target a tier or stable entry id; supports `dryRun` |
-| `fb_edit_tier_structure` | Add a custom tier entry, rename a fixed/custom tier entry, or remove an empty custom tier entry for one `tierListId`; non-empty removal requires moving items with `fb_edit_tier_list`; supports `dryRun` |
+| `fb_edit_tier_structure` | Add a custom tier entry, rename a fixed/custom tier entry, remove an empty custom tier entry, or reorder custom tiers (display order) for one `tierListId`; fixed tiers cannot be created/deleted/reordered; supports `dryRun` |
 | `fb_list_rules` | Search and page through catalog rules with activity and style |
 | `fb_get_rule` | Conditions, effective style, delta flag, raw entry for a catalog rule |
 | `fb_edit_rules` | Batch colors, font size, visibility, sound, effect, minimap, `DisableDropSound`, and style combo; target a catalog rule by `id`/`entryId` or an editable custom rule by `entryId`; one edit per rule; `null` clears; supports `dryRun` |
@@ -202,6 +207,7 @@ The server registers 39 tools.
 | `fb_bulk_edit_rules` | Apply one style/visibility change to every rule matching a tier, type, query, custom-rule section, or explicit `entryIds`; `detachStyleCombos` clears active combos; `dryRun`; default limit 100, cap 500 |
 | `fb_bulk_edit_custom_rules` | Apply one set/remove condition operation to every matching loaded custom rule in a section/query/entryIds set; `dryRun`; default limit 100, cap 500 |
 | `fb_lint_filter` | Read-only lint: duplicate rules/conditions, shadowed rules, unreachable rules after a catch-all, and over-long lines |
+| `fb_simulate` | Read-only virtual drops with winning rule, visibility, and style; optional seed, area level, sections, and item limit |
 
 Lifecycle `add`/`clone` derive an ID that contains the template builder name, because FilterBlade's element-adder UI resolves custom rules by that prefix. An explicit `newEntryId` that omits the builder name fails with `CUSTOM_RULE_ID_INVALID`. Lifecycle `dryRun` checks template/target/priority/duplicate preconditions without changing the loaded filter; a real failure path still restores the pre-edit snapshot.
 
@@ -220,6 +226,8 @@ Lifecycle `add`/`clone` derive an ID that contains the template builder name, be
 | `fb_my_filters_list` | List cloud-saved filters |
 | `fb_my_filters_load` | Load a cloud filter with revision and base checks; supports `async: true` |
 | `fb_my_filters_save` | Create or update a cloud entry explicitly; requires `confirm: "SAVE"`, or `"PUBLISH"` when `isPublic: true` |
+| `fb_my_filters_rename` | Rename a cloud entry without overwriting its saved content; `confirm: RENAME` |
+| `fb_my_filters_duplicate` | Copy the current or a named cloud filter into a new cloud entry; `confirm: DUPLICATE` |
 | `fb_my_filters_delete` | Delete with `confirm: "DELETE"` and a local backup |
 
 A dry run on the edit tools applies the probe edit to the live page, records the diff, and restores the pre-edit save state. The pre snapshot and the `dryRun` flag are written to the operation journal. If the process dies before the restore finishes, the next startup loads that snapshot back before accepting mutations; if the page is unavailable, the operation stays open and `fb_status` reports `RECOVERY_REQUIRED`. `fb_save_state`, `fb_load_state`, `fb_revert`, `fb_set_strictness`, and `fb_export_all` do not have a `dryRun`.

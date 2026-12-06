@@ -1,6 +1,6 @@
 import {z} from "zod";
 import type {Bridge} from "./bridge.js";
-import type {BtmEditChange, BtmEditInput, TierListEditChange, TierListEditInput, TierStructureChange, TierStructureEditInput} from "./types.js";
+import type {BtmEditChange, BtmEditInput, BtmLayerEditChange, BtmLayerEditInput, TierListEditChange, TierListEditInput, TierStructureChange, TierStructureEditInput} from "./types.js";
 
 const revisionSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 
@@ -19,6 +19,23 @@ export const btmEditPayloadSchema = z.object({
 });
 
 export type BtmEditPayload = z.infer<typeof btmEditPayloadSchema> & {saveState: unknown};
+
+const btmLayerEditChangeSchema = z.object({
+  op: z.enum(["reset", "lockAll", "unlockAll"]),
+  btmName: z.string(),
+  changeCount: z.number().int().nonnegative(),
+  lockedCount: z.number().int().nonnegative(),
+});
+
+export const btmLayerEditPayloadSchema = z.object({
+  beforeRevision: revisionSchema,
+  revision: revisionSchema,
+  change: btmLayerEditChangeSchema,
+  dryRun: z.boolean(),
+  saveState: z.unknown(),
+});
+
+export type BtmLayerEditPayload = z.infer<typeof btmLayerEditPayloadSchema> & {saveState: unknown};
 
 const tierListPlacementSchema = z.object({
   entryId: z.string(),
@@ -44,7 +61,7 @@ export type TierListEditPayload = z.infer<typeof tierListEditPayloadSchema> & {s
 
 const tierStructureChangeSchema = z.object({
   entryId: z.string(),
-  property: z.enum(["addTier", "renameTier", "removeTier"]),
+  property: z.enum(["addTier", "renameTier", "removeTier", "reorderTiers"]),
   from: z.any(),
   to: z.any(),
 });
@@ -110,6 +127,31 @@ export class TieringEditor {
       throw new Error("STATE_INVALID: BTM edit returned no saveState");
     }
     return {...data, changes: data.changes as BtmEditChange[], saveState: data.saveState} as BtmEditPayload;
+  }
+
+  async editBtmLayer(input: BtmLayerEditInput, opId: string): Promise<BtmLayerEditPayload> {
+    const raw = await this.bridge.call<unknown>(
+      "applyBtmLayerOp",
+      [
+        input.btmName,
+        input.op,
+        {
+          expectedRevision: input.expectedRevision,
+          dryRun: input.dryRun ?? false,
+          opId,
+        },
+      ],
+      120_000,
+    );
+    const value = unwrap(raw);
+    const payload = value != null && typeof value === "object" && "data" in value
+      ? (value as {data: unknown}).data
+      : value;
+    const data = btmLayerEditPayloadSchema.parse(payload);
+    if (data.saveState == null || typeof data.saveState !== "object") {
+      throw new Error("STATE_INVALID: BTM layer edit returned no saveState");
+    }
+    return {...data, change: data.change as BtmLayerEditChange, saveState: data.saveState} as BtmLayerEditPayload;
   }
 
   async editTierList(input: TierListEditInput, opId: string): Promise<TierListEditPayload> {

@@ -89,7 +89,7 @@ test("stdio server keeps stdout pure JSON-RPC", {skip: !enabled}, async () => {
     send({jsonrpc: "2.0", method: "notifications/initialized"});
     const listed = await request(2, "tools/list", {});
     const listResult = listed.result as {tools?: Array<{name: string}>};
-    assert.equal(listResult.tools?.length, 39);
+    assert.equal(listResult.tools?.length, 47);
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_status"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_list_entries"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_get_operation"));
@@ -106,6 +106,14 @@ test("stdio server keeps stdout pure JSON-RPC", {skip: !enabled}, async () => {
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_bulk_edit_rules"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_bulk_edit_custom_rules"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_lint_filter"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_list_themes"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_set_theme"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_list_filter_bases"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_create_filter"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_my_filters_rename"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_my_filters_duplicate"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_edit_btm_layer"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_simulate"));
 
     const status = await request(3, "tools/call", {name: "fb_status", arguments: {}});
     const statusResult = status.result as {content?: Array<{type: string; text: string}>};

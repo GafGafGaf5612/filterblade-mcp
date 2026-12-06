@@ -8,8 +8,10 @@ import type {FilterBladeSession} from "../../src/filterblade/session.js";
 const expectedTools = [
   "fb_bulk_edit_custom_rules",
   "fb_bulk_edit_rules",
+  "fb_create_filter",
   "fb_diff",
   "fb_edit_btm",
+  "fb_edit_btm_layer",
   "fb_edit_custom_rule",
   "fb_edit_rules",
   "fb_edit_tier_list",
@@ -26,15 +28,19 @@ const expectedTools = [
   "fb_list_btm",
   "fb_list_custom_rules",
   "fb_list_entries",
+  "fb_list_filter_bases",
   "fb_list_operations",
   "fb_list_rules",
   "fb_list_sections",
   "fb_list_snapshots",
+  "fb_list_themes",
   "fb_list_tier_lists",
   "fb_load_state",
   "fb_my_filters_delete",
+  "fb_my_filters_duplicate",
   "fb_my_filters_list",
   "fb_my_filters_load",
+  "fb_my_filters_rename",
   "fb_my_filters_save",
   "fb_open",
   "fb_recover_operation",
@@ -43,6 +49,8 @@ const expectedTools = [
   "fb_save_state",
   "fb_self_test",
   "fb_set_strictness",
+  "fb_set_theme",
+  "fb_simulate",
   "fb_status",
   "fb_wait_operation",
 ];
@@ -311,7 +319,7 @@ test("fb_list_btm and fb_get_btm forward reads", async () => {
     const detail = await client.callTool({name: "fb_get_btm", arguments: {btmName: "MasterBtmGear"}});
     assert.equal((detail as {isError?: boolean}).isError, undefined);
     assert.ok(calls.some((call) => call.method === "listBtm"));
-    assert.deepEqual(calls.find((call) => call.method === "getBtm")?.args, ["MasterBtmGear"]);
+    assert.deepEqual(calls.find((call) => call.method === "getBtm")?.args, ["MasterBtmGear", false]);
   });
 });
 
@@ -567,6 +575,103 @@ test("fb_lint_filter forwards options", async () => {
     assert.deepEqual(calls.find((entry) => entry.method === "lintFilter")?.args[0], {
       maxLineLength: 300,
       maxIssues: 50,
+    });
+  });
+});
+
+test("fb_simulate and fb_edit_btm_layer forward their arguments", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    await client.callTool({
+      name: "fb_simulate",
+      arguments: {count: 25, seed: 7, areaLevel: 80, sections: ["Currency"], limit: 10},
+    });
+    await client.callTool({
+      name: "fb_edit_btm_layer",
+      arguments: {expectedRevision: "sha256:test", btmName: "MasterBtmGear", op: "reset", dryRun: true},
+    });
+    assert.deepEqual(calls.find((call) => call.method === "simulate")?.args[0], {
+      count: 25,
+      seed: 7,
+      areaLevel: 80,
+      sections: ["Currency"],
+      limit: 10,
+    });
+    assert.deepEqual(calls.find((call) => call.method === "editBtmLayer")?.args[0], {
+      expectedRevision: "sha256:test",
+      btmName: "MasterBtmGear",
+      op: "reset",
+      dryRun: true,
+    });
+  });
+});
+
+test("theme and base tools forward their arguments", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    await client.callTool({name: "fb_list_themes", arguments: {}});
+    await client.callTool({
+      name: "fb_set_theme",
+      arguments: {expectedRevision: "sha256:test", theme: "DarkMode", dryRun: true},
+    });
+    await client.callTool({name: "fb_list_filter_bases", arguments: {}});
+    await client.callTool({
+      name: "fb_create_filter",
+      arguments: {
+        expectedRevision: "sha256:test",
+        baseFilter: "NeverSink",
+        strictness: "Strict",
+        theme: "Normal",
+        dryRun: true,
+      },
+    });
+    const setTheme = calls.find((call) => call.method === "setTheme");
+    assert.deepEqual(setTheme?.args[0], {
+      expectedRevision: "sha256:test",
+      theme: "DarkMode",
+      dryRun: true,
+    });
+    const create = calls.find((call) => call.method === "createFilter");
+    assert.deepEqual(create?.args[0], {
+      expectedRevision: "sha256:test",
+      baseFilter: "NeverSink",
+      strictness: "Strict",
+      theme: "Normal",
+      dryRun: true,
+    });
+  });
+});
+
+test("My Filters rename and duplicate forward confirmations", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    await client.callTool({
+      name: "fb_my_filters_rename",
+      arguments: {
+        saveStateName: "cloud",
+        newName: "New Name",
+        expectedRevision: "sha256:test",
+        expectedIterationCount: 3,
+        confirm: "RENAME",
+      },
+    });
+    await client.callTool({
+      name: "fb_my_filters_duplicate",
+      arguments: {
+        name: "Copy",
+        sourceSaveStateName: "cloud",
+        expectedRevision: "sha256:test",
+        confirm: "DUPLICATE",
+      },
+    });
+    const rename = calls.find((call) => call.method === "myFiltersRename");
+    assert.deepEqual(rename?.args, ["cloud", "New Name", "sha256:test", 3, undefined]);
+    const duplicate = calls.find((call) => call.method === "myFiltersDuplicate");
+    assert.deepEqual(duplicate?.args[0], {
+      name: "Copy",
+      sourceSaveStateName: "cloud",
+      expectedRevision: "sha256:test",
+      confirm: "DUPLICATE",
     });
   });
 });

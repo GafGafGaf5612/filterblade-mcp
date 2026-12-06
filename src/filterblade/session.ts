@@ -19,7 +19,10 @@ import {
 import type {
   MyFilterSummary,
   MyFiltersDeleteResult,
+  MyFiltersDuplicateInput,
+  MyFiltersDuplicateResult,
   MyFiltersLoadResult,
+  MyFiltersRenameResult,
   MyFiltersSaveInput,
   MyFiltersSaveResult,
 } from "./myfilters.js";
@@ -40,6 +43,9 @@ import type {
   BtmDetails,
   BtmEditInput,
   BtmEditResult,
+  BtmLayerEditChange,
+  BtmLayerEditInput,
+  BtmLayerEditResult,
   BtmListResult,
   BulkEditCustomRulesInput,
   BulkEditRulesInput,
@@ -50,11 +56,14 @@ import type {
   CustomRuleEditInput,
   CustomRuleEditResult,
   CustomRuleOp,
+  CreateFilterInput,
+  CreateFilterResult,
   CustomRulesResult,
   EditResult,
   EditRulesInput,
   EntryDetails,
   EntryKind,
+  FilterBasesResult,
   ListEntriesFilter,
   ListEntriesResult,
   ListRulesFilter,
@@ -64,7 +73,13 @@ import type {
   RuleSummary,
   SectionSummary,
   SectionsResult,
+  SetThemeInput,
+  SetThemeResult,
+  SimulateInput,
+  SimulateResult,
+  SimulatedItem,
   Status,
+  ThemeListResult,
   TierListDetails,
   TierListEditInput,
   TierListEditResult,
@@ -226,6 +241,104 @@ const myFiltersSaveSchema = z.object({
   revision: z.string().regex(/^sha256:[0-9a-f]{64}$/),
 });
 
+const myFiltersRenameSchema = z.object({
+  saveStateName: z.string(),
+  displayName: z.string(),
+  iterationCount: z.number(),
+});
+
+const myFiltersDuplicateSchema = myFiltersSaveSchema.extend({
+  displayName: z.string(),
+});
+
+const changeDiffSchema = z.object({
+  ruleId: z.string(),
+  property: z.string(),
+  identifier: z.string().optional(),
+  from: z.unknown(),
+  to: z.unknown(),
+});
+
+const themeSummarySchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  current: z.boolean(),
+});
+
+const themeListSchema = z.object({
+  revision: revisionSchema,
+  baseFilter: z.string(),
+  baseFilterDisplayName: z.string(),
+  currentTheme: z.string(),
+  themes: z.array(themeSummarySchema),
+  themeEditCount: z.number().int().nonnegative(),
+});
+
+const setThemeDataSchema = z.object({
+  beforeRevision: z.string(),
+  revision: revisionSchema,
+  previousTheme: z.string(),
+  theme: z.string(),
+  changes: z.array(changeDiffSchema),
+  dryRun: z.boolean(),
+  saveState: z.unknown(),
+});
+
+const simulateResultSchema = z.object({
+  revision: revisionSchema,
+  seed: z.number().nullable(),
+  areaLevel: z.number().int(),
+  expensiveMode: z.boolean(),
+  sections: z.array(z.string()),
+  bonusModifiers: z.array(z.string()),
+  counts: z.object({
+    rolls: z.number().int().nonnegative(),
+    nullRolls: z.number().int().nonnegative(),
+    visible: z.number().int().nonnegative(),
+    hidden: z.number().int().nonnegative(),
+    hideLayer: z.number().int().nonnegative(),
+    catchAll: z.number().int().nonnegative(),
+  }),
+  warnings: z.array(z.string()),
+  total: z.number().int().nonnegative(),
+  items: z.array(z.unknown()),
+});
+
+const filterBaseSummarySchema = z.object({
+  name: z.string(),
+  displayName: z.string(),
+  type: z.string(),
+  current: z.boolean(),
+  strictnessLevels: z.array(z.string()),
+  themes: z.array(z.string()),
+});
+
+const filterBasesSchema = z.object({
+  revision: revisionSchema,
+  baseFilter: z.string(),
+  strictness: z.string(),
+  theme: z.string(),
+  bases: z.array(filterBaseSummarySchema),
+});
+
+const createFilterDataSchema = z.object({
+  beforeRevision: z.string(),
+  revision: revisionSchema,
+  dryRun: z.boolean(),
+  baseFilter: z.string(),
+  baseFilterDisplayName: z.string(),
+  strictness: z.string(),
+  theme: z.string(),
+  changeCount: z.number().int().nonnegative(),
+  previous: z.object({
+    baseFilter: z.string(),
+    strictness: z.string(),
+    theme: z.string(),
+    revision: z.string(),
+  }),
+  saveState: z.unknown(),
+});
+
 const variantSourceSchema = z.object({
   files: z.array(z.object({index: z.number().int(), strictness: z.string(), text: z.string()})),
   saveState: z.unknown(),
@@ -260,6 +373,7 @@ type PageOperationInput = {
   expectedRevision: string | null;
   idempotencyKey?: string;
   revisionObservable?: boolean;
+  dryRun?: boolean;
 };
 
 type PageOperationSpec<T> = {
@@ -290,6 +404,29 @@ function errorMessage(error: BridgeError["error"]): string {
 function isKnownNotApplied(error: BridgeError["error"]): boolean {
   if ([
     "STATE_CHANGED",
+    "NO_CHANGES",
+    "THEME_NOT_FOUND",
+    "THEME_EDITS_PRESENT",
+    "THEME_POSTCONDITION_FAILED",
+    "THEME_APPLY_FAILED",
+    "FILTER_CREATE_FAILED",
+    "FILTER_CREATE_POSTCONDITION_FAILED",
+    "BASE_FILTER_NOT_FOUND",
+    "STRICTNESS_NOT_FOUND",
+    "FILTER_BRANCH_UNAVAILABLE",
+    "FILTER_SWAP_IN_PROGRESS",
+    "CONFIRM_REQUIRED",
+    "BASE_TYPE_NOT_IN_BTM",
+    "BASE_TYPE_ALREADY_ASSIGNED",
+    "BASE_TYPE_NOT_ASSIGNED",
+    "BTM_CATCHALL_UNAVAILABLE",
+    "BTM_TIER_NOT_REPRESENTABLE",
+    "BTM_LAYER_NOOP",
+    "BTM_LAYER_OP_UNSUPPORTED",
+    "BTM_UI_UNAVAILABLE",
+    "TIER_FIXED_NOT_STRUCTURAL",
+    "TIER_REORDER_INVALID",
+    "TIER_REORDER_NOT_A_TIER_LIST",
     "RULE_NOT_FOUND",
     "RULE_INACTIVE",
     "RULE_NOT_EDITABLE",
@@ -733,8 +870,8 @@ export class FilterBladeSession {
     return this.tiers.listBtm();
   }
 
-  async getBtm(btmName: string): Promise<BtmDetails> {
-    return this.tiers.getBtm(btmName);
+  async getBtm(btmName: string, includeAssignments = false): Promise<BtmDetails> {
+    return this.tiers.getBtm(btmName, includeAssignments);
   }
 
   async getState(): Promise<unknown> {
@@ -863,6 +1000,7 @@ export class FilterBladeSession {
       activeOpIds: this.activeOperations,
       expectedRevision: input.expectedRevision,
       preRevision,
+      dryRun: input.dryRun ?? false,
     });
     if (started.cachedResult !== undefined) {
       onStarted?.(started.record.opId, true);
@@ -1092,6 +1230,131 @@ export class FilterBladeSession {
     );
     if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
     return lintResultSchema.parse(raw);
+  }
+
+  async listThemes(): Promise<ThemeListResult> {
+    const raw = await this.bridge.call<ThemeListResult | BridgeError>("listThemes", []);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return themeListSchema.parse(raw);
+  }
+
+  async setTheme(input: SetThemeInput): Promise<SetThemeResult> {
+    if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    if (!input.theme) throw new Error("THEME_REQUIRED");
+    return this.runPageOperation({
+      tool: "fb_set_theme",
+      requestHash: revisionOf({theme: input.theme, dryRun: !!input.dryRun}),
+      expectedRevision: input.expectedRevision,
+      dryRun: !!input.dryRun,
+      ...(input.idempotencyKey == null ? {} : {idempotencyKey: input.idempotencyKey}),
+    }, async (hooks) => {
+      await hooks.markSent();
+      const raw = await this.bridge.call<{data: unknown} | BridgeError>(
+        "applyTheme",
+        [input.theme, {expectedRevision: input.expectedRevision, dryRun: !!input.dryRun}],
+        180_000,
+      );
+      if (isBridgeError(raw)) {
+        const message = errorMessage(raw.error);
+        if (isKnownNotApplied(raw.error)) throw new KnownNotAppliedError(message);
+        throw new Error(message);
+      }
+      const data = setThemeDataSchema.parse(raw.data);
+      const result: SetThemeResult = {
+        revision: data.revision,
+        previousTheme: data.previousTheme,
+        theme: data.theme,
+        changes: data.changes as ChangeDiff[],
+        dryRun: data.dryRun,
+        operationId: hooks.opId,
+      };
+      if (!data.dryRun) {
+        await this.store.saveSnapshot(data.saveState, {
+          label: "post-theme",
+          tool: "fb_set_theme",
+          parentRevision: data.beforeRevision,
+        }).catch(() => undefined);
+      }
+      await hooks.checkpoint(result, result.revision);
+      return result;
+    });
+  }
+
+  async simulate(input: SimulateInput = {}): Promise<SimulateResult> {
+    const raw = await this.bridge.call<{data: unknown} | BridgeError>(
+      "simulate",
+      [input],
+      180_000,
+    );
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    const data = simulateResultSchema.parse(raw.data);
+    const items = data.items as SimulatedItem[];
+    const limit = Math.max(1, Math.min(Number(input.limit) || 100, 500));
+    const returned = items.slice(0, limit);
+    return {
+      revision: data.revision,
+      seed: data.seed,
+      areaLevel: data.areaLevel,
+      expensiveMode: data.expensiveMode,
+      sections: data.sections,
+      bonusModifiers: data.bonusModifiers,
+      counts: data.counts,
+      warnings: data.warnings,
+      total: items.length,
+      returned: returned.length,
+      truncated: returned.length < items.length,
+      items: returned,
+    };
+  }
+
+  async listFilterBases(): Promise<FilterBasesResult> {
+    const raw = await this.bridge.call<FilterBasesResult | BridgeError>("listFilterBases", []);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return filterBasesSchema.parse(raw);
+  }
+
+  async createFilter(input: CreateFilterInput): Promise<CreateFilterResult> {
+    if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    if (!input.baseFilter) throw new Error("BASE_FILTER_REQUIRED");
+    if (!input.dryRun && input.confirm !== "CREATE") throw new Error("CONFIRM_REQUIRED: expected CREATE");
+    return this.runPageOperation({
+      tool: "fb_create_filter",
+      requestHash: revisionOf(input),
+      expectedRevision: input.expectedRevision,
+      dryRun: !!input.dryRun,
+    }, async (hooks) => {
+      await hooks.markSent();
+      const raw = await this.bridge.call<{data: unknown} | BridgeError>(
+        "createFilter",
+        [input, {expectedRevision: input.expectedRevision, dryRun: !!input.dryRun, confirm: input.confirm}],
+        180_000,
+      );
+      if (isBridgeError(raw)) {
+        const message = errorMessage(raw.error);
+        if (isKnownNotApplied(raw.error)) throw new KnownNotAppliedError(message);
+        throw new Error(message);
+      }
+      const data = createFilterDataSchema.parse(raw.data);
+      const result: CreateFilterResult = {
+        revision: data.revision,
+        dryRun: data.dryRun,
+        baseFilter: data.baseFilter,
+        baseFilterDisplayName: data.baseFilterDisplayName,
+        strictness: data.strictness,
+        theme: data.theme,
+        changeCount: data.changeCount,
+        previous: data.previous,
+      };
+      if (!data.dryRun) {
+        await this.store.saveSnapshot(data.saveState, {
+          label: "post-filter-create",
+          tool: "fb_create_filter",
+          parentRevision: data.beforeRevision,
+        }).catch(() => undefined);
+      }
+      await hooks.checkpoint(result, result.revision);
+      return result;
+    });
   }
 
   private async editRulesInternal(input: EditRulesInput, skipFingerprint: boolean): Promise<EditResult> {
@@ -1367,6 +1630,36 @@ export class FilterBladeSession {
     });
   }
 
+  async editBtmLayer(input: BtmLayerEditInput): Promise<BtmLayerEditResult> {
+    const result = await this.editTiering<BtmLayerEditChange>({
+      tool: "fb_edit_btm_layer",
+      input,
+      requestHash: revisionOf({
+        btmName: input.btmName,
+        op: input.op,
+        dryRun: !!input.dryRun,
+      }),
+      call: async (opId) => {
+        const payload = await this.tiering.editBtmLayer(input, opId);
+        return {
+          revision: payload.revision,
+          changes: [payload.change],
+          dryRun: payload.dryRun,
+          saveState: payload.saveState,
+        };
+      },
+    });
+    const change = result.changes[0];
+    if (!change) throw new Error("BTM_LAYER_CHANGE_MISSING");
+    return {
+      revision: result.revision,
+      change,
+      snapshot: result.snapshot,
+      dryRun: result.dryRun,
+      operationId: result.operationId,
+    };
+  }
+
   async editTierList(input: TierListEditInput): Promise<TierListEditResult> {
     if (!Array.isArray(input.ops) || input.ops.length === 0) throw new Error("OPS_REQUIRED");
     return this.editTiering({
@@ -1588,6 +1881,14 @@ export class FilterBladeSession {
       "BTM_DEFINITIONS_UNAVAILABLE",
       "BTM_TIER_ENTRY_MISSING",
       "BTM_DATA_UNAVAILABLE",
+      "BTM_UI_UNAVAILABLE",
+      "BASE_TYPE_NOT_IN_BTM",
+      "BASE_TYPE_ALREADY_ASSIGNED",
+      "BASE_TYPE_NOT_ASSIGNED",
+      "BTM_CATCHALL_UNAVAILABLE",
+      "BTM_TIER_NOT_REPRESENTABLE",
+      "BTM_LAYER_NOOP",
+      "BTM_LAYER_OP_UNSUPPORTED",
       "DUPLICATE_TARGET",
       "NO_CHANGES",
       "TIER_LIST_NOT_EDITABLE",
@@ -1596,6 +1897,9 @@ export class FilterBladeSession {
       "TIER_NOT_FOUND",
       "TIER_TARGET_AMBIGUOUS",
       "TIER_STRUCTURE_UNSUPPORTED",
+      "TIER_FIXED_NOT_STRUCTURAL",
+      "TIER_REORDER_INVALID",
+      "TIER_REORDER_NOT_A_TIER_LIST",
       "TIER_HIDDEN_NOT_DELETABLE",
       "TIER_NOT_EMPTY",
       "STRUCTURE_BATCH_UNSUPPORTED",
@@ -2419,6 +2723,84 @@ export class FilterBladeSession {
     const final = warnings.length > 0 ? {...result, warnings} : result;
     await hooks?.checkpoint(final, final.revision);
     return final;
+  }
+
+  async myFiltersRename(
+    saveStateName: string,
+    newName: string,
+    expectedRevision: string,
+    expectedIterationCount: number,
+    idempotencyKey?: string,
+  ): Promise<MyFiltersRenameResult> {
+    if (!saveStateName) throw new Error("SAVE_STATE_NAME_REQUIRED");
+    if (!newName) throw new Error("NAME_REQUIRED");
+    return this.runPageOperation({
+      tool: "fb_my_filters_rename",
+      requestHash: revisionOf({saveStateName, newName, expectedRevision, expectedIterationCount}),
+      expectedRevision,
+      revisionObservable: false,
+      ...(idempotencyKey == null ? {} : {idempotencyKey}),
+    }, async (hooks) => {
+      await this.ensureRevision(expectedRevision, "fb_my_filters_rename");
+      const current = await this.getState();
+      await this.store.saveSnapshot(current, {
+        label: "pre-cloud-rename",
+        tool: "fb_my_filters_rename",
+        parentRevision: expectedRevision,
+      });
+      await hooks.markSent();
+      const raw = await this.bridge.call<MyFiltersRenameResult | BridgeError>(
+        "myFiltersRename",
+        [saveStateName, newName, expectedIterationCount],
+        120_000,
+      );
+      if (isBridgeError(raw)) {
+        const message = errorMessage(raw.error);
+        if (isKnownNotApplied(raw.error)) throw new KnownNotAppliedError(message);
+        throw new Error(message);
+      }
+      const result = myFiltersRenameSchema.parse(raw);
+      await hooks.checkpoint(result, expectedRevision);
+      return result;
+    });
+  }
+
+  async myFiltersDuplicate(
+    input: MyFiltersDuplicateInput,
+    idempotencyKey?: string,
+  ): Promise<MyFiltersDuplicateResult> {
+    if (!input.name) throw new Error("NAME_REQUIRED");
+    if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    if (input.confirm !== "DUPLICATE") throw new Error("CONFIRM_REQUIRED: expected DUPLICATE");
+    return this.runPageOperation({
+      tool: "fb_my_filters_duplicate",
+      requestHash: revisionOf(input),
+      expectedRevision: input.expectedRevision,
+      revisionObservable: false,
+      ...(idempotencyKey == null ? {} : {idempotencyKey}),
+    }, async (hooks) => {
+      await this.ensureRevision(input.expectedRevision, "fb_my_filters_duplicate");
+      const current = await this.getState();
+      await this.store.saveSnapshot(current, {
+        label: "pre-cloud-duplicate",
+        tool: "fb_my_filters_duplicate",
+        parentRevision: input.expectedRevision,
+      });
+      await hooks.markSent();
+      const raw = await this.bridge.call<MyFiltersDuplicateResult | BridgeError>(
+        "myFiltersDuplicate",
+        [input, hooks.opId],
+        120_000,
+      );
+      if (isBridgeError(raw)) {
+        const message = errorMessage(raw.error);
+        if (isKnownNotApplied(raw.error)) throw new KnownNotAppliedError(message);
+        throw new Error(message);
+      }
+      const result = myFiltersDuplicateSchema.parse(raw);
+      await hooks.checkpoint(result, input.expectedRevision);
+      return result;
+    });
   }
 
   async myFiltersDelete(

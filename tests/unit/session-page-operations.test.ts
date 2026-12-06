@@ -21,6 +21,12 @@ type FakeOptions = {
   listRules?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   listCustomRules?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   getEntry?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  listThemes?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  applyTheme?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  listFilterBases?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  createFilter?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  myFiltersRename?: (args: unknown[]) => Promise<unknown>;
+  myFiltersDuplicate?: (args: unknown[]) => Promise<unknown>;
   operationState?: () => {busy: boolean; opId: string | null};
 };
 
@@ -74,6 +80,51 @@ async function withSession(
         }
         if (method === "myFiltersSave") {
           return options.myFiltersSave ? options.myFiltersSave(args) : {saveStateName: "saved", iterationCount: 0, revision};
+        }
+        if (method === "myFiltersRename") {
+          return options.myFiltersRename
+            ? options.myFiltersRename(args)
+            : {saveStateName: "saved", displayName: "renamed", iterationCount: 0};
+        }
+        if (method === "myFiltersDuplicate") {
+          return options.myFiltersDuplicate
+            ? options.myFiltersDuplicate(args)
+            : {saveStateName: "copy", displayName: "copy", iterationCount: 0, revision};
+        }
+        if (method === "listThemes") {
+          return options.listThemes ? options.listThemes(args, {state, revision}) : {
+            revision,
+            baseFilter: "base",
+            baseFilterDisplayName: "Base",
+            currentTheme: "Normal",
+            themes: [
+              {name: "Normal", description: "Normal", current: true},
+              {name: "DarkMode", description: "Dark", current: false},
+            ],
+            themeEditCount: 0,
+          };
+        }
+        if (method === "applyTheme") {
+          return options.applyTheme ? options.applyTheme(args, {state, revision}) : {error: {code: "SHOULD_NOT_BE_CALLED"}};
+        }
+        if (method === "listFilterBases") {
+          return options.listFilterBases ? options.listFilterBases(args, {state, revision}) : {
+            revision,
+            baseFilter: "base",
+            strictness: "Regular",
+            theme: "Normal",
+            bases: [{
+              name: "base",
+              displayName: "Base",
+              type: "filter",
+              current: true,
+              strictnessLevels: ["Regular"],
+              themes: ["Normal"],
+            }],
+          };
+        }
+        if (method === "createFilter") {
+          return options.createFilter ? options.createFilter(args, {state, revision}) : {error: {code: "SHOULD_NOT_BE_CALLED"}};
         }
         if (method === "listRules") {
           return options.listRules ? options.listRules(args, {state, revision}) : {rules: [], nextCursor: null};
@@ -240,6 +291,78 @@ test("bulk edit detaches style combos when requested", async () => {
         },
       };
     },
+  });
+});
+
+test("setTheme dry-run applies and restores through the bridge", async () => {
+  await withSession(async (session, state) => {
+    const revision = revisionOf(state);
+    const result = await session.setTheme({
+      expectedRevision: revision,
+      theme: "DarkMode",
+      dryRun: true,
+    });
+    assert.equal(result.theme, "DarkMode");
+    assert.equal(result.previousTheme, "Normal");
+    assert.equal(result.dryRun, true);
+    assert.equal(result.changes[0]?.to, "DarkMode");
+  }, {
+    applyTheme: async (args, context) => ({
+      data: {
+        beforeRevision: context.revision,
+        revision: context.revision,
+        previousTheme: "Normal",
+        theme: (args[0] as string),
+        changes: [{ruleId: "theme", property: "style", from: "Normal", to: args[0]}],
+        dryRun: true,
+        saveState: context.state,
+      },
+    }),
+  });
+});
+
+test("createFilter dry-run plans a base without mutating", async () => {
+  await withSession(async (session, state) => {
+    const revision = revisionOf(state);
+    const result = await session.createFilter({
+      expectedRevision: revision,
+      baseFilter: "base",
+      strictness: "Regular",
+      theme: "Normal",
+      dryRun: true,
+    });
+    assert.equal(result.dryRun, true);
+    assert.equal(result.baseFilter, "base");
+    assert.equal(result.previous.baseFilter, "base");
+  }, {
+    createFilter: async (_args, context) => ({
+      data: {
+        beforeRevision: context.revision,
+        revision: context.revision,
+        dryRun: true,
+        baseFilter: "base",
+        baseFilterDisplayName: "Base",
+        strictness: "Regular",
+        theme: "Normal",
+        changeCount: 0,
+        previous: {baseFilter: "base", strictness: "Regular", theme: "Normal", revision: context.revision},
+        saveState: context.state,
+      },
+    }),
+  });
+});
+
+test("myFiltersRename and duplicate forward cloud operations", async () => {
+  await withSession(async (session, state) => {
+    const revision = revisionOf(state);
+    const renamed = await session.myFiltersRename("saved", "new name", revision, 2);
+    assert.equal(renamed.displayName, "renamed");
+    const duplicated = await session.myFiltersDuplicate({
+      name: "copy name",
+      expectedRevision: revision,
+      confirm: "DUPLICATE",
+    });
+    assert.equal(duplicated.saveStateName, "copy");
   });
 });
 

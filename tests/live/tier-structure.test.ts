@@ -69,8 +69,43 @@ test("live tier structure writes", {skip: !live}, async (t) => {
         "D5 Live Tier Renamed",
       );
 
-      const dryRemove = await session.editTierStructure({
+      const added2 = await session.editTierStructure({
         expectedRevision: renamed.revision,
+        tierListId: listId,
+        idempotencyKey: `live-tier-structure-${stamp}-add2`,
+        ops: [{op: "addTier", name: "D5 Live Tier B"}],
+      });
+      const secondId = String(added2.createdEntryId);
+      assert.ok(secondId.startsWith("?"));
+      const dryReorder = await session.editTierStructure({
+        expectedRevision: added2.revision,
+        tierListId: listId,
+        dryRun: true,
+        ops: [{op: "reorderTiers", order: [secondId, createdId]}],
+      });
+      assert.equal(dryReorder.changes[0]?.property, "reorderTiers");
+      const reordered = await session.editTierStructure({
+        expectedRevision: dryReorder.revision,
+        tierListId: listId,
+        idempotencyKey: `live-tier-structure-${stamp}-reorder`,
+        ops: [{op: "reorderTiers", order: [secondId, createdId]}],
+      });
+      assert.equal(reordered.changes[0]?.property, "reorderTiers");
+      const reorderState = await session.getState() as {saveStateContent: string};
+      const reorderContent = JSON.parse(reorderState.saveStateContent);
+      const guiOrders = Object.values(reorderContent.metaData?.CustomRuleGuiOrders ?? {})
+        .flatMap((value) => Array.isArray((value as {guiOrders?: unknown[]}).guiOrders)
+          ? (value as {guiOrders: Array<{entryId?: unknown}>}).guiOrders.map((entry) => String(entry.entryId))
+          : []);
+      assert.deepEqual(guiOrders.filter((entryId) => entryId === createdId || entryId === secondId), [secondId, createdId]);
+
+      const removedSecond = await session.editTierStructure({
+        expectedRevision: reordered.revision,
+        tierListId: listId,
+        ops: [{op: "removeTier", entryId: secondId}],
+      });
+      const dryRemove = await session.editTierStructure({
+        expectedRevision: removedSecond.revision,
         tierListId: listId,
         dryRun: true,
         ops: [{op: "removeTier", entryId: createdId}],

@@ -295,7 +295,7 @@ test("tier structure contract", {skip: !enabled}, async (t) => {
           tierListId: listId,
           ops: [{op: "removeTier", entryId: fixedTier}],
         }),
-        /TIER_STRUCTURE_UNSUPPORTED/,
+        /TIER_FIXED_NOT_STRUCTURAL/,
       );
       await assert.rejects(
         () => session.editTierStructure({

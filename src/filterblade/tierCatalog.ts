@@ -73,6 +73,17 @@ const btmDetailsSchema = btmSummarySchema.extend({
   })),
   lockedBaseTypes: z.array(z.string()),
   unknownBaseTypes: z.array(z.string()),
+  totalTiers: z.number().int().nonnegative().nullable(),
+  catchallTier: z.number().int().nonnegative().nullable(),
+  acceptedBaseTypeCount: z.number().int().nonnegative(),
+  assignedBaseTypeCount: z.number().int().nonnegative(),
+  unassignedBaseTypes: z.array(z.string()),
+  assignments: z.array(z.object({
+    baseType: z.string(),
+    tier: z.number().int(),
+    entryIds: z.array(z.string()),
+    locked: z.boolean(),
+  })).optional(),
 });
 
 const listBtmSchema = z.object({
@@ -112,8 +123,8 @@ export class TierCatalog {
     return listBtmSchema.parse(unwrap(raw)) as BtmListResult;
   }
 
-  async getBtm(btmName: string): Promise<BtmDetails> {
-    const raw = await this.bridge.call<unknown>("getBtm", [btmName], 60_000);
+  async getBtm(btmName: string, includeAssignments = false): Promise<BtmDetails> {
+    const raw = await this.bridge.call<unknown>("getBtm", [btmName, {includeAssignments}], 60_000);
     return btmDetailsSchema.parse(unwrap(raw)) as BtmDetails;
   }
 }

@@ -57,6 +57,84 @@ test("live entry read model", {skip: !live}, async (t) => {
       assert.equal(lint.ok, lint.summary.error === 0);
     });
 
+    await t.test("theme dry-run applies and restores the current theme", async () => {
+      const before = await session.status();
+      const themes = await session.listThemes();
+      assert.equal(themes.currentTheme, before.style);
+      assert.ok(themes.themes.some((theme) => theme.current));
+      const target = themes.themes.find((theme) => !theme.current);
+      assert.ok(target);
+      const beforeState = await session.getState() as {saveStateContent: string};
+      const beforeContent = revisionOf(JSON.parse(beforeState.saveStateContent));
+      const dry = await session.setTheme({
+        expectedRevision: before.revision,
+        theme: target.name,
+        dryRun: true,
+      });
+      assert.equal(dry.dryRun, true);
+      assert.equal(dry.previousTheme, before.style);
+      assert.equal(dry.theme, target.name);
+      const after = await session.status();
+      assert.equal(after.style, before.style);
+      const afterState = await session.getState() as {saveStateContent: string};
+      assert.equal(revisionOf(JSON.parse(afterState.saveStateContent)), beforeContent);
+    });
+
+    await t.test("filter bases list and create dry-run validate a target", async () => {
+      const before = await session.status();
+      const bases = await session.listFilterBases();
+      assert.ok(bases.bases.some((base) => base.current));
+      const current = bases.bases.find((base) => base.current);
+      assert.ok(current);
+      const plan = await session.createFilter({
+        expectedRevision: before.revision,
+        baseFilter: bases.baseFilter,
+        strictness: bases.strictness,
+        theme: bases.theme,
+        dryRun: true,
+      });
+      assert.equal(plan.dryRun, true);
+      assert.equal(plan.baseFilter, bases.baseFilter);
+      assert.equal(plan.previous.baseFilter, bases.baseFilter);
+    });
+
+    await t.test("simulates drops without changing the revision", async () => {
+      const before = await session.status();
+      if (!before.saveLoaded) {
+        t.skip("no filter save is loaded");
+        return;
+      }
+      const simulated = await session.simulate({count: 10, seed: 12345, areaLevel: 80, limit: 10});
+      assert.equal(simulated.total, 10);
+      assert.equal(simulated.returned, 10);
+      assert.ok(simulated.items.every((item) => item.matched));
+      const after = await session.status();
+      assert.equal(after.revision, before.revision);
+    });
+
+    await t.test("BTM read model reports addable bases and dry-runs an add", async () => {
+      const before = await session.status();
+      const btm = await session.getBtm("MasterBtmGear");
+      assert.ok(btm.acceptedBaseTypeCount > 0);
+      assert.ok(btm.totalTiers != null);
+      if (btm.unassignedBaseTypes.length === 0) {
+        t.skip("no unassigned BTM base types");
+        return;
+      }
+      const baseType = btm.unassignedBaseTypes[0]!;
+      const dry = await session.editBtm({
+        expectedRevision: before.revision,
+        btmName: "MasterBtmGear",
+        dryRun: true,
+        ops: [{op: "add", baseType, tier: 2}],
+      });
+      assert.equal(dry.dryRun, true);
+      assert.equal(dry.changes[0]?.baseType, baseType);
+      assert.equal(dry.changes[0]?.from.tier, btm.catchallTier);
+      const after = await session.getBtm("MasterBtmGear");
+      assert.equal(after.changeCount, 0);
+    });
+
     await t.test("bulk edit dry-run matches a tier without changing content", async () => {
       const before = await session.status();
       const beforeState = await session.getState() as {saveStateContent: string};

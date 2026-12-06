@@ -11,7 +11,7 @@ You edit the user's live FilterBlade working copy through the `filterblade` MCP 
 
 - In OpenCode Code Mode, tools are grouped under the server name: `tools.filterblade.fb_status(...)`, `tools.filterblade.fb_edit_rules(...)`, and so on.
 - In clients without Code Mode, call the same tools directly by name: `fb_status`, `fb_edit_rules`, and so on.
-- The server registers 39 tools: `fb_status`, `fb_open`, `fb_list_entries`, `fb_get_entry`, `fb_list_custom_rules`, `fb_get_custom_rule`, `fb_list_sections`, `fb_resolve_entry`, `fb_list_appearance_options`, `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`, `fb_edit_btm`, `fb_edit_tier_list`, `fb_edit_tier_structure`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_bulk_edit_rules`, `fb_bulk_edit_custom_rules`, `fb_lint_filter`, `fb_edit_custom_rule`, `fb_recover_operation`, `fb_list_operations`, `fb_get_operation`, `fb_wait_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_delete`.
+- The server registers 47 tools: `fb_status`, `fb_open`, `fb_list_entries`, `fb_get_entry`, `fb_list_custom_rules`, `fb_get_custom_rule`, `fb_list_sections`, `fb_resolve_entry`, `fb_list_appearance_options`, `fb_list_themes`, `fb_set_theme`, `fb_list_filter_bases`, `fb_create_filter`, `fb_list_tier_lists`, `fb_get_tier_list`, `fb_list_btm`, `fb_get_btm`, `fb_edit_btm`, `fb_edit_btm_layer`, `fb_edit_tier_list`, `fb_edit_tier_structure`, `fb_list_rules`, `fb_get_rule`, `fb_edit_rules`, `fb_bulk_edit_rules`, `fb_bulk_edit_custom_rules`, `fb_lint_filter`, `fb_simulate`, `fb_edit_custom_rule`, `fb_recover_operation`, `fb_list_operations`, `fb_get_operation`, `fb_wait_operation`, `fb_diff`, `fb_save_state`, `fb_load_state`, `fb_list_snapshots`, `fb_revert`, `fb_set_strictness`, `fb_export_all`, `fb_self_test`, `fb_my_filters_list`, `fb_my_filters_load`, `fb_my_filters_save`, `fb_my_filters_rename`, `fb_my_filters_duplicate`, `fb_my_filters_delete`.
 - Catalog reads: `fb_list_entries`, `fb_get_entry`, `fb_resolve_entry`. They cover catalog, custom, tier, section, filler, and comment entries by stable `entryId`, including conditions, style combos, sound, effect, minimap, and `DisableDropSound`. `fb_get_entry` conditions carry `lineIndex`, `identIndex`, and `kind`, so duplicate idents stay distinguishable.
 - Custom-rule reads: `fb_list_custom_rules`, `fb_get_custom_rule`. They require the filter to be loaded in Customize (`saveLoaded`/`customizerLoaded` in `fb_status`); otherwise they return `CUSTOMIZER_NOT_LOADED`. Conditions preserve duplicate idents with `lineIndex` and `identIndex`; `Continue` is under `actions`, and `conditionCount` counts structural conditions only.
 - Section reads: `fb_list_sections` returns waypoint sections and orphan section comments. It also requires the loaded Customize state. `FilterWaypoint.entry` may be an entry object or an ID; orphans are resolved through `isSectionEntry()` tags, including `comment:` section entries. Sections and orphans expose `capabilities: ["read"]`; section metadata is not persisted by FilterBlade and must not be mutated.
@@ -51,10 +51,21 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 - If any matched rule subscribes to a style combo, individual style fields fail with `STYLE_COMBO_ACTIVE`. Set `detachStyleCombos: true` to include `styleCombo: null` in every edit; this rewrites the combo styling, so preview it with `dryRun` first.
 - Both default to `limit: 100` and reject more than 500 matches; an over-limit match returns `TOO_MANY_TARGETS` with the count so you can narrow the selector or set a larger `limit`. Always start with `dryRun: true`; the result lists `matched` and `targets` plus the underlying edit operation. Use one bulk call instead of many single-rule calls so the batch shares one revision and rollback boundary.
 
+## Themes and filter lifecycle
+
+- `fb_list_themes` shows the current base filter's themes/styles and any Theme-editor changes. `fb_set_theme` switches theme while preserving change groups; if `themeEditCount` is non-zero, revert those changes first because FilterBlade would discard them.
+- `fb_list_filter_bases` lists base filters with strictness and themes. `fb_create_filter` switches to one and resets prior change groups to start clean; it requires `confirm: CREATE`, and `dryRun` only validates the target. Save the result separately with `fb_my_filters_save`.
+- `fb_my_filters_rename` renames a cloud entry without overwriting content. `fb_my_filters_duplicate` copies the current filter or a named cloud entry into a new cloud entry. Both require an explicit confirmation.
+
 ## Filter lint
 
 - `fb_lint_filter` is read-only and analyzes only active, non-frozen rules (the ones actually emitted). It reports `DUPLICATE_RULE`, `DUPLICATE_CONDITION`, `SHADOWED_RULE` (same conditions as an earlier rule with a different action), `UNREACHABLE_RULE` (after a catch-all with no conditions), and `LINE_TOO_LONG` (optional `maxLineLength`; default 4096), plus `NO_RULES` when nothing is loaded.
 - `ok` is true only when there are no `error` issues; `summary` counts `error`/`warning`/`info`. `truncated` is true when `maxIssues` cut the list. Treat `SHADOWED_RULE`/`UNREACHABLE_RULE` as real filter bugs and report them before editing.
+
+## Loot simulation
+
+- `fb_simulate` generates virtual drops with FilterBlade's LootSimulator and returns the winning rule per item. It is read-only and verifies the revision is unchanged. Use `seed` for repeatable samples, `sections` to focus categories, and `limit` (default 100, max 500) to cap returned items.
+- No item is truly unmatched: the final `Hide` catch-all is reported with `isCatchAll`/`isHideLayer`. A unique base missing from item data may match the special “Error Uniques” rule.
 
 ## Appearance writes
 
@@ -86,10 +97,11 @@ Tier-list writes and BTM writes are implemented. Use the read tools to choose th
 
 ## BTM writes
 
-- Call `fb_get_btm` and pick an existing change. Only base types already represented in the BTM tier entries are writable; layer-only entries return `BASE_TYPE_NOT_APPLICABLE` rather than being moved into the filter.
+- Call `fb_get_btm` and use `unassignedBaseTypes` for addable accepted bases, or `assignments` with `includeAssignments: true`. `add` requires an unassigned accepted base; `set` moves/relocks an existing base; `remove` returns a base to the catchall tier; `clear` restores its initial tier. Names outside the BTM's accepted set return `BASE_TYPE_NOT_IN_BTM` and are not persistable; a BTM without a catchall rejects `remove` with `BTM_CATCHALL_UNAVAILABLE`.
 - `fb_edit_btm` takes `expectedRevision`, one `btmName`, and `ops`. `set` is `{op: "set", baseType, tier, mode?}`; `mode: 2` locks, `0` unlocks. `clear` returns the base type to its initial tier and removes the local layer override.
 - Valid tiers for writes are `0` through `tierCount - 1`; a tier with no entry clusters returns `TIER_EMPTY` before writing. The catchall tier is read-only in this slice; `TIER_OUT_OF_RANGE` rejects a catchall write. `BTM_MODE_INVALID` rejects modes other than `0`/`2`.
-- Start with `dryRun: true` and the current `expectedRevision`. The returned change is the effective assignment: `from` and `to` are `{tier, mode}` even when clearing an override.
+- Start with `dryRun: true` and the current `expectedRevision`. The returned change is the effective assignment: `from` and `to` are `{tier, mode}` even when clearing an override. BTM writes may also flip `ShowHide` on tier rules to keep them active; that is expected.
+- `fb_edit_btm_layer` supports only `reset`, `lockAll`, and `unlockAll`. FilterBlade stores exactly one merged layer per BTM; creating, duplicating, or renaming layers is unsupported.
 - Batch all changes for one BTM in a single call. Duplicate base types return `DUPLICATE_TARGET`; a no-op returns `NO_CHANGES` without writing.
 - The session saves the pre-snapshot; the bridge validates that only the requested base types and the target BTM layer changed, and restores the pre-state on any failure. A successful write returns a post-snapshot and operation id. Use `fb_save_state` after accepted edits.
 
@@ -108,7 +120,8 @@ Tier-list writes and BTM writes are implemented. Use the read tools to choose th
 - `addTier` creates a new empty custom tier entry and panel; it does not create a fixed `t1`/`t2` level. The ID starts with the tier builder name and is returned as `createdEntryId`. Omit `builderName` when the list has one non-hidden builder; a hidden builder returns `TIER_STRUCTURE_UNSUPPORTED`.
 - `renameTier` works on fixed and custom tier entries and writes only `CustomUserEntryDisplayName`. It does not move items, change tier tags, or change locks.
 - `removeTier` only removes an empty custom tier entry. A non-empty entry returns `TIER_NOT_EMPTY` with its `items`; move them with `fb_edit_tier_list` and retry. Fixed tiers return `TIER_STRUCTURE_UNSUPPORTED`, and the dedicated hidden panel returns `TIER_HIDDEN_NOT_DELETABLE`.
-- Start with `dryRun: true`; dry runs do not change the revision or panel set. Reordering tiers is UI-only and is not exposed. The save content is authoritative and the bridge also checks the tier panel set and adder cleanup; immediate UI lists can stay stale until reload.
+- `reorderTiers` takes a full permutation of the builder's custom-tier `entryIds` and persists display order in `CustomRuleGuiOrders`. It does not change compiled filter order; fixed tier panels cannot be reordered. Use `addTier` for a new named custom tier instead of trying to create a fixed `t1`/`t2` level.
+- Start with `dryRun: true`; dry runs do not change the revision or panel set. The save content is authoritative and the bridge also checks the tier panel set and adder cleanup; immediate UI lists can stay stale until reload.
 
 ## Errors and stop conditions
 

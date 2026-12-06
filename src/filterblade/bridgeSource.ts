@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 66;
+export const BRIDGE_VERSION = 75;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -175,6 +175,107 @@ export const BRIDGE_SOURCE = String.raw`
 
   function isCustomRule(entry) {
     return !!entry && entryKind(entry) === "custom" && !isFrozen(entry);
+  }
+
+  function selectionOf(f) {
+    const current = f.fileSelectionHandler.getCurrentFilterObject();
+    return {
+      baseFilter: String(f.fileSelectionHandler.currentFilter || ""),
+      baseFilterDisplayName: String((current && current.filterBranch && current.filterBranch.displayName) || ""),
+      strictness: String((current && current.strictness && current.strictness.name) || ""),
+      theme: String(f.fileSelectionHandler.currentStyle || ""),
+      fullName: String((current && current.fullName) || "")
+    };
+  }
+
+  function themeEditChanges(f) {
+    const out = [];
+    if (!f || !f.changeStorage || typeof f.changeStorage.forEachChangeDo !== "function") return out;
+    f.changeStorage.forEachChangeDo((change) => {
+      if (!change) return;
+      const ctor = change.constructor && change.constructor.name ? String(change.constructor.name) : "";
+      if (ctor === "StyleChange") {
+        out.push(change);
+        return;
+      }
+      if (ctor === "DynamicChange" && change.changeValue && change.changeValue.logicName === "editStyleCombi") {
+        out.push(change);
+        return;
+      }
+      if (typeof change.getIdentifier === "function" && change.getIdentifier() === "UsedEntryStyleCombi" &&
+          change.changeValue && change.changeValue.newValue != null) {
+        out.push(change);
+      }
+    });
+    return out;
+  }
+
+  async function waitForFilterLoad(f, timeoutMs = 120000) {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      try {
+        if (f.isLoaded && f.changeStorage && !f.changeStorage.isCurrentlyLoadingSaveState) {
+          const save = f.changeStorage.getAutoSave();
+          if (save && typeof save.saveStateContent === "string") return true;
+        }
+      } catch (error) {
+        // keep waiting
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  }
+
+  async function ensureCustomizeTree(f, timeoutMs = 30000) {
+    if (f && f.customizeTree && f.customizeTree.isLoaded) return true;
+    try {
+      if (f.screenSelector && typeof f.screenSelector.selectDiv === "function") {
+        f.screenSelector.selectDiv("customize");
+      } else {
+        const start = document.getElementById("startBigBtn_Customizer");
+        const nav = document.getElementById("navBarBtncustomize");
+        if (start && start.offsetParent !== null) start.click();
+        else if (nav) nav.click();
+        else return false;
+      }
+    } catch (error) {
+      return false;
+    }
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      if (f.customizeTree && f.customizeTree.isLoaded) return true;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return false;
+  }
+
+  async function restoreThemeAndState(f, previousTheme, before) {
+    try {
+      if (previousTheme && f.fileSelectionHandler.currentStyle !== previousTheme) {
+        await f.fileSelectionHandler.selectFilter("style", previousTheme);
+      }
+      const restored = await restoreState(before);
+      return restored;
+    } catch (error) {
+      return {ok: false, message: String(error && error.message ? error.message : error)};
+    }
+  }
+
+  async function restoreSelectionAndState(f, previous, before) {
+    try {
+      if (f.fileSelectionHandler.currentFilter !== previous.baseFilter) {
+        await f.fileSelectionHandler.selectFilter("filter", previous.baseFilter);
+      }
+      if (selectionOf(f).strictness !== previous.strictness) {
+        await f.fileSelectionHandler.selectFilter("strictness", previous.strictness);
+      }
+      if (f.fileSelectionHandler.currentStyle !== previous.theme) {
+        await f.fileSelectionHandler.selectFilter("style", previous.theme);
+      }
+      return await restoreState(before);
+    } catch (error) {
+      return {ok: false, message: String(error && error.message ? error.message : error)};
+    }
   }
 
   function normalizeSound(value) {
@@ -787,6 +888,108 @@ export const BRIDGE_SOURCE = String.raw`
     return {data, layer};
   }
 
+  function liveBtmMatrix(btmName) {
+    if (typeof BaseTypeMatrixUI === "undefined" || typeof BaseTypeMatrixUI.findByName !== "function") {
+      return {error: {code: "BTM_UI_UNAVAILABLE", details: {missing: ["BaseTypeMatrixUI"]}}};
+    }
+    const ui = BaseTypeMatrixUI.findByName(String(btmName));
+    const matrix = ui && ui.data ? ui.data : null;
+    if (!matrix || !matrix.data || !matrix.initial_b2t) {
+      return {error: {code: "BTM_UI_UNAVAILABLE", details: {btmName: String(btmName)}}};
+    }
+    return {matrix, btm: matrix.data, ui};
+  }
+
+  function simItemFields(item) {
+    const stats = item && item.stats ? item.stats : {};
+    const value = (key) => (stats[key] && stats[key].value !== undefined ? stats[key].value : null);
+    return {
+      class: value("Class"),
+      baseType: value("BaseType"),
+      rarity: value("Rarity"),
+      stackSize: value("StackSize"),
+      itemLevel: value("ItemLevel"),
+      areaLevel: value("AreaLevel"),
+      dropLevel: value("DropLevel"),
+      quality: value("Quality"),
+      corrupted: value("Corrupted"),
+      identified: value("Identified"),
+      sockets: value("Sockets"),
+      hasExplicitMod: value("HasExplicitMod")
+    };
+  }
+
+  function simDescribeEntry(entry, includeText) {
+    if (!entry) return null;
+    const typeTags = Array.isArray(entry.typeTags) ? entry.typeTags.map(String) : [];
+    let displayName = "";
+    try {
+      displayName = typeof entry.getDisplayName === "function" ? String(entry.getDisplayName() || "") : "";
+    } catch (error) {
+      displayName = "";
+    }
+    const get = (ident) => {
+      try {
+        const value = entry.getDynamicValue(ident);
+        return value === undefined ? null : value;
+      } catch (error) {
+        return null;
+      }
+    };
+    let rawText;
+    if (includeText) {
+      try {
+        rawText = typeof entry.getEntryText === "function" ? String(entry.getEntryText()) : null;
+      } catch (error) {
+        rawText = null;
+      }
+    }
+    const showHide = get("ShowHide");
+    const result = {
+      entryId: String(entry.entryId),
+      name: displayName || null,
+      nameSource: displayName ? "displayName" : "typeTags",
+      typeTags,
+      tierType: entry.tierTagType == null ? null : String(entry.tierTagType),
+      tier: entry.tierTagTier == null ? null : String(entry.tierTagTier),
+      strictnessGroup: entry.strictnessGroup == null ? null : String(entry.strictnessGroup),
+      priorityIndex: entry.priorityIndex == null ? null : Number(entry.priorityIndex),
+      isHideLayer: typeTags.some((tag) => tag.indexOf("$type->hidelayer") >= 0),
+      isCatchAll: typeTags.some((tag) => tag.indexOf("$tier->final") >= 0),
+      style: {
+        showHide,
+        visible: showHide === "Show",
+        fontSize: get("SetFontSize"),
+        textColor: get("SetTextColor"),
+        borderColor: get("SetBorderColor"),
+        backgroundColor: get("SetBackgroundColor"),
+        minimapIcon: get("MinimapIcon"),
+        playEffect: get("PlayEffect"),
+        playAlertSound: get("PlayAlertSound"),
+        disableDropSound: get("DisableDropSound"),
+        styleCombo: get("UsedEntryStyleCombi")
+      }
+    };
+    if (includeText) result.rawText = rawText;
+    return result;
+  }
+
+  function btmTierRepresents(data, tier, baseType) {
+    if (!data || typeof data.isEntryRepresentingBaseType !== "function") return true;
+    const overview = data.tierToEntryOverview ? data.tierToEntryOverview[tier] : null;
+    if (!Array.isArray(overview)) return true;
+    for (const cluster of overview) {
+      for (const entry of Array.isArray(cluster && cluster.entryList) ? cluster.entryList : []) {
+        try {
+          if (data.isEntryRepresentingBaseType(baseType, entry)) return true;
+        } catch (error) {
+          continue;
+        }
+      }
+    }
+    return false;
+  }
+
   function btmAssignments(data) {
     const map = new Map();
     const addEntry = (entry) => {
@@ -931,6 +1134,15 @@ export const BRIDGE_SOURCE = String.raw`
       tier: tierPanelTier(panel),
       locked: !!locked
     };
+  }
+
+  function tierGuiOrder(save, builderName) {
+    const content = parseContent(save);
+    const meta = content && content.metaData ? content.metaData : null;
+    const perBuilder = meta && meta.CustomRuleGuiOrders ? meta.CustomRuleGuiOrders[String(builderName)] : null;
+    return perBuilder && Array.isArray(perBuilder.guiOrders)
+      ? perBuilder.guiOrders.map((entry) => String(entry && entry.entryId))
+      : [];
   }
 
   function tierChangesFor(save, entryId) {
@@ -2181,6 +2393,134 @@ export const BRIDGE_SOURCE = String.raw`
       return app().changeStorage.getAutoSave();
     },
 
+    async simulate(input) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      if (typeof FilterSearch === "undefined") {
+        return {error: {code: "SIMULATOR_UNAVAILABLE", details: {missing: ["FilterSearch"]}}};
+      }
+      const ls = f.lootSimulator;
+      if (!ls || typeof f.initWeigtingData !== "function") {
+        return {error: {code: "SIMULATOR_UNAVAILABLE"}};
+      }
+      const count = Math.max(1, Math.min(Number(input && input.count) || 20, 2000));
+      const areaLevel = Math.max(1, Math.min(Number(input && input.areaLevel) || 80, 99));
+      const mode = input && input.expensiveMode ? 1 : 0;
+      const seed = input && input.seed != null ? Number(input.seed) >>> 0 : null;
+      const beforeRevision = await sha256(canonicalJson(f.changeStorage.getAutoSave()));
+      if (input && input.expectedRevision && input.expectedRevision !== beforeRevision) {
+        return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+      }
+      const g = f.loggedGlobals;
+      const saved = {
+        area: g.LootSimulator_AreaLevel,
+        section: g.LootSimulator_Section,
+        chances: g.LootSimulator_Chances,
+        mode: g.LootsimulatorMode,
+        random: Math.random,
+        weighting: f.weightingData,
+        depth: window.Option ? window.Option.optionDepthArray : undefined
+      };
+      let rng = seed;
+      const seeded = () => {
+        rng = (rng + 0x6D2B79F5) >>> 0;
+        let value = rng;
+        value = Math.imul(value ^ (value >>> 15), value | 1);
+        value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+        return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+      };
+      const warnings = [];
+      try {
+        if (seed != null) Math.random = seeded;
+        g.LootSimulator_Section = {};
+        g.LootSimulator_Chances = {};
+        g.LootSimulator_AreaLevel = areaLevel;
+        await f.initWeigtingData();
+        const root = f.weightingData && f.weightingData.entries && f.weightingData.entries[0];
+        if (!root) return {error: {code: "SIM_NO_WEIGHTING_DATA"}};
+        const wanted = Array.isArray(input && input.sections) ? input.sections.map(String) : null;
+        if (wanted) {
+          const lower = new Set(wanted.map((section) => section.toLowerCase()));
+          for (const key of Object.keys(g.LootSimulator_Section)) {
+            const enabled = lower.has(key.toLowerCase());
+            g.LootSimulator_Section[key] = enabled;
+            if (enabled) lower.delete(key.toLowerCase());
+          }
+          if (lower.size > 0) warnings.push("unknown sections: " + [...lower].join(", "));
+          if (!Object.keys(g.LootSimulator_Section).some((key) => g.LootSimulator_Section[key])) {
+            return {error: {code: "NO_SECTIONS_SELECTED"}};
+          }
+        }
+        g.LootsimulatorMode = mode;
+        const bonusNames = Array.isArray(input && input.bonusModifiers)
+          ? input.bonusModifiers.map(String)
+          : [];
+        const includeText = !!(input && input.includeText);
+        const includeContinue = input == null || input.includeContinueMatches !== false;
+        const items = [];
+        const counts = {rolls: 0, nullRolls: 0, visible: 0, hidden: 0, hideLayer: 0, catchAll: 0};
+        for (let index = 0; index < count; index++) {
+          let item;
+          try {
+            item = root.roll(mode);
+          } catch (error) {
+            return {error: {code: "SIM_ITEM_FAILED", details: {index, message: String(error && error.message ? error.message : error)}}};
+          }
+          counts.rolls++;
+          if (!item) {
+            counts.nullRolls++;
+            continue;
+          }
+          item.addUtilStat("source", "LootSimItem");
+          if (typeof ls.applyBonusModifiers === "function") {
+            await ls.applyBonusModifiers(item, bonusNames);
+          }
+          const search = new FilterSearch(f.filterData, "normal", false);
+          search.initSearchByItem(item);
+          const matched = simDescribeEntry(search.result[0] || null, includeText);
+          if (matched && matched.isHideLayer) counts.hideLayer++;
+          if (matched && matched.isCatchAll) counts.catchAll++;
+          if (matched && matched.style && matched.style.visible) counts.visible++;
+          else counts.hidden++;
+          items.push({
+            ...simItemFields(item),
+            matched,
+            continueMatches: includeContinue
+              ? (search.continueResults || []).map((entry) => simDescribeEntry(entry, false))
+              : []
+          });
+        }
+        const afterRevision = await sha256(canonicalJson(f.changeStorage.getAutoSave()));
+        if (afterRevision !== beforeRevision) {
+          return {error: {code: "SIMULATION_MUTATED_STATE", details: {beforeRevision, afterRevision}}};
+        }
+        return {
+          data: {
+            revision: afterRevision,
+            seed,
+            areaLevel,
+            expensiveMode: mode === 1,
+            sections: Object.keys(g.LootSimulator_Section).filter((key) => g.LootSimulator_Section[key]),
+            bonusModifiers: bonusNames,
+            counts,
+            warnings,
+            total: items.length,
+            items
+          }
+        };
+      } finally {
+        Math.random = saved.random;
+        g.LootSimulator_AreaLevel = saved.area;
+        g.LootSimulator_Section = saved.section;
+        g.LootSimulator_Chances = saved.chances;
+        if (saved.mode !== undefined) g.LootsimulatorMode = saved.mode;
+        else delete g.LootsimulatorMode;
+        f.weightingData = saved.weighting;
+        if (window.Option && saved.depth !== undefined) window.Option.optionDepthArray = saved.depth;
+      }
+    },
+
     saveState() {
       return app().changeStorage.getAutoSave();
     },
@@ -2709,7 +3049,7 @@ export const BRIDGE_SOURCE = String.raw`
           return {error: {code: "STRUCTURE_BATCH_UNSUPPORTED"}};
         }
         const op = ops[0];
-        if (!op || typeof op !== "object" || ["addTier", "renameTier", "removeTier"].indexOf(op.op) < 0) {
+        if (!op || typeof op !== "object" || ["addTier", "renameTier", "removeTier", "reorderTiers"].indexOf(op.op) < 0) {
           return {error: {code: "OPS_INVALID", details: {op: op && op.op}}};
         }
         const groupResult = tierGroupFor(f, tierListId);
@@ -2951,6 +3291,116 @@ export const BRIDGE_SOURCE = String.raw`
           };
         }
 
+        if (op.op === "reorderTiers") {
+          const builderResult = tierBuilderFor(f, tierListId, op.builderName);
+          if (builderResult.error) return builderResult;
+          const builder = builderResult.builder;
+          const adder = builder.elementAdder;
+          if (!adder || typeof adder.updateChanges_MetaElementOrder !== "function") {
+            return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "tier adder cannot store order", builderName: String(builder.name)}}};
+          }
+          const entries = (Array.isArray(adder.currentEntries) ? adder.currentEntries : []).filter(Boolean);
+          const currentOrder = entries.map((candidate) => String(candidate.entryId));
+          if (currentOrder.length === 0) {
+            return {error: {code: "TIER_REORDER_NOT_A_TIER_LIST", details: {tierListId: String(tierListId), builderName: String(builder.name)}}};
+          }
+          const wanted = Array.isArray(op.order) ? op.order.map((entryId) => String(entryId)) : null;
+          if (wanted == null || wanted.length !== currentOrder.length ||
+              new Set(wanted).size !== wanted.length ||
+              wanted.some((entryId) => currentOrder.indexOf(entryId) < 0)) {
+            return {
+              error: {
+                code: "TIER_REORDER_INVALID",
+                details: {tierListId: String(tierListId), builderName: String(builder.name), current: currentOrder, order: wanted}
+              }
+            };
+          }
+          const beforeOrder = typeof adder.getEntryIdGuiOrder === "function"
+            ? adder.getEntryIdGuiOrder().map((entry) => String(entry.entryId))
+            : currentOrder;
+          if (beforeOrder.join("|") === wanted.join("|")) {
+            return {error: {code: "NO_CHANGES", details: {tierListId: String(tierListId), order: wanted}}};
+          }
+          if (options.dryRun) {
+            return {
+              data: {
+                beforeRevision,
+                revision: beforeRevision,
+                changes: [{
+                  entryId: "",
+                  property: "reorderTiers",
+                  from: beforeOrder,
+                  to: wanted
+                }],
+                createdEntryId: null,
+                dryRun: true,
+                saveState: before
+              }
+            };
+          }
+          const entriesById = new Map(entries.map((candidate) => [String(candidate.entryId), candidate]));
+          const childById = new Map();
+          for (let index = 0; index < adder.currentEntries.length; index++) {
+            const candidate = adder.currentEntries[index];
+            if (candidate && Array.isArray(adder.childElements) && adder.childElements[index]) {
+              childById.set(String(candidate.entryId), adder.childElements[index]);
+            }
+          }
+          try {
+            adder.currentEntries = wanted.map((entryId) => entriesById.get(entryId));
+            if (Array.isArray(adder.childElements) && adder.childElements.length === wanted.length) {
+              adder.childElements = wanted.map((entryId) => childById.get(entryId));
+            } else if (typeof adder.checkForNewTiers === "function") {
+              await adder.checkForNewTiers();
+            }
+            adder.updateChanges_MetaElementOrder();
+          } catch (error) {
+            const restored = await restoreState(before);
+            return {
+              error: {
+                code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+                message: String(error && error.message ? error.message : error),
+                details: {rolledBack: restored.ok, restoreError: restored.message}
+              }
+            };
+          }
+          const after = f.changeStorage.getAutoSave();
+          const actualOrder = typeof adder.getEntryIdGuiOrder === "function"
+            ? adder.getEntryIdGuiOrder().map((entry) => String(entry.entryId))
+            : [];
+          const storedOrder = tierGuiOrder(after, builder.name);
+          const changedConditional = changedConditionalKeys(before, after);
+          const ok = actualOrder.join("|") === wanted.join("|") &&
+            storedOrder.join("|") === wanted.join("|") &&
+            changedConditional.length === 0 &&
+            nonConditionalChangeSignature(before) === nonConditionalChangeSignature(after);
+          if (!ok) {
+            return await fail("POSTCONDITION_FAILED", {
+              op: op.op,
+              builderName: String(builder.name),
+              expectedOrder: wanted,
+              actualOrder,
+              storedOrder,
+              changedConditional
+            });
+          }
+          return {
+            data: {
+              beforeRevision,
+              revision: await sha256(canonicalJson(after)),
+              changes: [{
+                entryId: "",
+                property: "reorderTiers",
+                from: beforeOrder,
+                to: wanted
+              }],
+              createdEntryId: null,
+              dryRun: false,
+              saveState: after
+            }
+          };
+        }
+
         const panelResult = tierPanelForEntry(panels, op.entryId);
         if (panelResult.error) return panelResult;
         const panel = panelResult.panel;
@@ -2965,7 +3415,7 @@ export const BRIDGE_SOURCE = String.raw`
         const fixedTier = (entry.tierTagType != null && String(entry.tierTagType) !== "") ||
           (entry.tierTagTier != null && String(entry.tierTagTier) !== "");
         if (fixedTier) {
-          return {error: {code: "TIER_STRUCTURE_UNSUPPORTED", details: {reason: "fixed tier entry is not removable", entryId: String(op.entryId)}}};
+          return {error: {code: "TIER_FIXED_NOT_STRUCTURAL", details: {reason: "fixed tier entry is not removable", entryId: String(op.entryId)}}};
         }
         const builder = entry.parentEntryBuilder || entry.entryBuilder || null;
         const adder = builder && builder.elementAdder ? builder.elementAdder : null;
@@ -3079,6 +3529,118 @@ export const BRIDGE_SOURCE = String.raw`
               to: null
             }],
             createdEntryId: null,
+            dryRun: false,
+            saveState: after
+          }
+        };
+      } finally {
+        if (opId) window.__fbOperation = {busy: false, opId};
+      }
+    },
+
+    async applyBtmLayerOp(btmName, op, options) {
+      const opId = options && options.opId ? String(options.opId) : null;
+      if (opId) window.__fbOperation = {busy: true, opId};
+      try {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (!options || options.expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        const name = String(btmName);
+        if (["reset", "lockAll", "unlockAll"].indexOf(String(op)) < 0) {
+          return {error: {code: "BTM_LAYER_OP_UNSUPPORTED", details: {op: String(op)}}};
+        }
+        const live = liveBtmMatrix(name);
+        if (live.error) return live;
+        const matrix = live.matrix;
+        const accepted = Object.keys(matrix.initial_b2t || {});
+        const beforeLayer = btmLayers(before).get(name) || null;
+        try {
+          if (op === "reset") {
+            await matrix.reset();
+          } else {
+            matrix.toggleAllLocks(op === "lockAll");
+            if (typeof matrix.updateChanges === "function") matrix.updateChanges();
+          }
+        } catch (error) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "EDIT_FAILED" : "ROLLBACK_FAILED",
+              message: String(error && error.message ? error.message : error),
+              details: {rolledBack: restored.ok, restoreError: restored.message}
+            }
+          };
+        }
+        const after = f.changeStorage.getAutoSave();
+        const afterLayer = btmLayers(after).get(name) || null;
+        const changes = btmLayerDiff(beforeLayer, afterLayer);
+        const changedKeys = changedSaveKeys(before, after);
+        const allowedPrefix = "dynamic|" + name + "|";
+        const unexpectedKeys = changedKeys.filter((key) => !key.startsWith(allowedPrefix));
+        const problems = [];
+        if (op === "reset") {
+          if (afterLayer && afterLayer.changes.length > 0) {
+            problems.push({reason: "layer is not empty after reset", changeCount: afterLayer.changes.length});
+          }
+        } else if (op === "lockAll") {
+          const layerChanges = afterLayer ? afterLayer.changes : [];
+          if (layerChanges.length !== accepted.length) {
+            problems.push({reason: "not every accepted base is locked", expected: accepted.length, actual: layerChanges.length});
+          }
+          if (layerChanges.some((change) => !change.locked)) {
+            problems.push({reason: "unlocked base after lockAll"});
+          }
+        } else if (afterLayer && afterLayer.changes.some((change) => change.locked)) {
+          problems.push({reason: "locked base after unlockAll"});
+        }
+        if (unexpectedKeys.length > 0 || problems.length > 0) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+              details: {
+                rolledBack: restored.ok,
+                restoreError: restored.message,
+                unexpectedKeys,
+                problems
+              }
+            }
+          };
+        }
+        if (changes.length === 0 && op !== "reset") {
+          return {error: {code: "BTM_LAYER_NOOP", details: {btmName: name, op}}};
+        }
+        const afterRevision = await sha256(canonicalJson(after));
+        const change = {
+          op: String(op),
+          btmName: name,
+          changeCount: afterLayer ? afterLayer.changes.length : 0,
+          lockedCount: afterLayer ? afterLayer.changes.filter((entry) => entry.locked).length : 0
+        };
+        if (options.dryRun) {
+          const restored = await restoreState(before);
+          if (!restored.ok) {
+            return {error: {code: "ROLLBACK_FAILED", message: restored.message}};
+          }
+          return {
+            data: {
+              beforeRevision,
+              revision: await sha256(canonicalJson(f.changeStorage.getAutoSave())),
+              change,
+              dryRun: true,
+              saveState: f.changeStorage.getAutoSave()
+            }
+          };
+        }
+        return {
+          data: {
+            beforeRevision,
+            revision: afterRevision,
+            change,
             dryRun: false,
             saveState: after
           }
@@ -3603,6 +4165,316 @@ export const BRIDGE_SOURCE = String.raw`
       return {revision, sections, orphans};
     },
 
+    async listThemes() {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const current = f.fileSelectionHandler.getCurrentFilterObject();
+      const branch = current && current.filterBranch ? current.filterBranch : null;
+      if (!branch) return {error: {code: "FILTER_BRANCH_UNAVAILABLE"}};
+      const save = f.changeStorage.getAutoSave();
+      const revision = await sha256(canonicalJson(save));
+      const styles = Array.isArray(branch.styleOptions) ? branch.styleOptions : [];
+      const currentTheme = String(f.fileSelectionHandler.currentStyle || "");
+      return {
+        revision,
+        baseFilter: String(f.fileSelectionHandler.currentFilter || ""),
+        baseFilterDisplayName: String(branch.displayName || ""),
+        currentTheme,
+        themes: styles.map((style) => ({
+          name: String(style && style.name != null ? style.name : ""),
+          description: String(style && style.description != null ? style.description : ""),
+          current: String(style && style.name != null ? style.name : "") === currentTheme
+        })).filter((style) => style.name !== ""),
+        themeEditCount: themeEditChanges(f).length
+      };
+    },
+
+    async applyTheme(theme, options) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const selection = selectionOf(f);
+      const current = f.fileSelectionHandler.getCurrentFilterObject();
+      const branch = current && current.filterBranch ? current.filterBranch : null;
+      if (!branch) return {error: {code: "FILTER_BRANCH_UNAVAILABLE"}};
+      const styles = Array.isArray(branch.styleOptions) ? branch.styleOptions : [];
+      const target = styles.find((style) => String(style && style.name) === String(theme));
+      if (!target) {
+        return {
+          error: {
+            code: "THEME_NOT_FOUND",
+            details: {theme: String(theme), available: styles.map((style) => String(style && style.name))}
+          }
+        };
+      }
+      const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+      const beforeRevision = await sha256(canonicalJson(before));
+      if (!options || options.expectedRevision !== beforeRevision) {
+        return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+      }
+      if (selection.theme === String(theme)) {
+        return {error: {code: "NO_CHANGES", details: {theme: String(theme)}}};
+      }
+      const edits = themeEditChanges(f);
+      if (edits.length > 0) {
+        return {
+          error: {
+            code: "THEME_EDITS_PRESENT",
+            details: {
+              count: edits.length,
+              message: "Changing the filter theme would discard Theme-editor changes. Revert those changes first."
+            }
+          }
+        };
+      }
+      if (f.fileSelectionHandler.isSwappingBaseFilter) {
+        return {error: {code: "FILTER_SWAP_IN_PROGRESS"}};
+      }
+      const previousTheme = selection.theme;
+      let confirmCalled = false;
+      const originalConfirm = window.confirm;
+      window.confirm = () => {
+        confirmCalled = true;
+        return false;
+      };
+      try {
+        await f.fileSelectionHandler.selectFilter("style", String(theme));
+      } catch (error) {
+        window.confirm = originalConfirm;
+        const restored = await restoreThemeAndState(f, previousTheme, before);
+        return {
+          error: {
+            code: restored.ok ? "THEME_APPLY_FAILED" : "ROLLBACK_FAILED",
+            message: String(error && error.message ? error.message : error),
+            details: {rolledBack: restored.ok, restoreError: restored.message}
+          }
+        };
+      } finally {
+        window.confirm = originalConfirm;
+      }
+      if (confirmCalled) {
+        return {
+          error: {
+            code: "THEME_EDITS_PRESENT",
+            details: {message: "FilterBlade requested confirmation because Theme-editor changes exist."}
+          }
+        };
+      }
+      const after = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+      let savedStyle = null;
+      try {
+        const content = typeof after.saveStateContent === "string" ? JSON.parse(after.saveStateContent) : null;
+        savedStyle = content ? content.style : null;
+      } catch (error) {
+        savedStyle = null;
+      }
+      if (selectionOf(f).theme !== String(theme) || savedStyle !== String(theme)) {
+        const restored = await restoreThemeAndState(f, previousTheme, before);
+        return {
+          error: {
+            code: restored.ok ? "THEME_POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+            details: {
+              expected: String(theme),
+              actualTheme: selectionOf(f).theme,
+              actualSavedStyle: savedStyle,
+              rolledBack: restored.ok,
+              restoreError: restored.message
+            }
+          }
+        };
+      }
+      const revision = await sha256(canonicalJson(after));
+      const changes = [{ruleId: "theme", property: "style", from: previousTheme, to: String(theme)}];
+      if (options.dryRun) {
+        const restored = await restoreThemeAndState(f, previousTheme, before);
+        if (!restored.ok) {
+          return {error: {code: "ROLLBACK_FAILED", message: restored.message, details: {theme: String(theme)}}};
+        }
+        const restoredSave = f.changeStorage.getAutoSave();
+        const restoredRevision = await sha256(canonicalJson(restoredSave));
+        return {
+          data: {
+            beforeRevision,
+            revision: restoredRevision,
+            previousTheme,
+            theme: String(theme),
+            changes,
+            dryRun: true,
+            saveState: restoredSave
+          }
+        };
+      }
+      return {
+        data: {
+          beforeRevision,
+          revision,
+          previousTheme,
+          theme: String(theme),
+          changes,
+          dryRun: false,
+          saveState: after
+        }
+      };
+    },
+
+    async listFilterBases() {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const save = f.changeStorage.getAutoSave();
+      const revision = await sha256(canonicalJson(save));
+      const selection = selectionOf(f);
+      const branches = Array.isArray(f.fileSelectionHandler.filterBranches) ? f.fileSelectionHandler.filterBranches : [];
+      return {
+        revision,
+        baseFilter: selection.baseFilter,
+        strictness: selection.strictness,
+        theme: selection.theme,
+        bases: branches.map((branch) => ({
+          name: String(branch && branch.name != null ? branch.name : ""),
+          displayName: String(branch && branch.displayName != null ? branch.displayName : ""),
+          type: String(branch && branch.type != null ? branch.type : "filter"),
+          current: String(branch && branch.name) === selection.baseFilter,
+          strictnessLevels: (Array.isArray(branch && branch.strictnessLevels) ? branch.strictnessLevels : [])
+            .map((level) => String(level && level.name != null ? level.name : ""))
+            .filter((name) => name !== ""),
+          themes: (Array.isArray(branch && branch.styleOptions) ? branch.styleOptions : [])
+            .map((style) => String(style && style.name != null ? style.name : ""))
+            .filter((name) => name !== "")
+        })).filter((branch) => branch.name !== "")
+      };
+    },
+
+    async createFilter(input, options) {
+      const f = app();
+      const gate = requireLoaded(f);
+      if (gate) return gate;
+      const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+      const beforeRevision = await sha256(canonicalJson(before));
+      if (!options || options.expectedRevision !== beforeRevision) {
+        return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+      }
+      const branches = Array.isArray(f.fileSelectionHandler.filterBranches) ? f.fileSelectionHandler.filterBranches : [];
+      const branch = branches.find((candidate) => String(candidate && candidate.name) === String(input.baseFilter));
+      if (!branch) {
+        return {
+          error: {
+            code: "BASE_FILTER_NOT_FOUND",
+            details: {baseFilter: String(input.baseFilter), available: branches.map((candidate) => String(candidate && candidate.name))}
+          }
+        };
+      }
+      const levels = (Array.isArray(branch.strictnessLevels) ? branch.strictnessLevels : [])
+        .map((level) => String(level && level.name != null ? level.name : ""))
+        .filter((name) => name !== "");
+      const strictness = input.strictness != null ? String(input.strictness) : levels[0];
+      if (!strictness || levels.indexOf(strictness) < 0) {
+        return {error: {code: "STRICTNESS_NOT_FOUND", details: {strictness: String(input.strictness), available: levels}}};
+      }
+      const themes = (Array.isArray(branch.styleOptions) ? branch.styleOptions : [])
+        .map((style) => String(style && style.name != null ? style.name : ""))
+        .filter((name) => name !== "");
+      const theme = input.theme != null ? String(input.theme) : themes[0];
+      if (!theme || themes.indexOf(theme) < 0) {
+        return {error: {code: "THEME_NOT_FOUND", details: {theme: String(input.theme), available: themes}}};
+      }
+      const previous = selectionOf(f);
+      if (!options.dryRun && options.confirm !== "CREATE") {
+        return {error: {code: "CONFIRM_REQUIRED", details: {expected: "CREATE"}}};
+      }
+      if (options.dryRun) {
+        return {
+          data: {
+            beforeRevision,
+            revision: beforeRevision,
+            dryRun: true,
+            baseFilter: String(branch.name),
+            baseFilterDisplayName: String(branch.displayName || ""),
+            strictness,
+            theme,
+            changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
+            previous: {...previous, revision: beforeRevision},
+            saveState: before
+          }
+        };
+      }
+      if (f.fileSelectionHandler.isSwappingBaseFilter) {
+        return {error: {code: "FILTER_SWAP_IN_PROGRESS"}};
+      }
+      try {
+        if (f.fileSelectionHandler.currentFilter !== String(branch.name)) {
+          await f.fileSelectionHandler.selectFilter("filter", String(branch.name));
+        }
+        if (selectionOf(f).strictness !== strictness) {
+          await f.fileSelectionHandler.selectFilter("strictness", strictness);
+        }
+        if (f.fileSelectionHandler.currentStyle !== theme) {
+          await f.fileSelectionHandler.selectFilter("style", theme);
+        }
+        if (!(await waitForFilterLoad(f))) throw new Error("FILTER_LOAD_TIMEOUT");
+        f.changeStorage.clearStorage(true);
+        if (typeof f.changeStorage.addUnsavedChange === "function") {
+          f.changeStorage.addUnsavedChange();
+        }
+        if (!(await waitForFilterLoad(f))) throw new Error("FILTER_LOAD_TIMEOUT");
+        if (typeof f.changeStorage.setCurrentlyActiveSaveState === "function") {
+          f.changeStorage.setCurrentlyActiveSaveState(f.changeStorage.getAutoSave());
+        }
+        await ensureCustomizeTree(f);
+      } catch (error) {
+        const restored = await restoreSelectionAndState(f, previous, before);
+        return {
+          error: {
+            code: restored.ok ? "FILTER_CREATE_FAILED" : "ROLLBACK_FAILED",
+            message: String(error && error.message ? error.message : error),
+            details: {rolledBack: restored.ok, restoreError: restored.message}
+          }
+        };
+      }
+      const after = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+      const selected = selectionOf(f);
+      let savedStyle = null;
+      let savedStrictness = null;
+      try {
+        const content = typeof after.saveStateContent === "string" ? JSON.parse(after.saveStateContent) : null;
+        savedStyle = content ? content.style : null;
+        savedStrictness = content && content.strictness ? content.strictness.name : null;
+      } catch (error) {
+        savedStyle = null;
+        savedStrictness = null;
+      }
+      if (selected.baseFilter !== String(branch.name) || selected.strictness !== strictness ||
+          selected.theme !== theme || savedStyle !== theme || savedStrictness !== strictness) {
+        const restored = await restoreSelectionAndState(f, previous, before);
+        return {
+          error: {
+            code: restored.ok ? "FILTER_CREATE_POSTCONDITION_FAILED" : "ROLLBACK_FAILED",
+            details: {
+              expected: {baseFilter: String(branch.name), strictness, theme},
+              actual: {...selected, savedStyle, savedStrictness},
+              rolledBack: restored.ok,
+              restoreError: restored.message
+            }
+          }
+        };
+      }
+      return {
+        data: {
+          beforeRevision,
+          revision: await sha256(canonicalJson(after)),
+          dryRun: false,
+          baseFilter: String(branch.name),
+          baseFilterDisplayName: String(branch.displayName || ""),
+          strictness,
+          theme,
+          changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
+          previous: {...previous, revision: beforeRevision},
+          saveState: after
+        }
+      };
+    },
+
     async appearanceOptions() {
       const f = app();
       if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
@@ -3778,7 +4650,7 @@ export const BRIDGE_SOURCE = String.raw`
       return {revision: await sha256(canonicalJson(save)), btms};
     },
 
-    async getBtm(btmName) {
+    async getBtm(btmName, options) {
       const f = app();
       if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
       const name = String(btmName);
@@ -3799,14 +4671,55 @@ export const BRIDGE_SOURCE = String.raw`
         : [])
         .map((change) => change.baseType)
         .sort();
-      const tierCount = definition ? definition.tierCount : null;
-      const catchall = definition ? definition.catchall : null;
-      const totalTiers = tierCount == null ? null : tierCount + (catchall ? 1 : 0);
-      const tierNumbers = totalTiers != null && totalTiers >= 0
-        ? Array.from({length: totalTiers}, (_, index) => index)
-        : [];
-      const allTiers = uniqueNumbers([...tierNumbers, ...changes.map((change) => change.tier)]);
-      return {
+      const live = liveBtmMatrix(name);
+      let tierCount = definition ? definition.tierCount : null;
+      let catchall = definition ? definition.catchall : null;
+      let totalTiers = tierCount == null ? null : tierCount + (catchall ? 1 : 0);
+      let acceptedBaseTypeCount = 0;
+      let assignedBaseTypeCount = 0;
+      let unassignedBaseTypes = [];
+      let assignments = null;
+      if (!live.error) {
+        const matrix = live.matrix;
+        tierCount = matrix.totalTiers != null ? Number(matrix.totalTiers) : tierCount;
+        catchall = !!matrix.hasCatchallTier;
+        totalTiers = typeof matrix.getTierCount === "function"
+          ? Number(matrix.getTierCount())
+          : (tierCount == null ? null : tierCount + (catchall ? 1 : 0));
+        const initial = matrix.initial_b2t || {};
+        const assignedMap = btmAssignments(matrix);
+        acceptedBaseTypeCount = Object.keys(initial).length;
+        assignedBaseTypeCount = assignedMap.size;
+        unassignedBaseTypes = Object.keys(initial)
+          .filter((baseType) => !assignedMap.has(baseType))
+          .sort();
+        if (options && options.includeAssignments) {
+          const layerMap = btmLayerMap(layer);
+          assignments = Object.keys(initial).sort().map((baseType) => {
+            const ids = [...(assignedMap.get(baseType) || new Set())].sort();
+            const tier = typeof matrix.getTierOfBaseType === "function"
+              ? Number(matrix.getTierOfBaseType(baseType))
+              : Number(initial[baseType]);
+            const local = layerMap.get(baseType);
+            return {
+              baseType,
+              tier: Number.isFinite(tier) ? tier : Number(initial[baseType]),
+              entryIds: ids,
+              locked: !!(local && local.mode === 2)
+            };
+          });
+        }
+      } else {
+        acceptedBaseTypeCount = definition && Array.isArray(definition.tiers)
+          ? new Set(definition.tiers.flat()).size
+          : 0;
+        assignedBaseTypeCount = acceptedBaseTypeCount;
+      }
+      const allTiers = uniqueNumbers([
+        ...(totalTiers != null && totalTiers >= 0 ? Array.from({length: totalTiers}, (_, index) => index) : []),
+        ...changes.map((change) => change.tier)
+      ]);
+      const result = {
         revision: await sha256(canonicalJson(save)),
         btmName: name,
         version: btmVersion(definition, layer),
@@ -3822,8 +4735,14 @@ export const BRIDGE_SOURCE = String.raw`
           baseTypes: changes.filter((change) => change.tier === tier).map((change) => change.baseType).sort()
         })),
         lockedBaseTypes: changes.filter((change) => change.locked).map((change) => change.baseType).sort(),
-        unknownBaseTypes
+        unknownBaseTypes,
+        totalTiers,
+        catchallTier: catchall ? tierCount : null,
+        acceptedBaseTypeCount,
+        assignedBaseTypeCount,
+        unassignedBaseTypes
       };
+      return assignments == null ? result : {...result, assignments};
     },
 
     async applyBtmEdits(btmName, ops, options) {
@@ -3846,14 +4765,27 @@ export const BRIDGE_SOURCE = String.raw`
         const definition = parsed.definitions.find((candidate) => candidate.btmName === name) || null;
         if (!definition) return {error: {code: "BTM_NOT_FOUND", details: {btmName: name}}};
 
-        const built = buildBtmData(f, definition, before);
-        if (built.error) return built;
-        const data = built.data;
+        const live = liveBtmMatrix(name);
+        let data;
+        if (!live.error) {
+          data = live.matrix;
+        } else {
+          const built = buildBtmData(f, definition, before);
+          if (built.error) return built;
+          data = built.data;
+        }
+        const liveMatrix = !live.error;
         const initial = data.initial_b2t || {};
         const currentAssignments = btmAssignments(data);
         const beforeLayer = btmLayers(before).get(name) || null;
         const beforeLayerMap = btmLayerMap(beforeLayer);
-        const maxTier = definition.tierCount - 1;
+        const normalTierCount = liveMatrix && data.totalTiers != null
+          ? Number(data.totalTiers)
+          : Number(definition.tierCount);
+        const catchallTier = liveMatrix && data.hasCatchallTier ? normalTierCount : null;
+        const maxTier = liveMatrix
+          ? (catchallTier == null ? normalTierCount - 1 : catchallTier)
+          : definition.tierCount - 1;
         const requested = new Set();
         for (const op of ops) {
           if (!op || typeof op !== "object") return {error: {code: "OPS_INVALID"}};
@@ -3868,28 +4800,49 @@ export const BRIDGE_SOURCE = String.raw`
           if (!hasInitial) {
             return {
               error: {
-                code: hasLayer ? "BASE_TYPE_NOT_APPLICABLE" : "BASE_TYPE_NOT_FOUND",
-                details: {baseType}
+                code: liveMatrix ? "BASE_TYPE_NOT_IN_BTM" : (hasLayer ? "BASE_TYPE_NOT_APPLICABLE" : "BASE_TYPE_NOT_FOUND"),
+                details: {
+                  baseType,
+                  btmName: name,
+                  ...(liveMatrix ? {acceptedBaseTypeCount: Object.keys(initial).length} : {})
+                }
               }
             };
           }
-          if (!currentAssignments.has(baseType)) {
-            return {error: {code: "BASE_TYPE_NOT_APPLICABLE", details: {baseType}}};
+          const assigned = currentAssignments.has(baseType);
+          if (op.op === "add") {
+            if (assigned) return {error: {code: "BASE_TYPE_ALREADY_ASSIGNED", details: {baseType, tier: data.getTierOfBaseType ? data.getTierOfBaseType(baseType) : null}}};
+          } else if (op.op === "remove") {
+            if (catchallTier == null) {
+              return {error: {code: "BTM_CATCHALL_UNAVAILABLE", details: {baseType, btmName: name}}};
+            }
+            if (!assigned) {
+              return {error: {code: "BASE_TYPE_NOT_ASSIGNED", details: {baseType, btmName: name}}};
+            }
+          } else if (op.op === "set") {
+            if (!liveMatrix && !assigned) {
+              return {error: {code: "BASE_TYPE_NOT_APPLICABLE", details: {baseType}}};
+            }
+          } else if (op.op !== "clear") {
+            return {error: {code: "OPS_INVALID", details: {op: op.op}}};
           }
-          if (op.op === "set") {
+          if (op.op === "add" || op.op === "set") {
             const tier = Number(op.tier);
             const mode = op.mode == null ? 0 : Number(op.mode);
             if (!Number.isInteger(tier) || tier < 0 || tier > maxTier) {
               return {error: {code: "TIER_OUT_OF_RANGE", details: {baseType, tier, minTier: 0, maxTier}}};
             }
-            if (!Array.isArray(definition.tiers[tier]) || definition.tiers[tier].length === 0) {
-              return {error: {code: "TIER_EMPTY", details: {baseType, tier}}};
+            if (tier !== catchallTier) {
+              if (!Array.isArray(definition.tiers[tier]) || definition.tiers[tier].length === 0) {
+                return {error: {code: "TIER_EMPTY", details: {baseType, tier}}};
+              }
+              if (!btmTierRepresents(data, tier, baseType)) {
+                return {error: {code: "BTM_TIER_NOT_REPRESENTABLE", details: {baseType, tier, btmName: name}}};
+              }
             }
             if (mode !== 0 && mode !== 2) {
               return {error: {code: "BTM_MODE_INVALID", details: {baseType, mode}}};
             }
-          } else if (op.op !== "clear") {
-            return {error: {code: "OPS_INVALID", details: {op: op.op}}};
           }
         }
 
@@ -3899,6 +4852,8 @@ export const BRIDGE_SOURCE = String.raw`
           for (const op of ops) {
             if (op.op === "clear") {
               await data.setBatch({[op.baseType]: Number(initial[op.baseType])}, 0);
+            } else if (op.op === "remove") {
+              await data.setBatch({[op.baseType]: Number(catchallTier)}, 0);
             } else {
               await data.setBatch({[op.baseType]: Number(op.tier)}, op.mode == null ? 0 : Number(op.mode));
             }
@@ -3926,27 +4881,36 @@ export const BRIDGE_SOURCE = String.raw`
         for (const op of ops) {
           const baseType = String(op.baseType);
           const initialTier = Number(initial[baseType]);
-          const expectedTier = op.op === "clear" ? initialTier : Number(op.tier);
+          const expectedTier = op.op === "clear"
+            ? initialTier
+            : op.op === "remove"
+              ? catchallTier
+              : Number(op.tier);
           const ids = afterAssignments.get(baseType) || new Set();
-          if (ids.size === 0) problems.push({baseType, reason: "not assigned"});
-          for (const entryId of ids) {
-            if (entryTiers.get(entryId) !== expectedTier) {
-              problems.push({
-                baseType,
-                entryId,
-                reason: "wrong tier entry",
-                actual: entryTiers.get(entryId) ?? null,
-                expected: expectedTier
-              });
+          if (expectedTier === catchallTier) {
+            if (ids.size !== 0) {
+              problems.push({baseType, reason: "assigned to catchall", entryIds: [...ids]});
+            }
+          } else {
+            if (ids.size === 0) problems.push({baseType, reason: "not assigned"});
+            for (const entryId of ids) {
+              if (entryTiers.get(entryId) !== expectedTier) {
+                problems.push({
+                  baseType,
+                  entryId,
+                  reason: "wrong tier entry",
+                  actual: entryTiers.get(entryId) ?? null,
+                  expected: expectedTier
+                });
+              }
             }
           }
           const to = afterMap.get(baseType) || null;
-          const expectedMode = op.op === "set" && op.mode != null ? Number(op.mode) : 0;
-          const expectLayerEntry = op.op === "set" &&
-            (Number(op.tier) !== initialTier || expectedMode !== 0);
+          const expectedMode = (op.op === "set" || op.op === "add") && op.mode != null ? Number(op.mode) : 0;
+          const expectLayerEntry = expectedTier !== initialTier || expectedMode !== 0;
           if (expectLayerEntry) {
-            if (!to || to.tier !== Number(op.tier) || to.mode !== expectedMode) {
-              problems.push({baseType, reason: "layer mismatch", actual: to, expected: {tier: Number(op.tier), mode: expectedMode}});
+            if (!to || to.tier !== expectedTier || to.mode !== expectedMode) {
+              problems.push({baseType, reason: "layer mismatch", actual: to, expected: {tier: expectedTier, mode: expectedMode}});
             }
           } else if (to && !(to.tier === initialTier && to.mode === 0)) {
             problems.push({baseType, reason: "unexpected layer entry", actual: to});
@@ -3966,7 +4930,10 @@ export const BRIDGE_SOURCE = String.raw`
         }
         const changedKeys = changedSaveKeys(before, after);
         const allowedPrefix = "dynamic|" + name + "|";
-        const unexpectedKeys = changedKeys.filter((key) => !key.startsWith(allowedPrefix));
+        // BTM writes re-enable/disable tier rules through ShowHide as a side effect.
+        const unexpectedKeys = changedKeys.filter(
+          (key) => !key.startsWith(allowedPrefix) && !key.endsWith("|ShowHide"),
+        );
         if (unexpectedLayer.length > 0 || problems.length > 0 || unexpectedKeys.length > 0) {
           const restored = await restoreState(before);
           return {
@@ -4465,6 +5432,88 @@ export const BRIDGE_SOURCE = String.raw`
           saveStateName: target.save_state_name,
           iterationCount: target.iteration_count,
           revision: await sha256(canonicalJson(current))
+        };
+      });
+    },
+
+    async myFiltersRename(name, newName, expectedIterationCount) {
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return {error: {code: "NOT_LOGGED_IN"}};
+      }
+      const fresh = await this.myFiltersGet(name);
+      if (fresh.error) return fresh;
+      const existing = fresh.saveState;
+      if (!existing) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name}}};
+      if (expectedIterationCount != null && existing.iteration_count !== expectedIterationCount) {
+        return {error: {code: "CLOUD_CONFLICT", details: {expected: expectedIterationCount, actual: existing.iteration_count}}};
+      }
+      const target = JSON.parse(JSON.stringify(existing));
+      target.display_name = String(newName);
+      target.date_modified = Date.now();
+      try {
+        await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
+      } catch (error) {
+        return {error: {code: "MY_FILTERS_RENAME_FAILED", message: String(error && error.message ? error.message : error)}};
+      }
+      return {
+        saveStateName: String(target.save_state_name),
+        displayName: String(target.display_name),
+        iterationCount: Number(target.iteration_count) || 0
+      };
+    },
+
+    async myFiltersDuplicate(input, opId) {
+      return withOperation(opId, async () => {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+          return {error: {code: "NOT_LOGGED_IN"}};
+        }
+        const current = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        if (input.expectedRevision) {
+          const currentRevision = await sha256(canonicalJson(current));
+          if (currentRevision !== input.expectedRevision) {
+            return {error: {code: "STATE_CHANGED", details: {currentRevision}}};
+          }
+        }
+        let source = current;
+        if (input.sourceSaveStateName) {
+          const found = await this.myFiltersGet(input.sourceSaveStateName);
+          if (found.error) return found;
+          if (!found.saveState) {
+            return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name: input.sourceSaveStateName}}};
+          }
+          source = found.saveState;
+        }
+        if (!source || typeof source.saveStateContent !== "string" || source.saveStateContent.length === 0) {
+          return {error: {code: "STATE_INVALID", message: "source filter has no save content"}};
+        }
+        const now = Date.now();
+        const tags = input.tags || (Array.isArray(source.tags) ? source.tags : []);
+        const target = Object.assign({}, source, {
+          isNull: true,
+          save_state_name: typeof randomString === "function" ? randomString(14, "aA#") : randomName(14),
+          display_name: String(input.name),
+          uuid: PoeOAuthUtils.uuid,
+          user_name: PoeOAuthUtils.userName,
+          tags: tags,
+          is_preset: false,
+          is_public: input.isPublic ? 1 : 0,
+          date_created: now,
+          date_modified: now,
+          iteration_count: 0,
+          meta_json_string: Object.assign({}, source.meta_json_string, {saveStateDescription: input.description || ""})
+        });
+        try {
+          await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
+        } catch (error) {
+          return {error: {code: "MY_FILTERS_DUPLICATE_FAILED", message: String(error && error.message ? error.message : error)}};
+        }
+        return {
+          saveStateName: String(target.save_state_name),
+          displayName: String(target.display_name),
+          iterationCount: 0,
+          revision: await sha256(canonicalJson(source))
         };
       });
     },
