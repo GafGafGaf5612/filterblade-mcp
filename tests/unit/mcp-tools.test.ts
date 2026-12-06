@@ -26,6 +26,7 @@ const expectedTools = [
   "fb_get_rule",
   "fb_get_btm",
   "fb_get_tier_list",
+  "fb_import_filter",
   "fb_lint_filter",
   "fb_list_appearance_options",
   "fb_list_btm",
@@ -100,6 +101,19 @@ function fakeSession(): {session: FilterBladeSession; calls: Call[]} {
     async myFiltersSave(...args: unknown[]) {
       calls.push({method: "myFiltersSave", args});
       return {saveStateName: "created-name", iterationCount: 0, revision: "sha256:cloud"};
+    },
+    async importFilter(input: unknown) {
+      calls.push({method: "importFilter", args: [input]});
+      return {
+        path: "filters/import.filter",
+        bytes: 100,
+        filterName: "Custom",
+        strictness: "Soft",
+        entryCount: 2,
+        warning: "custom base exposes only the Soft strictness; use fb_export_strictness",
+        beforeRevision: "sha256:test",
+        revision: "sha256:imported",
+      };
     },
     async myFiltersDelete(...args: unknown[]) {
       calls.push({method: "myFiltersDelete", args});
@@ -606,6 +620,21 @@ test("My Filters sharing tools forward arguments", async () => {
       expectedRevision: "sha256:test",
       expectedIterationCount: 0,
       confirm: "PUBLISH",
+    });
+  });
+});
+
+test("fb_import_filter forwards the path and confirmation", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    await client.callTool({
+      name: "fb_import_filter",
+      arguments: {path: "filters/import.filter", expectedRevision: "sha256:test", confirm: "IMPORT"},
+    });
+    assert.deepEqual(calls.find((call) => call.method === "importFilter")?.args[0], {
+      path: "filters/import.filter",
+      expectedRevision: "sha256:test",
+      confirm: "IMPORT",
     });
   });
 });

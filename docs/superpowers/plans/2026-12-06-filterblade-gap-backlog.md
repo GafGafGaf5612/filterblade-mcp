@@ -161,7 +161,8 @@ Do not run until the user explicitly approves cloud writes or golden baseline ch
 - [x] Task 26: Publish/share-link management — `fb_my_filters_sharing` and `fb_my_filters_set_public`; live-tested publish/unpublish on a temporary cloud entry.
 - [x] Task 27: Scheduled automatic backups — host-level design + `scripts/backup-once.ts` and `docs/scheduled-backups.md`.
 - [x] Task 28: UI navigation — `fb_navigate` for start/overview/customize/simulate/saveLoad/style/advanced/download.
-- [x] Task 29: Diff live filter against an arbitrary save file — `fb_diff_live_file`.
+- [x] Task 29: Diff live filter against an arbitrary save file - `fb_diff_live_file`.
+- [x] Task 30: Raw `.filter` import - `fb_import_filter` parses the text directly into `filterData` (bypassing the incompatible option-file customizer tree), snapshots/rolls back, and rebuilds the autosave as the `Custom` base.
 
 ### Task 18: Presets / User-created Modules
 
@@ -230,8 +231,31 @@ Do not run until the user explicitly approves cloud writes or golden baseline ch
 
 ### Task 29: Diff live vs file
 
-- [ ] Add `fb_diff_live_file({path})`: read a local save file and compare it to the live state.
-- [ ] Reuse `diffSaveStates`/`textDiffOfChanges`; path must stay inside the project root.
-- [ ] Unit test path traversal and live test against a snapshot.
+- [x] Add `fb_diff_live_file({path})`: read a local save file and compare it to the live state.
+- [x] Reuse `diffSaveStates`/`textDiffOfChanges`; path must stay inside the project root.
+- [x] Unit test path traversal and live test against a snapshot.
+
+### Task 30: Raw `.filter` import
+
+**Interface:** `fb_import_filter({path, expectedRevision, confirm: "IMPORT"})`.
+
+- [x] Read a project-local `.filter` (5 MB cap, must contain a `Show`/`Hide` rule) and normalize the `# VERSION`/`# TYPE` headers.
+- [x] Parse it with `new Filter(new RequestedFile(...), ...)` and swap `gFilterBlade.filterData`. The normal Custom load path reuses the previous option file and fails with `no target found: ?<custom rule>` because uploaded filters have no FilterBlade waypoints.
+- [x] Drop the old change groups, rebuild the autosave as the `Custom` base, snapshot before the swap, and restore the full previous state on any failure.
+- [x] Unit tests for confirmation, path traversal, and forwarding; live test imports a temporary filter, verifies `Custom`/`Soft`, and restores the previous filter.
+
+The Custom base exposes only the `Soft` strictness and is session-scoped (its text is not in the save state). Export the result with `fb_export_strictness` or save it to My Filters before closing.
+
+## Third Gap Pass: retry the app-level blockers
+
+- [x] Fixed tier create/delete/reorder - blocked. Tiers `t1`,`t2`,... are option/filter comment metadata. `TierChange` only re-assigns items to existing tiers; `ElementAdder_Tier` adds *rules* inside a builder, not new base tiers. `reorderTiers` only stores GUI order for tier lists. Removal is refused with `TIER_FIXED_NOT_STRUCTURAL`.
+- [x] Section rename/reorder/create/delete - blocked. Sections are `Comment` entries (`c0.start`); `StructureScreenUI.visualizeCommentEntry` renders them as plain `VisualText`, and no change type or API writes section metadata. Only a raw base replacement can change them.
+- [x] Appearance/conditions for tier/section/filler/comment entries - tier entries are catalog entries and already editable by id (for example `Uniques Tier 1`); `Filler`/`Comment` entries have no `ShowHide`/style and the structure screen only renders them as text. `VisualEditor` only exposes SHD/stat editors for real `FilterEntry` objects.
+- [x] BTM layer create/duplicate/rename - blocked. `BtmData` has exactly `localLayer` plus preset-derived `presetLayers`; there is no layer lifecycle API. Creating layers is the modules/presets feature (Task 18).
+- [x] Base type outside the accepted BTM set - blocked. `matrix.initial_b2t` is the accepted set; `fb_edit_btm` rejects others with `BASE_TYPE_NOT_IN_BTM`, and save migration removes base types that are not in the current BTM definition.
+- [x] Tier-list create/delete/duplicate as a whole - blocked. `TierListContainer.tierLists` is keyed by existing group index and creates lists lazily in `addEntryToTierList`; the only public operations are `addEntryToTierList`/`removeFromTierList`.
+- [x] Raw `.filter` text import - implemented as Task 30.
+- [x] Native undo/redo - blocked. The app exposes no undo/redo or change history; the supported substitute is snapshots plus `fb_revert` (`pre-*` snapshots are written before every mutation).
+
 
 

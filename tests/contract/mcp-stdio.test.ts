@@ -89,7 +89,7 @@ test("stdio server keeps stdout pure JSON-RPC", {skip: !enabled}, async () => {
     send({jsonrpc: "2.0", method: "notifications/initialized"});
     const listed = await request(2, "tools/list", {});
     const listResult = listed.result as {tools?: Array<{name: string}>};
-    assert.equal(listResult.tools?.length, 53);
+    assert.equal(listResult.tools?.length, 54);
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_status"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_list_entries"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_get_operation"));
@@ -120,6 +120,7 @@ test("stdio server keeps stdout pure JSON-RPC", {skip: !enabled}, async () => {
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_navigate"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_my_filters_sharing"));
     assert.ok(listResult.tools?.some((tool) => tool.name === "fb_my_filters_set_public"));
+    assert.ok(listResult.tools?.some((tool) => tool.name === "fb_import_filter"));
 
     const status = await request(3, "tools/call", {name: "fb_status", arguments: {}});
     const statusResult = status.result as {content?: Array<{type: string; text: string}>};

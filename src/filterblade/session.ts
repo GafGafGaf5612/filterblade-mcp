@@ -1,4 +1,4 @@
-import {copyFile, mkdir, rm, stat} from "node:fs/promises";
+import {copyFile, mkdir, readFile, rm, stat} from "node:fs/promises";
 import path from "node:path";
 import {z} from "zod";
 import {assertInsideProject} from "../core/paths.js";
@@ -434,6 +434,9 @@ function isKnownNotApplied(error: BridgeError["error"]): boolean {
     "THEME_APPLY_FAILED",
     "FILTER_CREATE_FAILED",
     "FILTER_CREATE_POSTCONDITION_FAILED",
+    "IMPORT_FAILED",
+    "IMPORT_TEXT_REQUIRED",
+    "IMPORT_TEXT_INVALID",
     "BASE_FILTER_NOT_FOUND",
     "STRICTNESS_NOT_FOUND",
     "FILTER_BRANCH_UNAVAILABLE",
@@ -2099,6 +2102,83 @@ export class FilterBladeSession {
     await hooks?.checkpoint(result, afterRevision);
     await this.store.writeCurrent(loaded.saveState);
     return result;
+  }
+
+  async importFilter(input: {
+    path: string;
+    expectedRevision: string;
+    confirm: string;
+    idempotencyKey?: string;
+  }): Promise<{
+    path: string;
+    bytes: number;
+    filterName: string;
+    strictness: string;
+    entryCount: number;
+    warning: string | null;
+    beforeRevision: string;
+    revision: string;
+  }> {
+    if (input.confirm !== "IMPORT") throw new Error("CONFIRM_REQUIRED: expected IMPORT");
+    if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    if (!input.path) throw new Error("IMPORT_PATH_REQUIRED");
+    if (!/\.filter$/i.test(input.path)) throw new Error("IMPORT_FILE_TYPE_REQUIRED: .filter");
+    const filePath = assertInsideProject(this.store.root, input.path);
+    const info = await stat(filePath);
+    if (!info.isFile()) throw new Error("IMPORT_PATH_NOT_FILE");
+    if (info.size > 5_000_000) throw new Error(`IMPORT_FILE_TOO_LARGE: ${info.size} > 5000000`);
+    const text = await readFile(filePath, "utf8");
+    const bytes = Buffer.byteLength(text, "utf8");
+    if (bytes === 0) throw new Error("IMPORT_TEXT_REQUIRED");
+    return this.runPageOperation({
+      tool: "fb_import_filter",
+      requestHash: revisionOf({path: input.path, text}),
+      expectedRevision: input.expectedRevision,
+      ...(input.idempotencyKey == null ? {} : {idempotencyKey: input.idempotencyKey}),
+      revisionObservable: false,
+    }, async (hooks) => {
+      await this.ensureRevision(input.expectedRevision, "fb_import_filter");
+      const current = await this.getState();
+      const pre = await this.store.saveSnapshot(current, {
+        label: "pre-import",
+        tool: "fb_import_filter",
+        parentRevision: input.expectedRevision,
+      });
+      await this.rememberMutationBase(pre.revision);
+      await hooks.markSent();
+      const raw = await this.bridge.call<
+        | {
+            data: {
+              beforeRevision: string;
+              revision: string;
+              filterName: string;
+              strictness: string;
+              entryCount: number;
+              warning: string | null;
+            };
+          }
+        | BridgeError
+      >("importFilterText", [text, {expectedRevision: input.expectedRevision, opId: hooks.opId}], 180_000);
+      if (isBridgeError(raw)) {
+        const message = errorMessage(raw.error);
+        if (isKnownNotApplied(raw.error)) throw new KnownNotAppliedError(message);
+        throw new Error(message);
+      }
+      const post = await this.getState();
+      const result = {
+        path: input.path,
+        bytes,
+        filterName: raw.data.filterName,
+        strictness: raw.data.strictness,
+        entryCount: raw.data.entryCount,
+        warning: raw.data.warning ?? null,
+        beforeRevision: raw.data.beforeRevision,
+        revision: revisionOf(post),
+      };
+      await hooks.checkpoint(result, result.revision);
+      await this.store.writeCurrent(post);
+      return result;
+    });
   }
 
   async listSnapshots(limit?: number): Promise<SnapshotMeta[]> {

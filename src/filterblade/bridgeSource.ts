@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 87;
+export const BRIDGE_VERSION = 94;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -2017,6 +2017,17 @@ export const BRIDGE_SOURCE = String.raw`
     return changes;
   }
 
+  function prepareImportFilterText(text) {
+    let source = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
+    if (source.length > 0 && source[source.length - 1] !== "\n") source += "\n";
+    const versionMatch = source.match(/^#\s*VERSION:\s*(.+)$/m);
+    const version = versionMatch && versionMatch[1].trim() ? versionMatch[1].trim() : "0.0.0";
+    // FilterBlade requires a strictness header in the first entries so it can
+    // rewrite "# TYPE: 0-SOFT" to the selected strictness. Always prepend a
+    // canonical pair; a duplicate header from the source is harmless.
+    return "# VERSION: " + version + "\n# TYPE:     0-SOFT\n" + source;
+  }
+
   async function restoreState(raw) {
     const f = app();
     if (!f || !f.fileSelectionHandler || typeof f.fileSelectionHandler.handleCustomFile !== "function") {
@@ -2584,6 +2595,110 @@ export const BRIDGE_SOURCE = String.raw`
           revision: await sha256(canonicalJson(save)),
           changeCount: f.changeStorage.countChanges ? f.changeStorage.countChanges() : 0,
           saveState: save
+        };
+      });
+    },
+
+    async importFilterText(text, options) {
+      const opts = options || {};
+      return withOperation(opts.opId, async () => {
+        const f = app();
+        if (!f || !f.isLoaded) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+        if (f.fileSelectionHandler && f.fileSelectionHandler.isSwappingBaseFilter &&
+            !f.changeStorage.isCurrentlyLoadingSaveState) {
+          // A previous base-filter swap can leave this flag set if its loader
+          // rejected after the document had already settled. Treat a settled
+          // page as not swapping so the import is not refused forever.
+          f.fileSelectionHandler.isSwappingBaseFilter = false;
+        }
+        if (typeof text !== "string" || text.trim().length === 0) {
+          return {error: {code: "IMPORT_TEXT_REQUIRED"}};
+        }
+        if (!/^(Show|Hide)\b/m.test(text)) {
+          return {error: {code: "IMPORT_TEXT_INVALID", details: {reason: "no Show/Hide rule found"}}};
+        }
+        const before = JSON.parse(JSON.stringify(f.changeStorage.getAutoSave()));
+        if (!before) return {error: {code: "STATE_INVALID", message: "no autosave"}};
+        const beforeRevision = await sha256(canonicalJson(before));
+        if (opts.expectedRevision != null && opts.expectedRevision !== beforeRevision) {
+          return {error: {code: "STATE_CHANGED", details: {currentRevision: beforeRevision}}};
+        }
+        let importError = null;
+        let entryCount = 0;
+        try {
+          // Build the custom base directly instead of going through the
+          // customizer-tree loader. FilterBlade's Custom branch reuses the
+          // previous option file, whose rule builders reference waypoints that
+          // do not exist in an uploaded filter ("no target found"). A custom
+          // base has no option-driven customization, so parsing the filter and
+          // swapping filterData is the supported data path.
+          const requested = new RequestedFile(false);
+          requested.raw = prepareImportFilterText(text);
+          requested.breakFile();
+          const filter = new Filter(requested, FileSelectionHandler.getParamsForFilterStrictnessGen());
+          filter.init();
+          entryCount = filter.filterEntries ? filter.filterEntries.length : 0;
+          if (entryCount === 0) throw new Error("custom filter produced no entries");
+          f.filterData = filter;
+          f.isLoaded = true;
+          if (f.fileSelectionHandler) {
+            f.fileSelectionHandler.currentFilter = "Custom";
+            f.fileSelectionHandler.currentStrictness = {
+              name: "Soft",
+              isCustom: true,
+              description: "Custom",
+              version: 1
+            };
+            f.fileSelectionHandler.currentStyle = {name: "Normal", description: "Custom"};
+            f.fileSelectionHandler.isSwappingBaseFilter = false;
+          }
+          if (f.customizeTree) f.customizeTree.isLoaded = false;
+          if (f.changeStorage.setCurrentlyActiveSaveState) {
+            f.changeStorage.setCurrentlyActiveSaveState(null);
+          }
+          // Change groups from the previous base reference entries that no
+          // longer exist; drop them before serializing.
+          if (typeof f.changeStorage.clearStorage === "function") {
+            f.changeStorage.clearStorage(false);
+          }
+          f.changeStorage.updateLocalStorage();
+        } catch (error) {
+          importError = String(error && error.stack ? error.stack : error);
+        }
+        const current = f.fileSelectionHandler && f.fileSelectionHandler.getCurrentFilterObject
+          ? f.fileSelectionHandler.getCurrentFilterObject()
+          : null;
+        const filterName = current && current.filterBranch ? String(current.filterBranch.name) : "";
+        const after = f.changeStorage.getAutoSave();
+        if (importError != null || filterName !== "Custom" || entryCount === 0 || !after || !after.saveStateContent) {
+          const restored = await restoreState(before);
+          return {
+            error: {
+              code: restored.ok ? "IMPORT_FAILED" : "ROLLBACK_FAILED",
+              message: importError || "custom filter did not load",
+              details: {
+                filterName,
+                entryCount,
+                rolledBack: restored.ok,
+                restoreError: restored.message
+              }
+            }
+          };
+        }
+        const strictness = current && current.strictness && current.strictness.name
+          ? String(current.strictness.name)
+          : "";
+        return {
+          data: {
+            beforeRevision,
+            revision: await sha256(canonicalJson(after)),
+            filterName,
+            strictness,
+            entryCount,
+            warning: strictness === "Soft"
+              ? "custom base exposes only the Soft strictness; use fb_export_strictness"
+              : null
+          }
         };
       });
     },

@@ -196,6 +196,30 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_import_filter",
+    {
+      title: "Import a raw .filter file",
+      description:
+        "Replace the current base filter with a local .filter file's text and load it as FilterBlade's Custom base. This snapshots the previous state and rolls back on failure. The Custom base exposes only the Soft strictness and is session-scoped: export the result with fb_export_strictness or save it to My Filters. Requires expectedRevision and confirm: IMPORT.",
+      inputSchema: {
+        path: z.string().min(1),
+        expectedRevision: z.string().min(1),
+        confirm: z.enum(["IMPORT"]),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.importFilter({
+          path: args.path,
+          expectedRevision: args.expectedRevision,
+          confirm: args.confirm,
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
     "fb_list_rules",
     {
       title: "List rules",

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {copyFile, mkdir, mkdtemp, rm} from "node:fs/promises";
+import {copyFile, mkdir, mkdtemp, rm, writeFile} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type {Bridge} from "../../src/filterblade/bridge.js";
@@ -15,6 +15,7 @@ type FakeContext = {state: Record<string, unknown>; revision: string};
 
 type FakeOptions = {
   loadState?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  importFilterText?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   myFiltersSave?: (args: unknown[]) => Promise<unknown>;
   applyEdits?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   applyCustomRuleEdits?: (args: unknown[], context: FakeContext) => Promise<unknown>;
@@ -81,6 +82,20 @@ async function withSession(
           return options.loadState
             ? options.loadState(args, {state, revision})
             : {revision, changeCount: 0, saveState: state};
+        }
+        if (method === "importFilterText") {
+          return options.importFilterText
+            ? options.importFilterText(args, {state, revision})
+            : {
+              data: {
+                beforeRevision: revision,
+                revision: "sha256:imported",
+                filterName: "Custom",
+                strictness: "Soft",
+                entryCount: 2,
+                warning: null,
+              },
+            };
         }
         if (method === "myFiltersSave") {
           return options.myFiltersSave ? options.myFiltersSave(args) : {saveStateName: "saved", iterationCount: 0, revision};
@@ -464,6 +479,39 @@ test("navigate returns the active screen and status", async () => {
     assert.equal(result.screen, "customize");
     assert.equal(result.previousScreen, "start");
     assert.equal(result.status.customizerLoaded, true);
+  });
+});
+
+test("importFilter validates the request and forwards raw filter text", async () => {
+  await withSession(async (session, state, calls, savePath) => {
+    const root = path.dirname(path.dirname(savePath));
+    const importPath = path.join(root, "import.filter");
+    await writeFile(importPath, 'Show\n    BaseType "Test"\n', "utf8");
+    await assert.rejects(
+      () => session.importFilter({
+        path: importPath,
+        expectedRevision: revisionOf(state),
+        confirm: "NOPE",
+      }),
+      /CONFIRM_REQUIRED/,
+    );
+    await assert.rejects(
+      () => session.importFilter({
+        path: "../outside.filter",
+        expectedRevision: revisionOf(state),
+        confirm: "IMPORT",
+      }),
+      /PATH_OUTSIDE_PROJECT/,
+    );
+    const result = await session.importFilter({
+      path: importPath,
+      expectedRevision: revisionOf(state),
+      confirm: "IMPORT",
+    });
+    assert.equal(result.filterName, "Custom");
+    assert.equal(result.strictness, "Soft");
+    assert.ok(result.bytes > 0);
+    assert.ok(calls.includes("importFilterText"));
   });
 });
 
