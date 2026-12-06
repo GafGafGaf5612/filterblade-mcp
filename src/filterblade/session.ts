@@ -24,6 +24,9 @@ import type {
   MyFiltersLoadResult,
   MyFiltersRenameResult,
   MyFiltersSaveInput,
+  MyFiltersSetPublicInput,
+  MyFiltersSetPublicResult,
+  MyFiltersSharingResult,
   MyFiltersSaveResult,
 } from "./myfilters.js";
 import {
@@ -253,6 +256,22 @@ const myFiltersRenameSchema = z.object({
 
 const myFiltersDuplicateSchema = myFiltersSaveSchema.extend({
   displayName: z.string(),
+});
+
+const myFiltersSharingSchema = z.object({
+  saveStateName: z.string(),
+  displayName: z.string(),
+  isPublic: z.boolean(),
+  gameType: z.string(),
+  shareLink: z.string(),
+  iterationCount: z.number(),
+});
+
+const myFiltersSetPublicSchema = z.object({
+  saveStateName: z.string(),
+  displayName: z.string(),
+  isPublic: z.boolean(),
+  iterationCount: z.number(),
 });
 
 const changeDiffSchema = z.object({
@@ -802,6 +821,18 @@ export class FilterBladeSession {
       currentRevision = undefined;
     }
     return this.operations.recover(opId, resolution, currentRevision);
+  }
+
+  async navigate(screen: string): Promise<{screen: string; previousScreen: string; status: Status}> {
+    const raw = await this.bridge.call<
+      {screen: string; previousScreen: string} | BridgeError
+    >("navigate", [screen], 60_000);
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return {
+      screen: raw.screen,
+      previousScreen: raw.previousScreen,
+      status: await this.status(),
+    };
   }
 
   async open(options: {screen?: string; rule?: string} = {}): Promise<Status> {
@@ -2129,6 +2160,25 @@ export class FilterBladeSession {
     };
   }
 
+  async diffLiveFile(input: {path: string}): Promise<{
+    fileRevision: string;
+    liveRevision: string;
+    changes: ChangeDiff[];
+    textDiff: string;
+  }> {
+    if (!input.path) throw new Error("DIFF_FILE_REQUIRED");
+    const filePath = assertInsideProject(this.store.root, input.path);
+    const file = await readSaveStateFile(filePath);
+    const live = await this.getState();
+    const changes = diffSaveStates(file.outer, live);
+    return {
+      fileRevision: revisionOf(file.outer),
+      liveRevision: revisionOf(live),
+      changes,
+      textDiff: textDiffOfChanges(changes),
+    };
+  }
+
   private revertSpec(snapshotId: string, expectedRevision: string, idempotencyKey?: string): PageOperationSpec<RevertResult> {
     return {
       input: {
@@ -2836,6 +2886,52 @@ export class FilterBladeSession {
       }
       const result = myFiltersRenameSchema.parse(raw);
       await hooks.checkpoint(result, expectedRevision);
+      return result;
+    });
+  }
+
+  async myFiltersSharing(saveStateName: string): Promise<MyFiltersSharingResult> {
+    if (!saveStateName) throw new Error("SAVE_STATE_NAME_REQUIRED");
+    const raw = await this.bridge.call<MyFiltersSharingResult | BridgeError>(
+      "myFiltersSharing",
+      [saveStateName],
+      60_000,
+    );
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return myFiltersSharingSchema.parse(raw);
+  }
+
+  async myFiltersSetPublic(input: MyFiltersSetPublicInput): Promise<MyFiltersSetPublicResult> {
+    if (!input.saveStateName) throw new Error("SAVE_STATE_NAME_REQUIRED");
+    if (!input.expectedRevision) throw new Error("EXPECTED_REVISION_REQUIRED");
+    const required = input.isPublic ? "PUBLISH" : "UNPUBLISH";
+    if (input.confirm !== required) throw new Error(`CONFIRM_REQUIRED: expected ${required}`);
+    return this.runPageOperation({
+      tool: "fb_my_filters_set_public",
+      requestHash: revisionOf(input),
+      expectedRevision: input.expectedRevision,
+      revisionObservable: false,
+    }, async (hooks) => {
+      await this.ensureRevision(input.expectedRevision, "fb_my_filters_set_public");
+      const current = await this.getState();
+      await this.store.saveSnapshot(current, {
+        label: "pre-cloud-publish",
+        tool: "fb_my_filters_set_public",
+        parentRevision: input.expectedRevision,
+      });
+      await hooks.markSent();
+      const raw = await this.bridge.call<MyFiltersSetPublicResult | BridgeError>(
+        "myFiltersSetPublic",
+        [input.saveStateName, input.isPublic, input.expectedIterationCount, input.confirm],
+        120_000,
+      );
+      if (isBridgeError(raw)) {
+        const message = errorMessage(raw.error);
+        if (isKnownNotApplied(raw.error)) throw new KnownNotAppliedError(message);
+        throw new Error(message);
+      }
+      const result = myFiltersSetPublicSchema.parse(raw);
+      await hooks.checkpoint(result, input.expectedRevision);
       return result;
     });
   }

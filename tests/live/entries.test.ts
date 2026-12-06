@@ -57,6 +57,21 @@ test("live entry read model", {skip: !live}, async (t) => {
       assert.equal(lint.ok, lint.summary.error === 0);
     });
 
+    await t.test("navigate switches screens and returns to customize", async () => {
+      const overview = await session.navigate("overview");
+      assert.equal(overview.screen, "overview");
+      const customize = await session.navigate("customize");
+      assert.equal(customize.screen, "customize");
+      assert.ok(customize.status.customizerLoaded);
+    });
+
+    await t.test("diffLiveFile compares the live filter with the fixture", async () => {
+      const diff = await session.diffLiveFile({path: FIXTURE});
+      assert.match(diff.fileRevision, /^sha256:/);
+      assert.match(diff.liveRevision, /^sha256:/);
+      assert.ok(Array.isArray(diff.changes));
+    });
+
     await t.test("theme dry-run applies and restores the current theme", async () => {
       const before = await session.status();
       const themes = await session.listThemes();

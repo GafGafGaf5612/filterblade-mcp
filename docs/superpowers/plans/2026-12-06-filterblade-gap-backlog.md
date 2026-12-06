@@ -146,4 +146,92 @@ Each task starts with a read-only live probe and ends with either a small tool o
 
 Do not run until the user explicitly approves cloud writes or golden baseline changes.
 
+---
+
+## Second Gap Pass
+
+- [x] Task 18: Presets / User-created Modules — blocked: `PresetManager` caches by ID and `PresetBrowserUI.screenAction` needs a browser instance with `requestPresetsFromServer`; no such instance is reachable from `gFilterBlade`/`window`. Needs UI automation or a new app hook.
+- [x] Task 19: Public filter import — blocked: `BackendFacade.getAllProfileSaveStates_Public` requires user/platform/is_preset and returns one user's public saves, not a global search; import design needs a stable public identifier.
+- [x] Task 20: Upload Option File — blocked by safety/file-transfer design: hidden `filterFileInput` needs CDP `DOM.setFileInputFiles`, and option-file replacement changes base data.
+- [x] Task 21: Custom sound upload/management — blocked by the same local-file transfer problem; only existing sound selection is supported.
+- [x] Task 22: Auto-Adjust for Build — no exposed `AutoAdjust`/`Build` API; UI/remote-build workflow only.
+- [x] Task 23: Full Simulate screen — out of scope: no price/economy fields in `filterData`/`lootSimulator`; `fb_simulate` covers deterministic rule matching.
+- [x] Task 24: Theme editor — no new tool: custom theme edits are `StyleChange`/`DynamicChange`, already reachable through appearance/bulk edits; a dedicated theme operation would duplicate them.
+- [x] Task 25: Create empty filter / raw custom filter upload — blocked: FilterBlade accepts save/option files, not raw `.filter` text; empty-filter creation has no persisted API.
+- [x] Task 26: Publish/share-link management — `fb_my_filters_sharing` and `fb_my_filters_set_public`; live-tested publish/unpublish on a temporary cloud entry.
+- [x] Task 27: Scheduled automatic backups — host-level design + `scripts/backup-once.ts` and `docs/scheduled-backups.md`.
+- [x] Task 28: UI navigation — `fb_navigate` for start/overview/customize/simulate/saveLoad/style/advanced/download.
+- [x] Task 29: Diff live filter against an arbitrary save file — `fb_diff_live_file`.
+
+### Task 18: Presets / User-created Modules
+
+**Files:** `src/filterblade/bridgeSource.ts`, `session.ts`, `types.ts`, `mcp/tools.ts`, tests.
+
+**Interfaces:** `fb_list_presets({scope})`, `fb_apply_preset({id, dryRun})`, `fb_remove_preset({id})`.
+
+- [ ] Discover `PresetManager.getPresets`, `PresetBrowserUI.screenAction`, `changeStorage.addPresetViaId` and the preset save-state shape.
+- [ ] Add read/list tool with official/public/my/active scopes.
+- [ ] Add apply/remove with snapshot, revision check, and rollback.
+- [ ] Live test only after OAuth is valid; clean up any applied module.
+
+### Task 19: Public filter import
+
+**Interfaces:** `fb_list_public_filters({query,limit})`, `fb_load_public_filter({saveStateName,iterationCount})`.
+
+- [ ] Discover `BackendFacade.getAllProfileSaveStates_Public` arguments and response shape.
+- [ ] List public filters with names, game type, base filter, views, tags.
+- [ ] Load a selected public filter through the existing load-state path with base-version checks.
+- [ ] Live test with a known public filter; do not publish anything.
+
+### Task 20/21: File transfer (Option File, custom sounds)
+
+- [ ] Confirm the hidden input IDs and accepted file types.
+- [ ] Add a CDP file-input helper in the browser layer, not the page bridge.
+- [ ] Add explicit path validation, size limits, snapshot/restore, and dry-run where possible.
+- [ ] If the app cannot persist the upload, record the blocker instead of shipping a UI-only tool.
+
+### Task 22: Auto-Adjust for Build
+
+- [ ] Search the live bundle and UI handlers for build/adjust APIs.
+- [ ] Implement only if a stable API exists; otherwise record the blocker.
+
+### Task 23: Full Simulate screen
+
+- [ ] Inventory history, item editor, economy/price data, and visual loot-pile APIs.
+- [ ] Extend `fb_simulate` only where it returns deterministic structured data; keep visual UI out of the bridge.
+
+### Task 24: Theme editor
+
+- [ ] Inspect `styleEditor`/`StyleChange` APIs for creating a reusable custom theme.
+- [ ] Prefer extending `fb_edit_rules`/`fb_bulk_edit_rules` over duplicating per-rule style logic.
+- [ ] Implement a theme-level operation only if it persists as a coherent unit.
+
+### Task 25: Empty filter / raw custom upload
+
+- [ ] Determine whether FilterBlade accepts a raw `.filter` file or only save/option files.
+- [ ] Implement empty-filter creation only if it produces a valid save state; otherwise document the blocker.
+
+### Task 26: Publish/share link
+
+- [ ] Inspect `ProfileSaveStateElementUI.generateSharingLink` and backend publish metadata.
+- [ ] Add read/update tools for `is_public` and the share link without changing filter content.
+- [ ] Live test with a temporary entry; restore/delete it afterwards.
+
+### Task 27: Scheduled backups
+
+- [ ] Document host-level scheduling using the existing `fb_save_state`/snapshot cleanup.
+- [ ] Add a repeatable script or automation recipe; do not add a server timer that can outlive the MCP process.
+
+### Task 28: UI navigation
+
+- [ ] Add `fb_navigate({screen})` using `screenSelector.selectDiv` with the supported screen ids.
+- [ ] Refuse blocked/unsafe transitions and report the current screen.
+- [ ] Test start/overview/customize/simulate/themes/advanced/export/My Filters.
+
+### Task 29: Diff live vs file
+
+- [ ] Add `fb_diff_live_file({path})`: read a local save file and compare it to the live state.
+- [ ] Reuse `diffSaveStates`/`textDiffOfChanges`; path must stay inside the project root.
+- [ ] Unit test path traversal and live test against a snapshot.
+
 

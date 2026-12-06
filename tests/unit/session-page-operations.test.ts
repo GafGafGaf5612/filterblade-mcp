@@ -27,7 +27,10 @@ type FakeOptions = {
   createFilter?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   myFiltersRename?: (args: unknown[]) => Promise<unknown>;
   myFiltersDuplicate?: (args: unknown[]) => Promise<unknown>;
+  myFiltersSharing?: (args: unknown[]) => Promise<unknown>;
+  myFiltersSetPublic?: (args: unknown[]) => Promise<unknown>;
   exportVariants?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  navigate?: (args: unknown[]) => Promise<unknown>;
   operationState?: () => {busy: boolean; opId: string | null};
 };
 
@@ -87,6 +90,23 @@ async function withSession(
             ? options.myFiltersRename(args)
             : {saveStateName: "saved", displayName: "renamed", iterationCount: 0};
         }
+        if (method === "myFiltersSharing") {
+          return options.myFiltersSharing
+            ? options.myFiltersSharing(args)
+            : {
+                saveStateName: "saved",
+                displayName: "Saved",
+                isPublic: false,
+                gameType: "Poe2",
+                shareLink: "https://www.filterblade.xyz/?profile=u&saveState=saved",
+                iterationCount: 0,
+              };
+        }
+        if (method === "myFiltersSetPublic") {
+          return options.myFiltersSetPublic
+            ? options.myFiltersSetPublic(args)
+            : {saveStateName: "saved", displayName: "Saved", isPublic: true, iterationCount: 1};
+        }
         if (method === "myFiltersDuplicate") {
           return options.myFiltersDuplicate
             ? options.myFiltersDuplicate(args)
@@ -129,6 +149,9 @@ async function withSession(
         }
         if (method === "exportVariants") {
           return options.exportVariants ? options.exportVariants(args, {state, revision}) : {error: {code: "SHOULD_NOT_BE_CALLED"}};
+        }
+        if (method === "navigate") {
+          return options.navigate ? options.navigate(args) : {screen: String(args[0]), previousScreen: "start"};
         }
         if (method === "listRules") {
           return options.listRules ? options.listRules(args, {state, revision}) : {rules: [], nextCursor: null};
@@ -403,6 +426,44 @@ test("diffFiles compares two save files and rejects paths outside the project", 
       () => session.diffFiles({left: "../outside.filterBladeSaveFile", right: savePath}),
       /PATH_OUTSIDE_PROJECT/,
     );
+  });
+});
+
+test("diffLiveFile compares the live state with a local save file", async () => {
+  await withSession(async (session, _state, _calls, savePath) => {
+    const same = await session.diffLiveFile({path: savePath});
+    assert.equal(same.changes.length, 0);
+    assert.equal(same.fileRevision, same.liveRevision);
+    assert.equal(same.textDiff, "no changes");
+    await assert.rejects(
+      () => session.diffLiveFile({path: "../outside.filterBladeSaveFile"}),
+      /PATH_OUTSIDE_PROJECT/,
+    );
+  });
+});
+
+test("My Filters sharing reads the link and updates public state", async () => {
+  await withSession(async (session, state) => {
+    const sharing = await session.myFiltersSharing("saved");
+    assert.equal(sharing.isPublic, false);
+    assert.match(sharing.shareLink, /saveState=saved/);
+    const published = await session.myFiltersSetPublic({
+      saveStateName: "saved",
+      isPublic: true,
+      expectedRevision: revisionOf(state),
+      expectedIterationCount: 0,
+      confirm: "PUBLISH",
+    });
+    assert.equal(published.isPublic, true);
+  });
+});
+
+test("navigate returns the active screen and status", async () => {
+  await withSession(async (session) => {
+    const result = await session.navigate("customize");
+    assert.equal(result.screen, "customize");
+    assert.equal(result.previousScreen, "start");
+    assert.equal(result.status.customizerLoaded, true);
   });
 });
 

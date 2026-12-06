@@ -42,7 +42,7 @@ The server launches a dedicated visible Chrome profile, so you log in to FilterB
 
 ## Implemented scope
 
-Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (D1-D4 and the D5 main path live verified; fixed/hidden/non-empty D5 guards contract-verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, bulk style/visibility and bulk custom-rule condition edits across a tier, type, section, query, or `entryIds` set, read-only filter linting (duplicate rules/conditions, shadowed/unreachable rules, over-long lines), theme listing/switching, base-filter listing and clean filter creation, cloud rename/duplicate, BTM additions/removals and layer reset/lock management, persisted custom-tier display order, read-only loot simulation, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Edit mutations support `dryRun`, rollback, and journaling; save/load/revert/strictness/export have no dry run. The server registers 49 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (D1-D4 and the D5 main path live verified; fixed/hidden/non-empty D5 guards contract-verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, bulk style/visibility and bulk custom-rule condition edits across a tier, type, section, query, or `entryIds` set, read-only filter linting (duplicate rules/conditions, shadowed/unreachable rules, over-long lines), theme listing/switching, base-filter listing and clean filter creation, cloud rename/duplicate, BTM additions/removals and layer reset/lock management, persisted custom-tier display order, read-only loot simulation, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Edit mutations support `dryRun`, rollback, and journaling; save/load/revert/strictness/export have no dry run. The server registers 53 tools.
 
 Not implemented / unsupported by the app: creating or deleting fixed tier levels (`t1`, `t2`, ...) and reordering fixed tier panels. Fixed tiers are base-filter comment metadata, not save-state structures; `fb_edit_tier_structure` can rename them and move items in/out. Custom tier display order is persistable through `reorderTiers`, but it does not change compiled filter order. Non-empty custom tier removal still requires moving the items first. Section metadata is read-only by app design: FilterBlade does not persist Structure-screen comment/section changes, so there is no `fb_edit_section` tool. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only for appearance/condition edits. BTM additions are limited to accepted but unassigned base types from `fb_get_btm.unassignedBaseTypes`; base types outside the BTM's accepted set are not persistable. Do not claim unsupported paths work.
 
@@ -175,12 +175,13 @@ The server does not install files into the game folder automatically.
 
 ## MCP tools
 
-The server registers 49 tools.
+The server registers 53 tools.
 
 | Tool | Purpose |
 |---|---|
 | `fb_status` | Browser, login, filter, strictness, revision, checkpoint, unsaved state, at-risk rules |
 | `fb_open` | Focus the page and re-inject the bridge; optionally open a rule |
+| `fb_navigate` | Switch the visible screen: start, overview, customize, simulate, saveLoad, style, advanced, download |
 | `fb_list_entries` | Read all entry kinds with stable ids, appearance, section, style combo, and revision-bound cursors |
 | `fb_get_entry` | Read one entry by stable `entryId`, including conditions with `lineIndex`/`identIndex`/`kind`, appearance, and raw text |
 | `fb_list_custom_rules` | Read loaded custom rules with name, active/frozen, priority, target waypoint/section, builder, tier-list group, style, and condition count |
@@ -213,6 +214,7 @@ Lifecycle `add`/`clone` derive an ID that contains the template builder name, be
 
 | `fb_diff` | Structured and text diff against the last mutation base or a snapshot |
 | `fb_diff_files` | Compare two local save files inside the project without loading them |
+| `fb_diff_live_file` | Compare the loaded filter with a local save file inside the project |
 | `fb_save_state` | Write and verify the local checkpoint |
 | `fb_load_state` | Load a local save file with revision and base-version checks; `async: true` returns an operation id |
 | `fb_list_snapshots` | List local history |
@@ -229,6 +231,8 @@ Lifecycle `add`/`clone` derive an ID that contains the template builder name, be
 | `fb_my_filters_load` | Load a cloud filter with revision and base checks; supports `async: true` |
 | `fb_my_filters_save` | Create or update a cloud entry explicitly; requires `confirm: "SAVE"`, or `"PUBLISH"` when `isPublic: true` |
 | `fb_my_filters_rename` | Rename a cloud entry without overwriting its saved content; `confirm: RENAME` |
+| `fb_my_filters_sharing` | Read a cloud entry's public flag, game type, and share link |
+| `fb_my_filters_set_public` | Publish or unpublish a cloud entry without overwriting content; `confirm: PUBLISH`/`UNPUBLISH` |
 | `fb_my_filters_duplicate` | Copy the current or a named cloud filter into a new cloud entry; `confirm: DUPLICATE` |
 | `fb_my_filters_delete` | Delete with `confirm: "DELETE"` and a local backup |
 

@@ -11,6 +11,7 @@ const expectedTools = [
   "fb_create_filter",
   "fb_diff",
   "fb_diff_files",
+  "fb_diff_live_file",
   "fb_edit_btm",
   "fb_edit_btm_layer",
   "fb_edit_custom_rule",
@@ -44,6 +45,9 @@ const expectedTools = [
   "fb_my_filters_load",
   "fb_my_filters_rename",
   "fb_my_filters_save",
+  "fb_my_filters_set_public",
+  "fb_my_filters_sharing",
+  "fb_navigate",
   "fb_open",
   "fb_recover_operation",
   "fb_resolve_entry",
@@ -581,6 +585,39 @@ test("fb_lint_filter forwards options", async () => {
   });
 });
 
+test("My Filters sharing tools forward arguments", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    await client.callTool({name: "fb_my_filters_sharing", arguments: {saveStateName: "saved"}});
+    await client.callTool({
+      name: "fb_my_filters_set_public",
+      arguments: {
+        saveStateName: "saved",
+        isPublic: true,
+        expectedRevision: "sha256:test",
+        expectedIterationCount: 0,
+        confirm: "PUBLISH",
+      },
+    });
+    assert.deepEqual(calls.find((call) => call.method === "myFiltersSharing")?.args, ["saved"]);
+    assert.deepEqual(calls.find((call) => call.method === "myFiltersSetPublic")?.args[0], {
+      saveStateName: "saved",
+      isPublic: true,
+      expectedRevision: "sha256:test",
+      expectedIterationCount: 0,
+      confirm: "PUBLISH",
+    });
+  });
+});
+
+test("fb_navigate forwards the screen", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    await client.callTool({name: "fb_navigate", arguments: {screen: "customize"}});
+    assert.deepEqual(calls.find((call) => call.method === "navigate")?.args, ["customize"]);
+  });
+});
+
 test("strictness export and file diff forward their arguments", async () => {
   const {session, calls} = fakeSession();
   await withClient(session, async (client) => {
@@ -592,6 +629,10 @@ test("strictness export and file diff forward their arguments", async () => {
       name: "fb_diff_files",
       arguments: {left: "state/a", right: "state/b"},
     });
+    await client.callTool({
+      name: "fb_diff_live_file",
+      arguments: {path: "state/a"},
+    });
     assert.deepEqual(calls.find((call) => call.method === "exportStrictness")?.args[0], {
       strictness: "Strict",
       outDir: "exports",
@@ -600,6 +641,9 @@ test("strictness export and file diff forward their arguments", async () => {
     assert.deepEqual(calls.find((call) => call.method === "diffFiles")?.args[0], {
       left: "state/a",
       right: "state/b",
+    });
+    assert.deepEqual(calls.find((call) => call.method === "diffLiveFile")?.args[0], {
+      path: "state/a",
     });
   });
 });

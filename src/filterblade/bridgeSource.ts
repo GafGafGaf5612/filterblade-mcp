@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 85;
+export const BRIDGE_VERSION = 87;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -2391,6 +2391,37 @@ export const BRIDGE_SOURCE = String.raw`
 
     getState() {
       return app().changeStorage.getAutoSave();
+    },
+
+    async navigate(screen) {
+      const f = app();
+      if (!f || !f.screenSelector) return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      const allowed = ["start", "overview", "customize", "simulate", "saveLoad", "style", "advanced", "download"];
+      const target = String(screen == null ? "" : screen);
+      if (allowed.indexOf(target) < 0) {
+        return {error: {code: "SCREEN_NOT_FOUND", details: {screen: target, allowed}}};
+      }
+      if (target === "saveLoad" && (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn())) {
+        return {error: {code: "NOT_LOGGED_IN"}};
+      }
+      if (f.screenSelector.isBlockingScreenSwapping) {
+        return {error: {code: "SCREEN_BLOCKED", details: {screen: target}}};
+      }
+      const previous = String(f.screenSelector.currentDivNumber || "");
+      if (previous === target) return {screen: target, previousScreen: previous};
+      try {
+        f.screenSelector.selectDiv(target);
+      } catch (error) {
+        return {error: {code: "SCREEN_CHANGE_FAILED", message: String(error && error.message ? error.message : error)}};
+      }
+      const started = Date.now();
+      while (Date.now() - started < 30000) {
+        if (String(f.screenSelector.currentDivNumber || "") === target) {
+          return {screen: target, previousScreen: previous};
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return {error: {code: "SCREEN_CHANGE_TIMEOUT", details: {screen: target, current: String(f.screenSelector.currentDivNumber || "")}}};
     },
 
     async simulate(input) {
@@ -5645,6 +5676,81 @@ export const BRIDGE_SOURCE = String.raw`
       return {
         saveStateName: String(target.save_state_name),
         displayName: String(target.display_name),
+        iterationCount: actualIteration
+      };
+    },
+
+    async myFiltersSharing(name) {
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return {error: {code: "NOT_LOGGED_IN"}};
+      }
+      const fresh = await this.myFiltersGet(name);
+      if (fresh.error) return fresh;
+      const state = fresh.saveState;
+      if (!state) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name}}};
+      let shareLink = "";
+      try {
+        if (typeof ProfileSaveStateElementUI !== "undefined" &&
+            typeof ProfileSaveStateElementUI.generateSharingLink === "function") {
+          shareLink = String(ProfileSaveStateElementUI.generateSharingLink(state) || "");
+        }
+      } catch (error) {
+        shareLink = "";
+      }
+      const meta = state.meta_json_string || {};
+      return {
+        saveStateName: String(state.save_state_name),
+        displayName: String(state.display_name || state.save_state_name || ""),
+        isPublic: !!state.is_public,
+        gameType: meta.gameType ? String(meta.gameType) : "",
+        shareLink,
+        iterationCount: Number(state.iteration_count) || 0
+      };
+    },
+
+    async myFiltersSetPublic(name, isPublic, expectedIterationCount, confirm) {
+      if (typeof PoeOAuthUtils === "undefined" || !PoeOAuthUtils.isLoggedIn()) {
+        return {error: {code: "NOT_LOGGED_IN"}};
+      }
+      if (confirm !== (isPublic ? "PUBLISH" : "UNPUBLISH")) {
+        return {error: {code: "CONFIRM_REQUIRED", details: {expected: isPublic ? "PUBLISH" : "UNPUBLISH"}}};
+      }
+      const fresh = await this.myFiltersGet(name);
+      if (fresh.error) return fresh;
+      const existing = fresh.saveState;
+      if (!existing) return {error: {code: "MY_FILTERS_NOT_FOUND", details: {name}}};
+      if (expectedIterationCount != null && existing.iteration_count !== expectedIterationCount) {
+        return {error: {code: "CLOUD_CONFLICT", details: {expected: expectedIterationCount, actual: existing.iteration_count}}};
+      }
+      const target = JSON.parse(JSON.stringify(existing));
+      target.is_public = isPublic ? 1 : 0;
+      target.date_modified = Date.now();
+      let uiError = null;
+      let resultState = null;
+      try {
+        resultState = await ProfileSaveStateEditingUI.updateSaveState(target, false, true);
+      } catch (error) {
+        uiError = String(error && error.message ? error.message : error);
+      }
+      let actualIteration = resultState && resultState.iteration_count != null
+        ? Number(resultState.iteration_count)
+        : Number(target.iteration_count) || 0;
+      if (uiError != null) {
+        let saved = null;
+        for (let attempt = 0; attempt < 10 && saved == null; attempt++) {
+          const listed = await this.myFiltersList();
+          saved = !listed.error && Array.isArray(listed.filters)
+            ? listed.filters.find((filter) => filter.saveStateName === name) || null
+            : null;
+          if (saved == null) await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        if (!saved) return {error: {code: "MY_FILTERS_PUBLISH_FAILED", message: uiError}};
+        actualIteration = saved.iterationCount;
+      }
+      return {
+        saveStateName: String(target.save_state_name),
+        displayName: String(target.display_name),
+        isPublic: isPublic,
         iterationCount: actualIteration
       };
     },

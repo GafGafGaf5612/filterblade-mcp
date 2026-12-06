@@ -49,13 +49,34 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
       const list = await session.myFiltersList();
       assert.ok(list.some((filter) => filter.saveStateName === created?.saveStateName));
 
+      const sharingBefore = await session.myFiltersSharing(created.saveStateName);
+      assert.equal(sharingBefore.isPublic, false);
+      assert.ok(sharingBefore.shareLink.includes(created.saveStateName));
+      const published = await session.myFiltersSetPublic({
+        saveStateName: created.saveStateName,
+        isPublic: true,
+        expectedRevision: (await session.status()).revision,
+        expectedIterationCount: updated.iterationCount,
+        confirm: "PUBLISH",
+      });
+      assert.equal(published.isPublic, true);
+      assert.equal((await session.myFiltersSharing(created.saveStateName)).isPublic, true);
+      const unpublished = await session.myFiltersSetPublic({
+        saveStateName: created.saveStateName,
+        isPublic: false,
+        expectedRevision: (await session.status()).revision,
+        expectedIterationCount: published.iterationCount,
+        confirm: "UNPUBLISH",
+      });
+      assert.equal(unpublished.isPublic, false);
+
       const renamedName = `${name} Renamed`;
       const renameRevision = (await session.status()).revision;
       const renamed = await session.myFiltersRename(
         created.saveStateName,
         renamedName,
         renameRevision,
-        updated.iterationCount,
+        unpublished.iterationCount,
       );
       assert.equal(renamed.displayName, renamedName);
 

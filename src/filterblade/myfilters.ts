@@ -57,6 +57,30 @@ export type MyFiltersRenameResult = {
   iterationCount: number;
 };
 
+export type MyFiltersSharingResult = {
+  saveStateName: string;
+  displayName: string;
+  isPublic: boolean;
+  gameType: string;
+  shareLink: string;
+  iterationCount: number;
+};
+
+export type MyFiltersSetPublicInput = {
+  saveStateName: string;
+  isPublic: boolean;
+  expectedRevision: string;
+  expectedIterationCount: number;
+  confirm: string;
+};
+
+export type MyFiltersSetPublicResult = {
+  saveStateName: string;
+  displayName: string;
+  isPublic: boolean;
+  iterationCount: number;
+};
+
 export type MyFiltersDeleteResult = {
   deleted: true;
   backupPath: string;

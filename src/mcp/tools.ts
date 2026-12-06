@@ -182,6 +182,20 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_navigate",
+    {
+      title: "Navigate FilterBlade",
+      description:
+        "Switch the visible FilterBlade screen. Supported screens: start, overview, customize, simulate, saveLoad, style, advanced, download. Reports the previous screen and current status.",
+      inputSchema: {
+        screen: z.enum(["start", "overview", "customize", "simulate", "saveLoad", "style", "advanced", "download"]),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.navigate(args.screen)),
+  );
+
+  server.registerTool(
     "fb_list_rules",
     {
       title: "List rules",
@@ -1061,6 +1075,18 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
   );
 
   server.registerTool(
+    "fb_diff_live_file",
+    {
+      title: "Diff live filter against a file",
+      description:
+        "Compare the currently loaded filter with a local .filterBladeSaveFile inside the project. Returns file/live revisions, structured changes, and a text diff.",
+      inputSchema: {path: z.string().min(1)},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.diffLiveFile({path: args.path})),
+  );
+
+  server.registerTool(
     "fb_revert",
     {
       title: "Revert to snapshot",
@@ -1210,6 +1236,45 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
         };
         return session.myFiltersSave(input, args.idempotencyKey);
       }),
+  );
+
+  server.registerTool(
+    "fb_my_filters_sharing",
+    {
+      title: "Read My Filters sharing state",
+      description:
+        "Read a cloud entry's public flag, game type, iteration count, and FilterBlade share link without changing it.",
+      inputSchema: {saveStateName: z.string().min(1)},
+      annotations: {readOnlyHint: true},
+    },
+    (args) => handle(() => session.myFiltersSharing(args.saveStateName)),
+  );
+
+  server.registerTool(
+    "fb_my_filters_set_public",
+    {
+      title: "Publish or unpublish a cloud filter",
+      description:
+        "Change only the public flag of a cloud entry without overwriting its saved content. Requires expectedRevision, expectedIterationCount, and confirm: PUBLISH or UNPUBLISH.",
+      inputSchema: {
+        saveStateName: z.string().min(1),
+        isPublic: z.boolean(),
+        expectedRevision: z.string().min(1),
+        expectedIterationCount: z.number().int().min(0),
+        confirm: z.enum(["PUBLISH", "UNPUBLISH"]),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.myFiltersSetPublic({
+          saveStateName: args.saveStateName,
+          isPublic: args.isPublic,
+          expectedRevision: args.expectedRevision,
+          expectedIterationCount: args.expectedIterationCount,
+          confirm: args.confirm,
+        }),
+      ),
   );
 
   server.registerTool(
