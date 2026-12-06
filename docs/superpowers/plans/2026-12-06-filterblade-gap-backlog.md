@@ -1,4 +1,4 @@
-# FilterBlade Gap Backlog Implementation Plan
+﻿# FilterBlade Gap Backlog Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -33,13 +33,13 @@
 
 ### Blocked by FilterBlade design (do not implement)
 
-- [x] Fixed tier create/delete — base-filter comment metadata; `TIER_FIXED_NOT_STRUCTURAL`.
-- [x] Fixed tier reorder — not in `ElementAdder`; no persisted order.
-- [x] Section metadata writes — Structure-screen edits are not persisted.
-- [x] Appearance/conditions for tier/section/filler/comment entries — read-only entry kinds.
-- [x] BTM layer create/duplicate/rename — one merged layer per BTM.
-- [x] BTM base types outside the accepted set — dropped on reload; `BASE_TYPE_NOT_IN_BTM`.
-- [x] Native undo/redo — snapshots and `fb_revert` cover the need.
+- [x] Fixed tier create/delete â€” base-filter comment metadata; `TIER_FIXED_NOT_STRUCTURAL`.
+- [x] Fixed tier reorder â€” not in `ElementAdder`; no persisted order.
+- [x] Section metadata writes â€” Structure-screen edits are not persisted.
+- [x] Appearance/conditions for tier/section/filler/comment entries â€” read-only entry kinds.
+- [x] BTM layer create/duplicate/rename â€” one merged layer per BTM.
+- [x] BTM base types outside the accepted set â€” dropped on reload; `BASE_TYPE_NOT_IN_BTM`.
+- [x] Native undo/redo â€” snapshots and `fb_revert` cover the need.
 
 ### Feasible tasks
 
@@ -47,10 +47,10 @@
 - [x] Task 2: single-strictness export.
 - [x] Task 3: non-empty tier removal with move mode.
 - [x] Task 4: diff two save files.
-- [x] Task 5: tier-list lifecycle discovery — blocked: `TierListData` exposes only `addEntryToTierList`/`removeFromTierList`; no create/delete/duplicate API or save change type.
-- [x] Task 6: text import discovery — blocked: FilterBlade accepts `.filterBladeSaveFile` and option files, not raw `.filter` text.
-- [x] Task 7: filter version migration discovery — blocked/operational: requires a new option/filter baseline (`golden:update`) and is not a bridge mutation.
-- [ ] Task 8: modules/presets discovery.
+- [x] Task 5: tier-list lifecycle discovery - blocked: `TierListData` exposes only `addEntryToTierList`/`removeFromTierList`; no create/delete/duplicate API or save change type.
+- [x] Task 6: text import discovery - blocked: FilterBlade accepts `.filterBladeSaveFile` and option files, not raw `.filter` text.
+- [x] Task 7: filter version migration discovery - blocked/operational: requires a new option/filter baseline (`golden:update`) and is not a bridge mutation.
+- [ ] Task 8: modules/presets discovery — PresetManager and PresetBrowserUI exist; listing/applying needs a separate design (async preset fetch, user group ordering, no live modules loaded).
 - [ ] Task 9: theme editor discovery.
 - [ ] Task 10: Auto-Adjust for Build discovery.
 - [ ] Task 11: Upload Option File discovery.
@@ -145,3 +145,5 @@ Each task starts with a read-only live probe and ends with either a small tool o
 ### Tasks 16-17: Permission-gated
 
 Do not run until the user explicitly approves cloud writes or golden baseline changes.
+
+
