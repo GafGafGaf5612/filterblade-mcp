@@ -148,6 +148,8 @@ const lintIssueSchema = z.object({
     "SHADOWED_RULE",
     "DUPLICATE_RULE",
     "DUPLICATE_CONDITION",
+    "DUPLICATE_ACTION",
+    "DUPLICATE_BASE_TYPE",
     "CONDITION_LIMIT",
     "CONDITION_LINE_LIMIT",
     "LINE_TOO_LONG",

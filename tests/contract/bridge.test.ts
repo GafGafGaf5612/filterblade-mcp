@@ -56,6 +56,45 @@ test("bridge contract", {skip: !enabled}, async (t) => {
       assert.equal(typeof lint.summary.info, "number");
     });
 
+    await t.test("lintFilter reports duplicate actions and duplicate BaseType values", async () => {
+      await cdp.evaluate(`(() => {
+        const entry = {
+          entryId: "?SyntheticLint",
+          active: true,
+          frozen: false,
+          getFrozen: () => false,
+          getDisplayName: () => "Synthetic Lint Rule",
+          isActive_ForUser: () => true,
+          getAppearanceIdents: () => ["SetTextColor"],
+          getIdentList: () => ["BaseType", "SetTextColor", "SetTextColor"],
+          get_Opera: () => "==",
+          getDynamicValue: (ident) => ident === "BaseType" ? ["Ring", "Ring"] : (ident === "ShowHide" ? "Show" : null),
+          compileFullText: () => "Show # synthetic\\n\\tBaseType == \\"Ring\\" \\"Ring\\"\\n\\tSetTextColor 1 2 3\\n\\tSetTextColor 1 2 3"
+        };
+        window.__fbLintSynthetic = entry;
+        gFilterBlade.filterData.filterEntries.push(entry);
+        return true;
+      })()`);
+      try {
+        const lint = await bridge.call<any>("lintFilter", [{}]);
+        assert.ok(lint.issues.some((issue: any) =>
+          String(issue.entryId) === "?SyntheticLint" && issue.code === "DUPLICATE_BASE_TYPE",
+        ));
+        assert.ok(lint.issues.some((issue: any) =>
+          String(issue.entryId) === "?SyntheticLint" && issue.code === "DUPLICATE_ACTION",
+        ));
+      } finally {
+        await cdp.evaluate(`(() => {
+          const entry = window.__fbLintSynthetic;
+          const list = gFilterBlade.filterData.filterEntries;
+          const index = list.indexOf(entry);
+          if (index >= 0) list.splice(index, 1);
+          delete window.__fbLintSynthetic;
+          return true;
+        })()`);
+      }
+    });
+
     await t.test("self-check passes on the fake app", async () => {
       const result = await bridge.selfCheck();
       assert.equal(result.ok, true);

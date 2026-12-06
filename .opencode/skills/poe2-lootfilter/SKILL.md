@@ -64,7 +64,7 @@ A dry run restores the live filter content. FilterBlade may still refresh the ou
 
 ## Filter lint
 
-- `fb_lint_filter` is read-only and analyzes only active, non-frozen rules (the ones actually emitted). It reports `DUPLICATE_RULE`, `DUPLICATE_CONDITION`, `SHADOWED_RULE` (same conditions as an earlier rule with a different action), `UNREACHABLE_RULE` (after a catch-all with no conditions), `CONDITION_LIMIT`/`CONDITION_LINE_LIMIT` (optional `maxConditions`/`maxConditionLines`), and `LINE_TOO_LONG` (optional `maxLineLength`; default 4096), plus `NO_RULES` when nothing is loaded.
+- `fb_lint_filter` is read-only and analyzes only active, non-frozen rules (the ones actually emitted). It reports `DUPLICATE_RULE`, `DUPLICATE_CONDITION`, `DUPLICATE_ACTION`, `DUPLICATE_BASE_TYPE`, `SHADOWED_RULE` (same conditions as an earlier rule with a different action), `UNREACHABLE_RULE` (after a catch-all with no conditions), `CONDITION_LIMIT`/`CONDITION_LINE_LIMIT` (optional `maxConditions`/`maxConditionLines`), and `LINE_TOO_LONG` (optional `maxLineLength`; default 4096), plus `NO_RULES` when nothing is loaded.
 - `ok` is true only when there are no `error` issues; `summary` counts `error`/`warning`/`info`. `truncated` is true when `maxIssues` cut the list. Treat `SHADOWED_RULE`/`UNREACHABLE_RULE` as real filter bugs and report them before editing.
 
 ## Loot simulation

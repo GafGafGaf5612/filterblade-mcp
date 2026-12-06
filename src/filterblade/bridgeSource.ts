@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 77;
+export const BRIDGE_VERSION = 78;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -5303,6 +5303,43 @@ export const BRIDGE_SOURCE = String.raw`
             message: "Rule has " + conditionLines + " condition lines (limit " + maxConditionLines + ").",
             property: "conditionLines"
           });
+        }
+        for (const condition of rule.conditions) {
+          if (condition.ident !== "BaseType" || !Array.isArray(condition.value)) continue;
+          const seenValues = new Set();
+          const duplicate = condition.value.map((value) => String(value).toLowerCase()).find((value) => {
+            if (seenValues.has(value)) return true;
+            seenValues.add(value);
+            return false;
+          });
+          if (duplicate != null) {
+            add({
+              ...base,
+              severity: "warning",
+              code: "DUPLICATE_BASE_TYPE",
+              message: "BaseType lists " + duplicate + " more than once.",
+              property: "BaseType"
+            });
+          }
+        }
+        const conditionIdents = new Set(rule.conditions.map((condition) => condition.ident));
+        const seenActionLines = new Set();
+        for (const line of rule.raw.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (trimmed === "" || trimmed.startsWith("#")) continue;
+          const token = trimmed.split(/\s+/)[0];
+          if (token === "Show" || token === "Hide" || token === "Continue" || conditionIdents.has(token)) continue;
+          if (seenActionLines.has(trimmed)) {
+            add({
+              ...base,
+              severity: "warning",
+              code: "DUPLICATE_ACTION",
+              message: "Action line is repeated: " + trimmed,
+              property: token
+            });
+          } else {
+            seenActionLines.add(trimmed);
+          }
         }
         if (rule.conditions.length === 0 && (rule.showHide === "Show" || rule.showHide === "Hide")) {
           if (catchAll == null) catchAll = rule;

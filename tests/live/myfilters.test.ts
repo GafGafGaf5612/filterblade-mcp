@@ -14,6 +14,7 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
   const target = await selectFilterBladeTarget(endpoint);
   const cdp = await CdpConnection.connect(target.webSocketDebuggerUrl);
   let created: {saveStateName: string; iterationCount: number} | null = null;
+  let duplicateId: string | null = null;
   try {
     await waitForAppPage(cdp, "https://www.filterblade.xyz");
     const bridge = new Bridge(cdp);
@@ -47,7 +48,43 @@ test("live My Filters create, update, load, and delete", {skip: !live}, async ()
 
       const list = await session.myFiltersList();
       assert.ok(list.some((filter) => filter.saveStateName === created?.saveStateName));
+
+      const renamedName = `${name} Renamed`;
+      const renamed = await session.myFiltersRename(
+        created.saveStateName,
+        renamedName,
+        status.revision,
+        updated.iterationCount,
+      );
+      assert.equal(renamed.displayName, renamedName);
+
+      const duplicate = await session.myFiltersDuplicate({
+        name: `${name} Copy`,
+        sourceSaveStateName: created.saveStateName,
+        expectedRevision: status.revision,
+        confirm: "DUPLICATE",
+      });
+      duplicateId = duplicate.saveStateName;
+      assert.notEqual(duplicate.saveStateName, created.saveStateName);
+      const afterCopy = await session.myFiltersList();
+      assert.ok(afterCopy.some((filter) => filter.saveStateName === duplicate.saveStateName));
+      assert.ok(afterCopy.some((filter) =>
+        filter.saveStateName === created?.saveStateName && filter.displayName === renamedName,
+      ));
     } finally {
+      if (duplicateId) {
+        const current = await session.status();
+        const duplicateState = (await session.myFiltersList()).find((filter) => filter.saveStateName === duplicateId);
+        if (duplicateState) {
+          await session.myFiltersDelete(
+            duplicateId,
+            current.revision,
+            duplicateState.iterationCount,
+            "DELETE",
+          );
+        }
+        duplicateId = null;
+      }
       if (created) {
         const current = await session.status();
         const deleted = await session.myFiltersDelete(

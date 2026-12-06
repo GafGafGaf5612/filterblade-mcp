@@ -206,7 +206,7 @@ The server registers 49 tools.
 | `fb_edit_custom_rule` | Edit loaded custom rules by `entryId`: add from a template, clone, remove, rename, set target waypoint, set priority, or set/remove a condition (scalar and list idents, duplicate `identIndex`); lifecycle IDs are deterministic and builder-scoped; lifecycle `dryRun` validates without mutating |
 | `fb_bulk_edit_rules` | Apply one style/visibility change to every rule matching a tier, type, query, custom-rule section, or explicit `entryIds`; `detachStyleCombos` clears active combos; `dryRun`; default limit 100, cap 500 |
 | `fb_bulk_edit_custom_rules` | Apply one set/remove condition operation to every matching loaded custom rule in a section/query/entryIds set; `dryRun`; default limit 100, cap 500 |
-| `fb_lint_filter` | Read-only lint: duplicate rules/conditions, shadowed/unreachable rules, condition count/line limits, and over-long lines |
+| `fb_lint_filter` | Read-only lint: duplicate rules/conditions/actions/BaseType values, shadowed/unreachable rules, condition count/line limits, and over-long lines |
 | `fb_simulate` | Read-only virtual drops with winning rule, visibility, and style; optional seed, area level, sections, and item limit |
 
 Lifecycle `add`/`clone` derive an ID that contains the template builder name, because FilterBlade's element-adder UI resolves custom rules by that prefix. An explicit `newEntryId` that omits the builder name fails with `CUSTOM_RULE_ID_INVALID`. Lifecycle `dryRun` checks template/target/priority/duplicate preconditions without changing the loaded filter; a real failure path still restores the pre-edit snapshot.

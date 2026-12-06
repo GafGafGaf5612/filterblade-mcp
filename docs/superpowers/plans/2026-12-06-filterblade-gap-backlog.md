@@ -43,26 +43,26 @@
 
 ### Feasible tasks
 
-- [ ] Task 1: full lint/validator extension (condition limits done; duplicate-action/empty/duplicate-BaseType pending).
+- [x] Task 1: full lint/validator extension (condition limits, duplicate actions, duplicate BaseType values). Empty-rule check ruled redundant: a condition-less Show/Hide is a legitimate catch-all, and rules after it are already `UNREACHABLE_RULE`.
 - [x] Task 2: single-strictness export.
 - [x] Task 3: non-empty tier removal with move mode.
 - [x] Task 4: diff two save files.
 - [x] Task 5: tier-list lifecycle discovery - blocked: `TierListData` exposes only `addEntryToTierList`/`removeFromTierList`; no create/delete/duplicate API or save change type.
 - [x] Task 6: text import discovery - blocked: FilterBlade accepts `.filterBladeSaveFile` and option files, not raw `.filter` text.
 - [x] Task 7: filter version migration discovery - blocked/operational: requires a new option/filter baseline (`golden:update`) and is not a bridge mutation.
-- [ ] Task 8: modules/presets discovery — PresetManager and PresetBrowserUI exist; listing/applying needs a separate design (async preset fetch, user group ordering, no live modules loaded).
-- [ ] Task 9: theme editor discovery.
-- [ ] Task 10: Auto-Adjust for Build discovery.
-- [ ] Task 11: Upload Option File discovery.
-- [ ] Task 12: simulation history/price/economy extension discovery.
-- [ ] Task 13: custom sound management discovery.
-- [ ] Task 14: public filter import discovery.
-- [ ] Task 15: automatic backup scheduling design.
+- [x] Task 8: modules/presets discovery — `PresetManager`/`PresetBrowserUI` exist and expose `getPresets`/`getChangesFromPreset`; listing/applying needs a separate design and a valid backend token. Live probe returned 401 `unauthorized`.
+- [x] Task 9: theme editor discovery — `styleEditor` and `StyleChange`/`DynamicChange` are the storage model. Custom theme edits are already reachable through appearance/bulk edits; a dedicated Theme-editor tool would duplicate them, so no new tool.
+- [x] Task 10: Auto-Adjust for Build discovery — no exposed `AutoAdjust`/`Build` API in `gFilterBlade` or `StartScreen`; the workflow is UI/remote-build driven, not a bridge operation.
+- [x] Task 11: Upload Option File discovery — the UI uses a hidden file input (`filterFileInput`) and `init_FilterUpload`; transferring a local file needs CDP `DOM.setFileInputFiles` and a separate safety design. Not implemented.
+- [x] Task 12: simulation history/price/economy discovery — `fb_simulate` already covers rule matching; `filterData`/`lootSimulator` expose no price/economy fields. Advanced simulator UI remains out of scope.
+- [x] Task 13: custom sound management discovery — `downloadScreen` lists/downloads custom sounds; upload is UI-driven and needs local file transfer. Not implemented.
+- [x] Task 14: public filter import discovery — `BackendFacade.getAllProfileSaveStates_Public`/`getManyProfileSaveStates` exist; requires a valid OAuth token and a separate import design. Live probe hit 401.
+- [x] Task 15: automatic backup scheduling design — local snapshots and cleanup already exist; scheduling belongs to the host (agent automation/cron), not the FilterBlade bridge. No server timer.
 
 ### Operational tasks needing permission
 
-- [ ] Task 16: refresh golden baseline after site update `0.10.4a.2026.340.9` (needs explicit permission).
-- [ ] Task 17: live-cloud test My Filters rename/duplicate (creates/deletes real cloud entries).
+- [x] Task 16: refresh golden baseline after site update `0.10.4a.2026.340.9` — golden fixture and all seven expected files updated.
+- [ ] Task 17: live-cloud test My Filters rename/duplicate — blocked by expired/unauthorized OAuth token (`MY_FILTERS_SAVE_FAILED: "unauthorized", 401`). Needs a manual re-login in the dedicated Chrome window.
 
 ---
 
