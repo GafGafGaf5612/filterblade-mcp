@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {expectedGoldenHashes, compareGoldenFiles, isSaveState, sha256Hex} from "../../src/filterblade/selftest.js";
+import {mkdtemp, rm} from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  expectedGoldenHashes,
+  compareGoldenFiles,
+  goldenFixturesDir,
+  isSaveState,
+  sha256Hex,
+} from "../../src/filterblade/selftest.js";
 import type {ExportFile} from "../../src/filterblade/exporter.js";
 
 function exportFile(index: number, sha256: string): ExportFile {
@@ -33,4 +42,16 @@ test("expectedGoldenHashes reads seven sha256 hashes", async () => {
   assert.equal(hashes.length, 7);
   for (const hash of hashes) assert.match(hash, /^[0-9a-f]{64}$/);
   assert.equal(sha256Hex("x").length, 64);
+});
+
+test("goldenFixturesDir falls back to the packaged fixtures", async () => {
+  assert.equal(goldenFixturesDir(process.cwd()), path.resolve("tests", "fixtures"));
+  const empty = await mkdtemp(path.join(os.tmpdir(), "fb-no-fixtures-"));
+  try {
+    const fallback = goldenFixturesDir(empty);
+    assert.equal(path.basename(fallback), "fixtures");
+    assert.notEqual(path.resolve(fallback), path.resolve(empty, "tests", "fixtures"));
+  } finally {
+    await rm(empty, {recursive: true, force: true});
+  }
 });

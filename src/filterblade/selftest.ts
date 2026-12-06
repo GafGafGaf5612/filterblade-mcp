@@ -1,10 +1,20 @@
+import {existsSync} from "node:fs";
 import {readFile} from "node:fs/promises";
 import path from "node:path";
 import {createHash} from "node:crypto";
+import {fileURLToPath} from "node:url";
 import type {ExportFile} from "./exporter.js";
 
 export const GOLDEN_SAVE_STATE = path.join("tests", "fixtures", "start.filterBladeSaveFile");
 export const GOLDEN_BASE_NAME = "asdasdascxzc";
+
+const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+export function goldenFixturesDir(projectRoot: string): string {
+  const local = path.join(projectRoot, "tests", "fixtures");
+  if (existsSync(path.join(local, path.basename(GOLDEN_SAVE_STATE)))) return local;
+  return path.join(PACKAGE_ROOT, "tests", "fixtures");
+}
 
 export const GOLDEN_FILE_NAMES = [
   "asdasdascxzc_0_Soft.filter",
@@ -41,7 +51,7 @@ export function isSaveState(value: unknown): value is Record<string, unknown> {
 }
 
 export async function expectedGoldenHashes(projectRoot: string): Promise<string[]> {
-  const dir = path.join(projectRoot, "tests", "fixtures", "expected");
+  const dir = path.join(goldenFixturesDir(projectRoot), "expected");
   return Promise.all(
     GOLDEN_FILE_NAMES.map(async (name) => sha256Hex(await readFile(path.join(dir, name)))),
   );

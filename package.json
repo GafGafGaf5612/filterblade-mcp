@@ -1,13 +1,28 @@
 {
   "name": "filterblade-mcp",
   "version": "0.1.0",
-  "private": true,
+  "description": "Local MCP server for agent-assisted Path of Exile 2 loot-filter editing through a live FilterBlade session.",
   "type": "module",
+  "bin": {
+    "filterblade-mcp": "dist/mcp/server.js"
+  },
+  "main": "dist/mcp/server.js",
+  "exports": {
+    ".": "./dist/mcp/server.js"
+  },
+  "files": [
+    "dist",
+    "tests/fixtures",
+    "skill",
+    "docs/troubleshooting.md",
+    "README.md"
+  ],
   "engines": {
     "node": ">=22.14"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build",
     "test": "node --import tsx --test tests/unit/*.test.ts",
     "test:unit": "node --import tsx --test tests/unit/*.test.ts",
     "test:contract": "node --import tsx --test --test-concurrency=1 tests/contract/*.test.ts",
@@ -16,10 +31,17 @@
     "start": "node dist/mcp/server.js",
     "dev": "tsx src/mcp/server.ts"
   },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "filterblade",
+    "path-of-exile",
+    "loot-filter"
+  ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "ws": "^8.18.0",
-    "zod": "^3.24.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

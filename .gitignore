@@ -5,6 +5,7 @@ dist/
 /.data/
 .env
 *.log
+*.tgz
 /spike-out/
 .superpowers/
 /*.filter

@@ -16,27 +16,23 @@ Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only 
 
 Not implemented / not production-ready: creating/deleting fixed tier levels (`t1`, `t2`, ...), reordering tier entries, and non-empty tier removal in one call. `fb_edit_tier_structure` adds a new custom tier entry/panel, renames fixed or custom tier entries, and removes only empty custom tier entries; move the items with `fb_edit_tier_list` before removing a non-empty tier. Section metadata is read-only by app design: FilterBlade does not persist Structure-screen comment/section changes, so there is no `fb_edit_section` tool. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only for appearance/condition edits. Do not claim those paths work.
 
-## Verified live (updated 2026-12-05)
+## Verified live (updated 2026-12-06)
 
-- FilterBlade app `1.1.7051`; the golden fixture uses filter `0.10.4a.2026.333.13`, option file version not exposed (`unknown`).
-- Chrome `158.0.8127.88` on the dedicated profile.
-- Golden export: all seven strictness files matched the SHA-256 reference byte-for-byte.
-- Edit round-trip: a `Uniques Tier 1` text-color edit survived save, load, and export.
-- B2 appearance round-trip: positional sound, effect, minimap, and `DisableDropSound` were applied and cleared with `null`; a style combo was set and cleared non-dry, then restored on `Uniques Tier 1`; the live `scibob baza` content was restored to fixpoint `sha256:c3063374...bcc5` with no open operations.
-- C1 tier read model: 82 tier lists; `1000016` is the Uniques list and contains `Uniques Tier 1` (`entryId` 355, display name `S - 1+ divine`). The BTM read model exposes `MasterBtmGear` (301 changes, 5 effective tiers) and `MasterBtmJewellery` (14 changes, 4 tiers).
-- C2a BTM write round-trip: `fb_edit_btm` dry-ran and applied `Akoyan Spear` from tier 1 to tier 3, verified the layer and assignment postconditions, then returned it to tier 1; the live content was restored to `sha256:c3063374...bcc5` and no operation was left open. Layer-only base types such as `Pyrophyte Staff` are rejected as `BASE_TYPE_NOT_APPLICABLE` rather than moved into BTM entries.
-- C2b tier-list write round-trip: `fb_edit_tier_list` dry-ran and moved `Ring` from `Uniques Tier 1` to `Uniques Tier 2`, verified the target entry and preserved lock state, then moved it back; the live content was restored to the same fixpoint and no operation was left open.
-- D5 tier-entry round-trip: `fb_edit_tier_structure` dry-ran and added an empty custom tier entry, renamed it, dry-ran and removed it, and verified the canonical save content matched the pre-test content with no open operation. Immediate UI panel lists can stay stale until reload; the save content is authoritative. Fixed and hidden tier removal guards and non-empty `TIER_NOT_EMPTY` are covered by the contract suite.
-- `fb_self_test`: passed and recorded fingerprint `sha256:752dfeb2299fab73f2453f218afd4ee43b3ee9f19f86be326c365e562b5c2ec9`.
-- My Filters live read/load passed with the logged-in profile; create/update/delete remain covered by the fake-app contract suite.
+- FilterBlade app `1.1.7051`; live filter data `0.10.4a.2026.340.5`; option file version not exposed (`unknown`).
+- Chrome `158.0.8127.89` on the dedicated profile.
+- Golden export: all seven strictness files matched the regenerated SHA-256 references byte-for-byte.
+- `fb_self_test` passed with `goldenCompared: true`, `restored: true`, and fingerprint `sha256:f548e177d1e1ee2df622c62069a14adaaf582201aae5cfd476a9b402e4814b92`.
+- `npm run test:live`: 18 passed, 2 skipped (My Filters is opt-in; the current data has no BTM layer with writable changes), and the wrapper restored the pre-test filter.
+- `myFiltersGet` against a real cloud entry left the editor content, filter name, and revision unchanged.
+- Appearance, custom-rule, tier-list, tier-entry, BTM read-model, and journal round-trips passed on the live tab.
 
 Known limitations:
 
-- `fb_self_test` reads `tests/fixtures/` from `FILTERBLADE_PROJECT_ROOT`; the repository must be present.
+- `fb_self_test` reads `tests/fixtures/` from `FILTERBLADE_PROJECT_ROOT` when present and otherwise falls back to the fixtures shipped with the package. `golden:update` is a developer-only script.
 - Stage A self-test runs in the current live tab; it snapshots differing content before restore and verifies the restored content, but a dedicated temporary profile is future hardening.
 - If Chrome is closed or restarted, the server reconnects on the next bridge call and reopens a FilterBlade tab if it is missing. The call that saw the disconnect fails; check `fb_status` and the journal before retrying. If reconnection fails, restart the MCP server.
 - The structural locator fallback is not wired into the bridge; `selfCheck` verifies the exact internal names and method order instead.
-- Live tests leave the golden fixture loaded in the tab. Load your own filter afterwards.
+- `npm run test:live` restores your filter; individual live files run directly with `node --test` do not.
 - `visibility: "Disable"` is accepted by the schema but is not validated live; prefer Show/Hide.
 - To change an individual appearance property on a rule that uses a style combo, include `styleCombo: null` in the same edit to detach it first.
 - My Filters is explicit cloud storage; it never syncs automatically and needs a manual login.
@@ -53,6 +49,34 @@ Known limitations:
 - An MCP client. The included `opencode.json` registers the server in OpenCode.
 
 ## Setup
+
+### From npm (after publishing)
+
+```powershell
+npx -y filterblade-mcp
+```
+
+Register it in an MCP client with `npx` instead of a local path:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "filterblade": {
+        "type": "local",
+        "command": ["npx", "-y", "filterblade-mcp"],
+        "cwd": ".",
+        "protocol": "legacy",
+        "timeout": {"startup": 155000}
+      }
+    }
+  }
+}
+```
+
+The package ships `dist/`, the golden fixtures needed by `fb_self_test`, and the agent skill.
+
+### From this checkout
 
 ```powershell
 npm.cmd install

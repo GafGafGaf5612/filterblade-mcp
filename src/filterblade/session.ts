@@ -1,4 +1,4 @@
-import {rm, stat} from "node:fs/promises";
+import {copyFile, mkdir, rm, stat} from "node:fs/promises";
 import path from "node:path";
 import {z} from "zod";
 import {assertInsideProject} from "../core/paths.js";
@@ -12,6 +12,7 @@ import {
   expectedGoldenHashes,
   GOLDEN_BASE_NAME,
   GOLDEN_SAVE_STATE,
+  goldenFixturesDir,
   isSaveState,
   type SelfTestResult,
 } from "./selftest.js";
@@ -1746,6 +1747,7 @@ export class FilterBladeSession {
     let fingerprintValue = "";
     let result: SelfTestResult | null = null;
     let preSelfTestSnapshotId: string | null = null;
+    let goldenRelativePath = GOLDEN_SAVE_STATE;
     const warnings: string[] = [];
 
     try {
@@ -1786,13 +1788,15 @@ export class FilterBladeSession {
         }
 
         expectedHashes = await expectedGoldenHashes(this.store.root);
+        const fixturesDir = goldenFixturesDir(this.store.root);
+        goldenRelativePath = await this.ensureGoldenFixture(fixturesDir);
         const siteStatus = await this.status();
         goldenCompared = true;
         outDir = path.join(this.store.root, ".data", `self-test-${process.pid}-${Date.now()}`);
         // The fixture pins the exact save state under test; the user may have
         // a different filter (and version) loaded when they run the self-test.
         const loaded = await this.loadStateInternal(
-          GOLDEN_SAVE_STATE,
+          goldenRelativePath,
           siteStatus.revision,
           {allowBaseMismatch: true},
           true,
@@ -1933,9 +1937,9 @@ export class FilterBladeSession {
           const currentRevision = isSaveState(current)
             ? revisionOf(current)
             : (await this.status()).revision;
-          await this.loadStateInternal(GOLDEN_SAVE_STATE, currentRevision, {}, true);
+          await this.loadStateInternal(goldenRelativePath, currentRevision, {}, true);
           const clean = await this.getState();
-          const fixture = await readSaveStateFile(path.join(this.store.root, GOLDEN_SAVE_STATE));
+          const fixture = await readSaveStateFile(path.join(goldenFixturesDir(this.store.root), path.basename(GOLDEN_SAVE_STATE)));
           restored = isSaveState(clean) && contentRevision(clean) === contentRevision(fixture.outer);
           if (restored) {
             warnings.push("pre-test state was empty; left a clean golden state loaded");
@@ -1983,6 +1987,21 @@ export class FilterBladeSession {
     }
 
     return result;
+  }
+
+  private async ensureGoldenFixture(fixturesDir: string): Promise<string> {
+    const name = path.basename(GOLDEN_SAVE_STATE);
+    const source = path.join(fixturesDir, name);
+    const relative = path.relative(this.store.root, source);
+    if (relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+      return relative;
+    }
+    // A globally installed package keeps its fixtures outside the user project;
+    // copy the state into state/ so loadState's project path guard still holds.
+    const target = path.join(this.store.root, "state", "fixtures", name);
+    await mkdir(path.dirname(target), {recursive: true});
+    await copyFile(source, target);
+    return path.relative(this.store.root, target);
   }
 
   private async snapshotHuman(tool: string, expected: string): Promise<void> {
