@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 60;
+export const BRIDGE_VERSION = 61;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -4372,9 +4372,6 @@ export const BRIDGE_SOURCE = String.raw`
       }
       if (f && f.changeStorage && typeof f.changeStorage.setCurrentlyActiveSaveState !== "function") {
         missing.push("gFilterBlade.changeStorage.setCurrentlyActiveSaveState");
-      }
-      if (f && f.changeStorage && !("isCurrentlyLoadingSaveState" in f.changeStorage)) {
-        missing.push("gFilterBlade.changeStorage.isCurrentlyLoadingSaveState");
       }
       if (f && (!f.commandManager || !f.commandManager.entryBuilderDictionary)) {
         missing.push("gFilterBlade.commandManager.entryBuilderDictionary");

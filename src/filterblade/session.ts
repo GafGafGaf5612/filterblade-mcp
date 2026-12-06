@@ -1834,6 +1834,7 @@ export class FilterBladeSession {
                 {
                   id: "Uniques Tier 1",
                   style: {
+                    styleCombo: null,
                     textColor: "rgb(255, 215, 0)",
                     borderColor: "rgb(0, 255, 0)",
                     backgroundColor: "rgb(0, 0, 0)",
