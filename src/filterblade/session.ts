@@ -41,11 +41,15 @@ import type {
   BtmEditInput,
   BtmEditResult,
   BtmListResult,
+  BulkEditCustomRulesInput,
+  BulkEditRulesInput,
+  BulkRuleTarget,
   ChangeDiff,
   CustomRuleChange,
   CustomRuleDetails,
   CustomRuleEditInput,
   CustomRuleEditResult,
+  CustomRuleOp,
   CustomRulesResult,
   EditResult,
   EditRulesInput,
@@ -54,6 +58,7 @@ import type {
   ListEntriesFilter,
   ListEntriesResult,
   ListRulesFilter,
+  LintResult,
   ResolveEntryResult,
   RuleDetails,
   RuleSummary,
@@ -119,6 +124,40 @@ const bridgeStatusSchema = z.object({
 });
 
 const revisionSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+
+const lintIssueSchema = z.object({
+  severity: z.enum(["error", "warning", "info"]),
+  code: z.enum([
+    "NO_RULES",
+    "UNREACHABLE_RULE",
+    "SHADOWED_RULE",
+    "DUPLICATE_RULE",
+    "DUPLICATE_CONDITION",
+    "LINE_TOO_LONG",
+  ]),
+  message: z.string(),
+  entryId: z.union([z.string(), z.number()]),
+  ruleName: z.string(),
+  order: z.number().int(),
+  ruleId: z.string().optional(),
+  property: z.string().optional(),
+  line: z.number().int().nonnegative().optional(),
+  length: z.number().int().nonnegative().optional(),
+  firstEntryId: z.union([z.string(), z.number()]).optional(),
+});
+
+const lintResultSchema = z.object({
+  revision: revisionSchema,
+  ok: z.boolean(),
+  ruleCount: z.number().int().nonnegative(),
+  issues: z.array(lintIssueSchema),
+  summary: z.object({
+    error: z.number().int().nonnegative(),
+    warning: z.number().int().nonnegative(),
+    info: z.number().int().nonnegative(),
+  }),
+  truncated: z.boolean(),
+});
 
 const customRuleConditionKindSchema = z.enum(["condition", "action", "style", "metadata", "unknown"]);
 
@@ -895,6 +934,164 @@ export class FilterBladeSession {
 
   async editRules(input: EditRulesInput): Promise<EditResult> {
     return this.editRulesInternal(input, false);
+  }
+
+  private bulkLimit(target: BulkRuleTarget): number {
+    const value = target.limit ?? 100;
+    if (!Number.isInteger(value) || value < 1) throw new Error("BULK_LIMIT_INVALID");
+    if (value > 500) throw new Error("BULK_LIMIT_TOO_LARGE: max 500");
+    return value;
+  }
+
+  private assertBulkTarget(target: BulkRuleTarget): void {
+    const hasEntryIds = Array.isArray(target.entryIds) && target.entryIds.length > 0;
+    const selectors = [target.tier, target.type, target.query, target.section].filter(
+      (value) => value != null && String(value).length > 0,
+    );
+    if (hasEntryIds && selectors.length > 0) {
+      throw new Error("CONFLICTING_BULK_SELECTOR: entryIds cannot be combined with tier/type/query/section");
+    }
+    if (!hasEntryIds && selectors.length === 0) {
+      throw new Error("BULK_TARGET_REQUIRED: provide tier, type, query, section, or entryIds");
+    }
+    if (target.section != null && (target.tier != null || target.type != null)) {
+      throw new Error("CONFLICTING_BULK_SELECTOR: section targets custom rules and cannot be combined with tier/type");
+    }
+  }
+
+  private async resolveBulkCustomTargets(
+    target: BulkRuleTarget,
+  ): Promise<Array<{entryId: string | number; name: string}>> {
+    const listed = await this.listCustomRules();
+    const wanted = target.entryIds?.length
+      ? new Set(target.entryIds.map((id) => String(id)))
+      : null;
+    let rules = listed.rules.filter((rule) => !rule.frozen);
+    if (wanted) rules = rules.filter((rule) => wanted.has(String(rule.entryId)));
+    if (target.section != null) {
+      const section = target.section;
+      rules = rules.filter(
+        (rule) => rule.targetSection === section || rule.targetWaypoint === section,
+      );
+    }
+    if (target.query != null) {
+      const query = target.query.toLowerCase();
+      rules = rules.filter((rule) =>
+        `${rule.name} ${rule.entryId}`.toLowerCase().includes(query),
+      );
+    }
+    if (!target.includeInactive) rules = rules.filter((rule) => rule.active);
+    return rules.map((rule) => ({entryId: rule.entryId, name: rule.name}));
+  }
+
+  private async resolveBulkTargets(
+    target: BulkRuleTarget,
+    limit: number,
+  ): Promise<Array<{entryId: string | number; name: string}>> {
+    if (target.section != null) {
+      return (await this.resolveBulkCustomTargets(target)).slice(0, limit + 1);
+    }
+    if (target.entryIds?.length) {
+      const out: Array<{entryId: string | number; name: string}> = [];
+      for (const entryId of target.entryIds) {
+        const entry = await this.getEntry(entryId);
+        if (entry.kind !== "catalog" && entry.kind !== "custom") {
+          throw new Error(`BULK_TARGET_NOT_EDITABLE: ${entryId} is ${entry.kind}`);
+        }
+        out.push({entryId: entry.entryId, name: entry.name});
+        if (out.length > limit) return out;
+      }
+      return out;
+    }
+    const out: Array<{entryId: string | number; name: string}> = [];
+    let cursor: string | null = null;
+    do {
+      const page = await this.listRules({
+        ...(target.tier == null ? {} : {tier: target.tier}),
+        ...(target.type == null ? {} : {type: target.type}),
+        ...(target.query == null ? {} : {query: target.query}),
+        activeOnly: !target.includeInactive,
+        limit: 100,
+        ...(cursor == null ? {} : {cursor}),
+      });
+      for (const rule of page.rules) {
+        out.push({entryId: rule.entryId, name: rule.name});
+        if (out.length > limit) return out;
+      }
+      cursor = page.nextCursor;
+    } while (cursor != null);
+    return out;
+  }
+
+  async bulkEditRules(
+    input: BulkEditRulesInput,
+  ): Promise<EditResult & {matched: number; targets: Array<{entryId: string | number; name: string}>}> {
+    this.assertBulkTarget(input.target);
+    if (input.style == null && input.visibility == null) {
+      throw new Error("BULK_EDIT_REQUIRED: provide style or visibility");
+    }
+    const limit = this.bulkLimit(input.target);
+    const targets = await this.resolveBulkTargets(input.target, limit);
+    if (targets.length === 0) throw new Error("NO_MATCHING_RULES");
+    if (targets.length > limit) throw new Error(`TOO_MANY_TARGETS: ${targets.length} > ${limit}`);
+    const sorted = [...targets].sort((left, right) =>
+      String(left.entryId).localeCompare(String(right.entryId)),
+    );
+    const style =
+      input.style == null
+        ? null
+        : input.detachStyleCombos === true && input.style.styleCombo === undefined
+          ? {...input.style, styleCombo: null}
+          : input.style;
+    const edits = sorted.map((target) => ({
+      entryId: target.entryId,
+      ...(style == null ? {} : {style}),
+      ...(input.visibility == null ? {} : {visibility: input.visibility}),
+    }));
+    const result = await this.editRules({
+      expectedRevision: input.expectedRevision,
+      edits,
+      allowInactive: input.target.includeInactive === true,
+      ...(input.dryRun == null ? {} : {dryRun: input.dryRun}),
+      ...(input.idempotencyKey == null ? {} : {idempotencyKey: input.idempotencyKey}),
+    });
+    return {...result, matched: targets.length, targets: sorted};
+  }
+
+  async bulkEditCustomRules(
+    input: BulkEditCustomRulesInput,
+  ): Promise<
+    CustomRuleEditResult & {matched: number; targets: Array<{entryId: string | number; name: string}>}
+  > {
+    this.assertBulkTarget(input.target);
+    const limit = this.bulkLimit(input.target);
+    const targets = await this.resolveBulkCustomTargets(input.target);
+    if (targets.length === 0) throw new Error("NO_MATCHING_CUSTOM_RULES");
+    if (targets.length > limit) throw new Error(`TOO_MANY_TARGETS: ${targets.length} > ${limit}`);
+    const sorted = [...targets].sort((left, right) =>
+      String(left.entryId).localeCompare(String(right.entryId)),
+    );
+    const ops = sorted.map((target) => ({
+      entryId: target.entryId,
+      ...input.condition,
+    })) as CustomRuleOp[];
+    const result = await this.editCustomRule({
+      expectedRevision: input.expectedRevision,
+      ops,
+      allowInactive: input.target.includeInactive === true,
+      ...(input.dryRun == null ? {} : {dryRun: input.dryRun}),
+      ...(input.idempotencyKey == null ? {} : {idempotencyKey: input.idempotencyKey}),
+    });
+    return {...result, matched: targets.length, targets: sorted};
+  }
+
+  async lintFilter(options: {maxLineLength?: number; maxIssues?: number} = {}): Promise<LintResult> {
+    const raw = await this.bridge.call<LintResult | {error: {code: string; message?: string}}>(
+      "lintFilter",
+      [options],
+    );
+    if (isBridgeError(raw)) throw new Error(errorMessage(raw.error));
+    return lintResultSchema.parse(raw);
   }
 
   private async editRulesInternal(input: EditRulesInput, skipFingerprint: boolean): Promise<EditResult> {

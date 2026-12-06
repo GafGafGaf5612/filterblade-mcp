@@ -16,7 +16,11 @@ type FakeContext = {state: Record<string, unknown>; revision: string};
 type FakeOptions = {
   loadState?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   myFiltersSave?: (args: unknown[]) => Promise<unknown>;
-  applyEdits?: (args: unknown[]) => Promise<unknown>;
+  applyEdits?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  applyCustomRuleEdits?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  listRules?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  listCustomRules?: (args: unknown[], context: FakeContext) => Promise<unknown>;
+  getEntry?: (args: unknown[], context: FakeContext) => Promise<unknown>;
   operationState?: () => {busy: boolean; opId: string | null};
 };
 
@@ -63,7 +67,6 @@ async function withSession(
             optionFileVersion: "test",
           };
         }
-        if (method === "listRules") return {rules: [], nextCursor: null};
         if (method === "loadState") {
           return options.loadState
             ? options.loadState(args, {state, revision})
@@ -72,9 +75,24 @@ async function withSession(
         if (method === "myFiltersSave") {
           return options.myFiltersSave ? options.myFiltersSave(args) : {saveStateName: "saved", iterationCount: 0, revision};
         }
+        if (method === "listRules") {
+          return options.listRules ? options.listRules(args, {state, revision}) : {rules: [], nextCursor: null};
+        }
+        if (method === "listCustomRules") {
+          return options.listCustomRules ? options.listCustomRules(args, {state, revision}) : {rules: []};
+        }
+        if (method === "getEntry") {
+          if (options.getEntry) return options.getEntry(args, {state, revision});
+          throw new Error("UNEXPECTED_BRIDGE_CALL: getEntry");
+        }
         if (method === "applyEdits") {
           return options.applyEdits
-            ? options.applyEdits(args)
+            ? options.applyEdits(args, {state, revision})
+            : {error: {code: "SHOULD_NOT_BE_CALLED"}};
+        }
+        if (method === "applyCustomRuleEdits") {
+          return options.applyCustomRuleEdits
+            ? options.applyCustomRuleEdits(args, {state, revision})
             : {error: {code: "SHOULD_NOT_BE_CALLED"}};
         }
         throw new Error(`UNEXPECTED_BRIDGE_CALL: ${method}`);
@@ -110,6 +128,118 @@ test("diff uses the persisted base after a restart", async () => {
     const diff = await session.diff({});
     assert.equal(diff.fromRevision, revision);
     assert.deepEqual(diff.changes, []);
+  });
+});
+
+test("bulk edit resolves catalog targets and applies one style", async () => {
+  await withSession(async (session, state) => {
+    const revision = revisionOf(state);
+    const result = await session.bulkEditRules({
+      expectedRevision: revision,
+      target: {tier: "t1"},
+      style: {textColor: "#ffffff"},
+    });
+    assert.equal(result.matched, 2);
+    assert.deepEqual(result.targets.map((target) => target.name), ["Alpha", "Beta"]);
+    assert.equal(result.changes.length, 2);
+  }, {
+    listRules: async () => ({
+      rules: [
+        {
+          id: "alpha",
+          itemTag: "",
+          entryId: 1,
+          name: "Alpha",
+          type: "Unique",
+          tier: "t1",
+          showHide: "Show",
+          activeAtCurrentStrictness: true,
+          inactiveReason: null,
+          hasDelta: false,
+          style: {textColor: null, borderColor: null, backgroundColor: null, fontSize: null},
+        },
+        {
+          id: "beta",
+          itemTag: "",
+          entryId: 2,
+          name: "Beta",
+          type: "Unique",
+          tier: "t1",
+          showHide: "Show",
+          activeAtCurrentStrictness: true,
+          inactiveReason: null,
+          hasDelta: false,
+          style: {textColor: null, borderColor: null, backgroundColor: null, fontSize: null},
+        },
+      ],
+      nextCursor: null,
+    }),
+    applyEdits: async (args, context) => ({
+      data: {
+        beforeRevision: context.revision,
+        revision: context.revision,
+        changes: (args[0] as Array<{entryId: number}>).map((edit) => ({
+          ruleId: String(edit.entryId),
+          property: "textColor",
+          from: "#000000",
+          to: "#ffffff",
+        })),
+        dryRun: false,
+        saveState: context.state,
+      },
+    }),
+  });
+});
+
+test("bulk edit detaches style combos when requested", async () => {
+  let sent: Array<{entryId: string | number; style?: {styleCombo?: string | null; textColor?: string | null}}> = [];
+  await withSession(async (session, state) => {
+    const revision = revisionOf(state);
+    const result = await session.bulkEditRules({
+      expectedRevision: revision,
+      target: {tier: "t1"},
+      style: {textColor: "#ffffff"},
+      detachStyleCombos: true,
+    });
+    assert.equal(result.matched, 1);
+    assert.equal(sent[0]?.style?.styleCombo, null);
+    assert.equal(sent[0]?.style?.textColor, "#ffffff");
+  }, {
+    listRules: async () => ({
+      rules: [
+        {
+          id: "combo",
+          itemTag: "",
+          entryId: 5,
+          name: "Combo Rule",
+          type: "Unique",
+          tier: "t1",
+          showHide: "Show",
+          activeAtCurrentStrictness: true,
+          inactiveReason: null,
+          hasDelta: false,
+          style: {textColor: null, borderColor: null, backgroundColor: null, fontSize: null},
+        },
+      ],
+      nextCursor: null,
+    }),
+    applyEdits: async (args, context) => {
+      sent = args[0] as typeof sent;
+      return {
+        data: {
+          beforeRevision: context.revision,
+          revision: context.revision,
+          changes: sent.map((edit) => ({
+            ruleId: String(edit.entryId),
+            property: "textColor",
+            from: "#000000",
+            to: "#ffffff",
+          })),
+          dryRun: false,
+          saveState: context.state,
+        },
+      };
+    },
   });
 });
 

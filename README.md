@@ -42,7 +42,7 @@ The server launches a dedicated visible Chrome profile, so you log in to FilterB
 
 ## Implemented scope
 
-Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (D1-D4 and the D5 main path live verified; fixed/hidden/non-empty D5 guards contract-verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Edit mutations support `dryRun`, rollback, and journaling; save/load/revert/strictness/export have no dry run. The server registers 36 tools.
+Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only tier lists/BTM, C2a BTM writes, C2b tier-list writes, D1 read-only custom rules and sections, D2 custom-rule edits, D3 loaded custom-rule lifecycle, D4 read-only section metadata with custom-rule placement, and D5 tier-entry lifecycle (D1-D4 and the D5 main path live verified; fixed/hidden/non-empty D5 guards contract-verified). That covers status, the full entry catalog, colors, font size, Show/Hide, sound, effect, minimap icons, `DisableDropSound`, style combos with explicit detach, clear-to-inherit, tier-list and BTM inspection, revision-bound BTM tier/lock writes and tier-list move/add/remove/lock writes, tier-entry add/rename/empty-remove, loaded custom-rule and section reads, custom-rule add/clone/remove, rename/target/priority and condition edits, moving custom rules between existing sections and changing their priority, custom-rule appearance through `fb_edit_rules`, bulk style/visibility and bulk custom-rule condition edits across a tier, type, section, query, or `entryIds` set, read-only filter linting (duplicate rules/conditions, shadowed/unreachable rules, over-long lines), revisions, snapshots, local save/load, revert, export of all strictnesses, rule opening, background operations, and explicit My Filters list/load/save/delete. Edit mutations support `dryRun`, rollback, and journaling; save/load/revert/strictness/export have no dry run. The server registers 39 tools.
 
 Not implemented / not production-ready: creating/deleting fixed tier levels (`t1`, `t2`, ...), reordering tier entries, and non-empty tier removal in one call. `fb_edit_tier_structure` adds a new custom tier entry/panel, renames fixed or custom tier entries, and removes only empty custom tier entries; move the items with `fb_edit_tier_list` before removing a non-empty tier. Section metadata is read-only by app design: FilterBlade does not persist Structure-screen comment/section changes, so there is no `fb_edit_section` tool. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only for appearance/condition edits. Do not claim those paths work.
 
@@ -175,7 +175,7 @@ The server does not install files into the game folder automatically.
 
 ## MCP tools
 
-The server registers 36 tools.
+The server registers 39 tools.
 
 | Tool | Purpose |
 |---|---|
@@ -199,6 +199,9 @@ The server registers 36 tools.
 | `fb_get_rule` | Conditions, effective style, delta flag, raw entry for a catalog rule |
 | `fb_edit_rules` | Batch colors, font size, visibility, sound, effect, minimap, `DisableDropSound`, and style combo; target a catalog rule by `id`/`entryId` or an editable custom rule by `entryId`; one edit per rule; `null` clears; supports `dryRun` |
 | `fb_edit_custom_rule` | Edit loaded custom rules by `entryId`: add from a template, clone, remove, rename, set target waypoint, set priority, or set/remove a condition (scalar and list idents, duplicate `identIndex`); lifecycle IDs are deterministic and builder-scoped; lifecycle `dryRun` validates without mutating |
+| `fb_bulk_edit_rules` | Apply one style/visibility change to every rule matching a tier, type, query, custom-rule section, or explicit `entryIds`; `detachStyleCombos` clears active combos; `dryRun`; default limit 100, cap 500 |
+| `fb_bulk_edit_custom_rules` | Apply one set/remove condition operation to every matching loaded custom rule in a section/query/entryIds set; `dryRun`; default limit 100, cap 500 |
+| `fb_lint_filter` | Read-only lint: duplicate rules/conditions, shadowed rules, unreachable rules after a catch-all, and over-long lines |
 
 Lifecycle `add`/`clone` derive an ID that contains the template builder name, because FilterBlade's element-adder UI resolves custom rules by that prefix. An explicit `newEntryId` that omits the builder name fails with `CUSTOM_RULE_ID_INVALID`. Lifecycle `dryRun` checks template/target/priority/duplicate preconditions without changing the loaded filter; a real failure path still restores the pre-edit snapshot.
 

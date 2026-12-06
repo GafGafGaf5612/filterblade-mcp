@@ -4,6 +4,7 @@ import path from "node:path";
 import {CdpConnection, selectFilterBladeTarget, waitForAppPage} from "../../src/browser/cdp.js";
 import {Bridge} from "../../src/filterblade/bridge.js";
 import {FilterBladeSession} from "../../src/filterblade/session.js";
+import {revisionOf} from "../../src/core/revision.js";
 import {StateStore} from "../../src/state/store.js";
 
 const live = process.env.FILTERBLADE_LIVE === "1";
@@ -46,6 +47,33 @@ test("live entry read model", {skip: !live}, async (t) => {
       const details = await session.getEntry(resolved.matches[0]!.entryId);
       assert.ok(details.conditions.some((condition) => condition.ident === "Rarity"));
       assert.match(details.raw, /Rarity/);
+    });
+
+    await t.test("lints the loaded filter", async () => {
+      const lint = await session.lintFilter({maxIssues: 20});
+      assert.match(lint.revision, /^sha256:/);
+      assert.ok(lint.ruleCount > 0);
+      assert.ok(Array.isArray(lint.issues));
+      assert.equal(lint.ok, lint.summary.error === 0);
+    });
+
+    await t.test("bulk edit dry-run matches a tier without changing content", async () => {
+      const before = await session.status();
+      const beforeState = await session.getState() as {saveStateContent: string};
+      const beforeContent = revisionOf(JSON.parse(beforeState.saveStateContent));
+      const bulk = await session.bulkEditRules({
+        expectedRevision: before.revision,
+        target: {tier: "t1", limit: 200},
+        style: {textColor: "#ffd700"},
+        detachStyleCombos: true,
+        dryRun: true,
+      });
+      assert.equal(bulk.dryRun, true);
+      assert.ok(bulk.matched > 0);
+      assert.ok(bulk.matched <= 200);
+      assert.ok(bulk.changes.length >= bulk.matched);
+      const afterState = await session.getState() as {saveStateContent: string};
+      assert.equal(revisionOf(JSON.parse(afterState.saveStateContent)), beforeContent);
     });
   } finally {
     cdp.close();

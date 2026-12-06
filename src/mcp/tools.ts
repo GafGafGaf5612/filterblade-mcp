@@ -2,7 +2,7 @@ import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
 import {z} from "zod";
 import type {FilterBladeSession} from "../filterblade/session.js";
 import type {MyFiltersSaveInput} from "../filterblade/myfilters.js";
-import type {CustomRuleOp, EditOp, ListEntriesFilter, ListRulesFilter, TierStructureOp} from "../filterblade/types.js";
+import type {CustomRuleOp, EditOp, EditStyle, ListEntriesFilter, ListRulesFilter, TierStructureOp} from "../filterblade/types.js";
 
 export type ToolHooks = {
   onToolStart?: () => void;
@@ -73,6 +73,35 @@ const styleSchema = z.object({
   disableDropSound: z.boolean().nullable().optional(),
   styleCombo: z.string().min(1).max(200).nullable().optional(),
 });
+
+const bulkTargetSchema = z.object({
+  tier: z.string().min(1).optional(),
+  type: z.string().min(1).optional(),
+  query: z.string().min(1).optional(),
+  section: z.string().min(1).optional(),
+  entryIds: z.array(z.union([z.string().min(1), z.number().int()])).min(1).max(500).optional(),
+  includeInactive: z.boolean().optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+});
+
+const bulkConditionSchema = z.discriminatedUnion("op", [
+  z.object({
+    op: z.literal("setCondition"),
+    ident: z.string().min(1),
+    operator: z
+      .union([z.string().min(1), z.tuple([z.string().min(1), z.number().int().nonnegative()])])
+      .optional(),
+    value: z.unknown(),
+    identIndex: z.number().int().positive().optional(),
+    lineIndex: z.number().int().nonnegative().optional(),
+  }),
+  z.object({
+    op: z.literal("removeCondition"),
+    ident: z.string().min(1),
+    identIndex: z.number().int().positive().optional(),
+    lineIndex: z.number().int().nonnegative().optional(),
+  }),
+]);
 
 export function createServer(session: FilterBladeSession, hooks: ToolHooks = {}): McpServer {
   const server = new McpServer({name: "filterblade-mcp", version: "0.1.0"});
@@ -568,6 +597,89 @@ export function createServer(session: FilterBladeSession, hooks: ToolHooks = {})
           ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
           ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
           ...(args.allowInactive == null ? {} : {allowInactive: args.allowInactive}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_bulk_edit_rules",
+    {
+      title: "Bulk edit rules",
+      description:
+        "Apply one style and/or visibility change to every matching rule. Select by catalog tier (tier), catalog type, name query, a custom-rule section, or explicit entryIds. Selectors are ANDed; entryIds cannot be combined with other selectors. Set detachStyleCombos to clear active style combos so individual style fields apply. Requires expectedRevision; use dryRun first. Default limit 100, hard cap 500. Returns the matched targets and the underlying edit operation.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        target: bulkTargetSchema,
+        style: styleSchema.optional(),
+        visibility: z.enum(["Show", "Hide", "Disable"]).optional(),
+        detachStyleCombos: z.boolean().optional(),
+        dryRun: z.boolean().optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.bulkEditRules({
+          expectedRevision: args.expectedRevision,
+          target: args.target,
+          ...(args.style == null ? {} : {style: args.style as EditStyle}),
+          ...(args.visibility == null ? {} : {visibility: args.visibility}),
+          ...(args.detachStyleCombos == null ? {} : {detachStyleCombos: args.detachStyleCombos}),
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_bulk_edit_custom_rules",
+    {
+      title: "Bulk edit custom rule conditions",
+      description:
+        "Apply one condition set/remove operation to every matching loaded custom rule. Select by section, query, or entryIds; catalog rules are excluded because their conditions are not editable. Requires expectedRevision and the filter loaded in Customize. Supports dryRun. Default limit 100, hard cap 500.",
+      inputSchema: {
+        expectedRevision: z.string().min(1),
+        target: z.object({
+          query: z.string().min(1).optional(),
+          section: z.string().min(1).optional(),
+          entryIds: z.array(z.union([z.string().min(1), z.number().int()])).min(1).max(500).optional(),
+          includeInactive: z.boolean().optional(),
+          limit: z.number().int().min(1).max(500).optional(),
+        }),
+        condition: bulkConditionSchema,
+        dryRun: z.boolean().optional(),
+        idempotencyKey: z.string().min(1).max(200).optional(),
+      },
+    },
+    (args) =>
+      handle(() =>
+        session.bulkEditCustomRules({
+          expectedRevision: args.expectedRevision,
+          target: args.target,
+          condition: args.condition,
+          ...(args.dryRun == null ? {} : {dryRun: args.dryRun}),
+          ...(args.idempotencyKey == null ? {} : {idempotencyKey: args.idempotencyKey}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "fb_lint_filter",
+    {
+      title: "Lint filter",
+      description:
+        "Read-only analysis of the active rules in the loaded filter: duplicate rules, duplicate conditions, rules shadowed by identical conditions with a different action, rules unreachable after a catch-all, and lines over maxLineLength (default 4096). Inactive and frozen rules are skipped because they are not emitted. Returns structured issues with rule names, entryIds, and filter order.",
+      inputSchema: {
+        maxLineLength: z.number().int().min(80).max(65536).optional(),
+        maxIssues: z.number().int().min(1).max(1000).optional(),
+      },
+      annotations: {readOnlyHint: true},
+    },
+    (args) =>
+      handle(() =>
+        session.lintFilter({
+          ...(args.maxLineLength == null ? {} : {maxLineLength: args.maxLineLength}),
+          ...(args.maxIssues == null ? {} : {maxIssues: args.maxIssues}),
         }),
       ),
   );

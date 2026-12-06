@@ -96,6 +96,41 @@ export type EditResult = {
   operationId: string;
 };
 
+export type BulkRuleTarget = {
+  /** Catalog rule tier, for example "t1". */
+  tier?: string | undefined;
+  /** Catalog rule type, for example "Unique". */
+  type?: string | undefined;
+  /** Name/item-tag substring for catalog rules, or name/entryId substring for custom rules. */
+  query?: string | undefined;
+  /** Custom-rule section name or waypoint id. Cannot be combined with tier/type. */
+  section?: string | undefined;
+  /** Explicit targets; cannot be combined with the other selectors. */
+  entryIds?: Array<string | number> | undefined;
+  includeInactive?: boolean | undefined;
+  /** Maximum number of matched rules; default 100, hard cap 500. */
+  limit?: number | undefined;
+};
+
+export type BulkEditRulesInput = {
+  expectedRevision: string;
+  target: BulkRuleTarget;
+  style?: EditStyle;
+  visibility?: "Show" | "Hide" | "Disable";
+  /** Add `styleCombo: null` to every edit so individual style fields apply to combo-subscribed rules. */
+  detachStyleCombos?: boolean;
+  dryRun?: boolean;
+  idempotencyKey?: string;
+};
+
+export type BulkEditCustomRulesInput = {
+  expectedRevision: string;
+  target: Omit<BulkRuleTarget, "tier" | "type">;
+  condition: BulkConditionOp;
+  dryRun?: boolean;
+  idempotencyKey?: string;
+};
+
 export type EntryKind =
   | "catalog"
   | "custom"
@@ -199,6 +234,22 @@ export type CustomRuleOp =
       ident: string;
       identIndex?: number;
       lineIndex?: number;
+    };
+
+export type BulkConditionOp =
+  | {
+      op: "setCondition";
+      ident: string;
+      operator?: CustomRuleConditionOperator | undefined;
+      value: unknown;
+      identIndex?: number | undefined;
+      lineIndex?: number | undefined;
+    }
+  | {
+      op: "removeCondition";
+      ident: string;
+      identIndex?: number | undefined;
+      lineIndex?: number | undefined;
     };
 
 export type CustomRuleChange = {
@@ -502,4 +553,35 @@ export type Status = {
   } | null;
   recoveryRequired: boolean;
   operationError: string | null;
+};
+
+export type LintSeverity = "error" | "warning" | "info";
+
+export type LintIssue = {
+  severity: LintSeverity;
+  code:
+    | "NO_RULES"
+    | "UNREACHABLE_RULE"
+    | "SHADOWED_RULE"
+    | "DUPLICATE_RULE"
+    | "DUPLICATE_CONDITION"
+    | "LINE_TOO_LONG";
+  message: string;
+  entryId: string | number;
+  ruleName: string;
+  order: number;
+  ruleId?: string | undefined;
+  property?: string | undefined;
+  line?: number | undefined;
+  length?: number | undefined;
+  firstEntryId?: string | number | undefined;
+};
+
+export type LintResult = {
+  revision: string;
+  ok: boolean;
+  ruleCount: number;
+  issues: LintIssue[];
+  summary: Record<LintSeverity, number>;
+  truncated: boolean;
 };

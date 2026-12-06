@@ -1,6 +1,6 @@
 // Bump both values for every bridge-source change; a live tab keeps the old
 // bridge until the version check fails and reinstalls it.
-export const BRIDGE_VERSION = 61;
+export const BRIDGE_VERSION = 66;
 export const BRIDGE_GLOBAL = "__fbBridge_v58";
 
 export const BRIDGE_SOURCE = String.raw`
@@ -4105,6 +4105,171 @@ export const BRIDGE_SOURCE = String.raw`
       const limit = Math.max(1, Math.min(filter && filter.limit ? Number(filter.limit) : 50, 100));
       const page = rules.slice(offset, offset + limit);
       return {rules: page, nextCursor: offset + limit < rules.length ? String(offset + limit) : null};
+    },
+
+    async lintFilter(options) {
+      const f = app();
+      if (!f || !f.isLoaded || !f.filterData || !Array.isArray(f.filterData.filterEntries)) {
+        return {error: {code: "FILTERBLADE_NOT_LOADED"}};
+      }
+      const save = f.changeStorage.getAutoSave();
+      const revision = await sha256(canonicalJson(save));
+      const maxLineLength = Math.max(80, Math.min(Number(options && options.maxLineLength) || 4096, 65536));
+      const maxIssues = Math.max(1, Math.min(Number(options && options.maxIssues) || 200, 1000));
+      const issues = [];
+      let truncated = false;
+      const add = (issue) => {
+        if (issues.length >= maxIssues) {
+          truncated = true;
+          return;
+        }
+        issues.push(issue);
+      };
+      const rules = [];
+      const entries = f.filterData.filterEntries;
+      for (let order = 0; order < entries.length; order++) {
+        const entry = entries[order];
+        const kind = entryKind(entry);
+        if (kind !== "catalog" && kind !== "custom") continue;
+        if (kind === "custom" && isFrozen(entry)) continue;
+        let active = true;
+        try {
+          active = typeof entry.isActive_ForUser === "function" ? entry.isActive_ForUser() : true;
+        } catch (error) {
+          active = true;
+        }
+        if (!active) continue;
+        let raw = "";
+        try {
+          raw = typeof entry.compileFullText === "function" ? entry.compileFullText(false, "filter") : "";
+        } catch (error) {
+          raw = "";
+        }
+        const hasActiveText = raw.split(/\r?\n/).some((line) => {
+          const trimmed = line.trim();
+          return trimmed.length > 0 && !trimmed.startsWith("#");
+        });
+        if (!hasActiveText) continue;
+        let showHide = null;
+        try {
+          showHide = entry.getDynamicValue("ShowHide");
+        } catch (error) {
+          showHide = null;
+        }
+        rules.push({
+          order,
+          entryId: String(entry.entryId),
+          name: typeof entry.getDisplayName === "function" ? entry.getDisplayName() : String(entry.entryId),
+          kind,
+          raw,
+          showHide,
+          conditions: entryConditions(entry)
+        });
+      }
+      if (rules.length === 0) {
+        add({
+          severity: "error",
+          code: "NO_RULES",
+          message: "The loaded filter has no catalog or custom rules.",
+          entryId: "",
+          ruleName: "",
+          order: -1
+        });
+      }
+      const seenRaw = new Map();
+      const seenConditions = new Map();
+      let catchAll = null;
+      for (const rule of rules) {
+        const base = {entryId: rule.entryId, ruleName: rule.name, order: rule.order};
+        const normalized = rule.raw
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0 && !line.startsWith("#"))
+          .join("\n");
+        if (normalized.length > 0) {
+          const previous = seenRaw.get(normalized);
+          if (previous) {
+            add({
+              ...base,
+              severity: "warning",
+              code: "DUPLICATE_RULE",
+              message: "Rule is identical to " + previous.name + " (entry " + previous.entryId + ").",
+              firstEntryId: previous.entryId
+            });
+          } else {
+            seenRaw.set(normalized, rule);
+          }
+        }
+        const conditionKeys = new Map();
+        for (const condition of rule.conditions) {
+          const key = [condition.ident, condition.kind, JSON.stringify(condition.operator), JSON.stringify(condition.value)].join("|");
+          if (conditionKeys.has(key)) {
+            add({
+              ...base,
+              severity: "warning",
+              code: "DUPLICATE_CONDITION",
+              message: "Duplicate " + condition.ident + " condition at line " + (condition.lineIndex + 1) + ".",
+              property: condition.ident,
+              line: condition.lineIndex + 1
+            });
+          } else {
+            conditionKeys.set(key, true);
+          }
+        }
+        const conditionKey = rule.conditions
+          .map((condition) => [condition.ident, condition.kind, JSON.stringify(condition.operator), JSON.stringify(condition.value)].join("|"))
+          .join(";");
+        if (conditionKey.length > 0) {
+          const previous = seenConditions.get(conditionKey);
+          if (previous && previous.showHide !== rule.showHide) {
+            add({
+              ...base,
+              severity: "error",
+              code: "SHADOWED_RULE",
+              message: "Same conditions as " + previous.name + " (entry " + previous.entryId + ") with a different action; this rule can never match.",
+              firstEntryId: previous.entryId
+            });
+          } else if (!previous) {
+            seenConditions.set(conditionKey, rule);
+          }
+        }
+        if (rule.conditions.length === 0 && (rule.showHide === "Show" || rule.showHide === "Hide")) {
+          if (catchAll == null) catchAll = rule;
+        } else if (catchAll != null && rule.order > catchAll.order) {
+          add({
+            ...base,
+            severity: "error",
+            code: "UNREACHABLE_RULE",
+            message: "Unreachable because " + catchAll.name + " (entry " + catchAll.entryId + ") is a catch-all with no conditions.",
+            firstEntryId: catchAll.entryId
+          });
+        }
+        const lines = rule.raw.split(/\r?\n/);
+        for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+          const line = lines[lineIndex];
+          if (line.trim().startsWith("#")) continue;
+          if (line.length > maxLineLength) {
+            add({
+              ...base,
+              severity: "warning",
+              code: "LINE_TOO_LONG",
+              message: "Line " + (lineIndex + 1) + " is " + line.length + " characters (limit " + maxLineLength + ").",
+              line: lineIndex + 1,
+              length: line.length
+            });
+          }
+        }
+      }
+      const summary = {error: 0, warning: 0, info: 0};
+      for (const issue of issues) summary[issue.severity] += 1;
+      return {
+        revision,
+        ok: summary.error === 0,
+        ruleCount: rules.length,
+        issues,
+        summary,
+        truncated
+      };
     },
 
     getRule(id) {

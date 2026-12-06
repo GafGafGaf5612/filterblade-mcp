@@ -6,6 +6,8 @@ import {createServer, type ToolHooks} from "../../src/mcp/tools.js";
 import type {FilterBladeSession} from "../../src/filterblade/session.js";
 
 const expectedTools = [
+  "fb_bulk_edit_custom_rules",
+  "fb_bulk_edit_rules",
   "fb_diff",
   "fb_edit_btm",
   "fb_edit_custom_rule",
@@ -19,6 +21,7 @@ const expectedTools = [
   "fb_get_rule",
   "fb_get_btm",
   "fb_get_tier_list",
+  "fb_lint_filter",
   "fb_list_appearance_options",
   "fb_list_btm",
   "fb_list_custom_rules",
@@ -502,6 +505,69 @@ test("fb_edit_rules requires expectedRevision", async () => {
     const result = await client.callTool({name: "fb_edit_rules", arguments: {edits: []}});
     assert.equal((result as {isError?: boolean}).isError, true);
     assert.match(firstText(result), /expectedRevision/);
+  });
+});
+
+test("fb_bulk_edit_rules forwards the selector and style", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_bulk_edit_rules",
+      arguments: {
+        expectedRevision: "sha256:test",
+        target: {tier: "t1", limit: 10},
+        style: {textColor: "#ffffff"},
+        detachStyleCombos: true,
+        dryRun: true,
+        idempotencyKey: "bulk-key",
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    const call = calls.find((entry) => entry.method === "bulkEditRules");
+    assert.deepEqual(call?.args[0], {
+      expectedRevision: "sha256:test",
+      target: {tier: "t1", limit: 10},
+      style: {textColor: "#ffffff"},
+      detachStyleCombos: true,
+      dryRun: true,
+      idempotencyKey: "bulk-key",
+    });
+  });
+});
+
+test("fb_bulk_edit_custom_rules forwards the condition", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_bulk_edit_custom_rules",
+      arguments: {
+        expectedRevision: "sha256:test",
+        target: {section: "Gear"},
+        condition: {op: "setCondition", ident: "Rarity", operator: "==", value: "Unique"},
+      },
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    const call = calls.find((entry) => entry.method === "bulkEditCustomRules");
+    assert.deepEqual(call?.args[0], {
+      expectedRevision: "sha256:test",
+      target: {section: "Gear"},
+      condition: {op: "setCondition", ident: "Rarity", operator: "==", value: "Unique"},
+    });
+  });
+});
+
+test("fb_lint_filter forwards options", async () => {
+  const {session, calls} = fakeSession();
+  await withClient(session, async (client) => {
+    const result = await client.callTool({
+      name: "fb_lint_filter",
+      arguments: {maxLineLength: 300, maxIssues: 50},
+    });
+    assert.equal((result as {isError?: boolean}).isError, undefined);
+    assert.deepEqual(calls.find((entry) => entry.method === "lintFilter")?.args[0], {
+      maxLineLength: 300,
+      maxIssues: 50,
+    });
   });
 });
 

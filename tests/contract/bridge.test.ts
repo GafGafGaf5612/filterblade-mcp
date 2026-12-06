@@ -46,6 +46,16 @@ test("bridge contract", {skip: !enabled}, async (t) => {
       assert.equal(await cdp!.evaluate(`window["${BRIDGE_GLOBAL}"].version`), BRIDGE_VERSION);
     });
 
+    await t.test("lintFilter returns structured issues", async () => {
+      const lint = await bridge.call<any>("lintFilter", [{}]);
+      assert.match(lint.revision, /^sha256:/);
+      assert.ok(lint.ruleCount > 0);
+      assert.ok(Array.isArray(lint.issues));
+      assert.equal(typeof lint.summary.error, "number");
+      assert.equal(typeof lint.summary.warning, "number");
+      assert.equal(typeof lint.summary.info, "number");
+    });
+
     await t.test("self-check passes on the fake app", async () => {
       const result = await bridge.selfCheck();
       assert.equal(result.ok, true);
