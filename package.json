@@ -1,13 +1,13 @@
 {
   "name": "filterblade-mcp",
   "version": "0.1.0",
-  "description": "Local MCP server for agent-assisted Path of Exile 2 loot-filter editing through a live FilterBlade session.",
+  "description": "MCP server for FilterBlade — edit Path of Exile 2 (PoE2) loot filters with AI agents in a live FilterBlade session. Works with Claude Code, Cursor, OpenCode, and other MCP clients.",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/GafGafGaf5612/filterblade-mcp.git"
   },
-  "homepage": "https://github.com/GafGafGaf5612/filterblade-mcp#readme",
+  "homepage": "https://gafgafgaf5612.github.io/filterblade-mcp/",
   "bugs": {
     "url": "https://github.com/GafGafGaf5612/filterblade-mcp/issues"
   },
@@ -24,7 +24,8 @@
     "tests/fixtures",
     "skill",
     "docs/troubleshooting.md",
-    "README.md"
+    "README.md",
+    "llms.txt"
   ],
   "engines": {
     "node": ">=22.14"
@@ -49,13 +50,19 @@
     "path-of-exile",
     "path-of-exile-2",
     "poe2",
+    "poe2-filter",
+    "poe2-loot-filter",
     "loot-filter",
+    "loot-filter-editor",
     "item-filter",
+    "neversink",
     "ai-agent",
     "claude",
     "claude-code",
+    "claude-desktop",
     "cursor",
     "opencode",
+    "game-tools",
     "automation",
     "chrome-devtools"
   ],

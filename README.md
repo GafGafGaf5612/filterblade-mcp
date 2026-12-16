@@ -1,13 +1,47 @@
-# FilterBlade MCP
+# FilterBlade MCP — AI Agent for Path of Exile 2 Loot Filters
 
-**FilterBlade MCP** is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for AI-assisted **Path of Exile 2 loot filter** editing in a live **FilterBlade** session. It works with Claude Code, Claude Desktop, Cursor, OpenCode, and any MCP stdio client on Windows.
+[![GitHub stars](https://img.shields.io/github/stars/GafGafGaf5612/filterblade-mcp?style=social)](https://github.com/GafGafGaf5612/filterblade-mcp)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Node.js 22.14+](https://img.shields.io/badge/Node.js-%E2%89%A522.14-339933?logo=node.js&logoColor=white)](package.json)
+[![MCP](https://img.shields.io/badge/Model_Context_Protocol-server-6f42c1)](https://modelcontextprotocol.io)
+[![Windows 10/11](https://img.shields.io/badge/Platform-Windows_10%2F11-0078D4?logo=windows)](README.md#requirements)
 
-Use it to change rule colors, create custom rules, move items between tiers, edit BTM assignments, and export game-ready `.filter` files by asking your agent in natural language. The agent edits the same working state you can tune by hand in FilterBlade: the live page is the working copy, `state/current.filterBladeSaveFile` is a checkpoint, and exported `.filter` files are artifacts.
+**FilterBlade MCP** is a free, open-source [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server that lets AI agents edit **Path of Exile 2 (PoE 2) loot filters** in a live **FilterBlade** session using natural language. It works with **NeverSink** PoE 2 filters, **Claude Code, Claude Desktop, Cursor, OpenCode**, and any MCP stdio client on Windows.
+
+Use it to change rule colors, create custom rules, move items between tiers, edit BTM assignments, and export game-ready `.filter` files by asking your agent. The agent edits the same working state you can tune by hand in FilterBlade: the live page is the working copy, `state/current.filterBladeSaveFile` is a checkpoint, and exported `.filter` files are artifacts.
+
+**Links:** [Website & overview](https://gafgafgaf5612.github.io/filterblade-mcp/) · [GitHub repository](https://github.com/GafGafGaf5612/filterblade-mcp) · [Agent instructions](AGENTS.md) · [llms.txt](llms.txt)
+
+![FilterBlade MCP — AI agent editing a Path of Exile 2 loot filter in FilterBlade](docs/og-image.png)
 
 > **Give your agent this repository link:**
 > **https://github.com/GafGafGaf5612/filterblade-mcp**
 >
 > The agent-facing installation and onboarding flow is in [AGENTS.md](AGENTS.md). The agent clones the repo, builds it, registers the MCP server, opens Chrome, asks you to log in to FilterBlade, runs the self-test, and then explains what it can change.
+
+## Why FilterBlade MCP?
+
+- **Natural-language PoE 2 filter editing.** Ask for exact rule, tier, style, or custom-rule changes instead of editing a 400 KB `.filter` file by hand.
+- **Live FilterBlade bridge.** The server drives the real FilterBlade Customize page in a dedicated Chrome window, so changes stay compatible with FilterBlade and NeverSink's filter structure.
+- **Safe by design.** Revision-bound edits, `dryRun` previews, snapshots, rollback, an operation journal, crash recovery, and a golden self-test protect your working filter.
+- **All seven strictness levels.** Export game-ready `.filter` files for Soft through Uber Plus Strict, or save/load cloud entries from My Filters on explicit request.
+- **Agent-friendly.** Ships with an [AGENTS.md](AGENTS.md) onboarding flow and a detailed [agent skill](skill/SKILL.md) so Claude Code, Cursor, OpenCode, or another MCP client can get started immediately.
+
+## Contents
+
+- [Why FilterBlade MCP?](#why-filterblade-mcp)
+- [Features](#features)
+- [Works with](#works-with)
+- [Quick start](#quick-start)
+- [Install from GitHub](#install-from-github)
+- [First run](#first-run)
+- [What you can ask](#what-you-can-ask)
+- [Using the exported filter in game](#using-the-exported-filter-in-game)
+- [MCP tools](#mcp-tools)
+- [Example prompts](#example-prompts)
+- [Compatibility and verification](#compatibility-and-verification)
+- [FAQ](#faq)
+- [License](#license)
 
 ## Features
 
@@ -46,7 +80,11 @@ Implemented: the Stage A foundation, B2 catalog appearance writes, C1 read-only 
 
 Not implemented / unsupported by the app: creating or deleting fixed tier levels (`t1`, `t2`, ...) and reordering fixed tier panels. Fixed tiers are base-filter comment metadata, not save-state structures; `fb_edit_tier_structure` can rename them and move items in/out. Custom tier display order is persistable through `reorderTiers`, but it does not change compiled filter order. Non-empty custom tier removal still requires moving the items first. Section metadata is read-only by app design: FilterBlade does not persist Structure-screen comment/section changes, so there is no `fb_edit_section` tool. Full catalog writes remain limited to catalog rules; tier, section, filler, and comment entries stay read-only for appearance/condition edits. BTM additions are limited to accepted but unassigned base types from `fb_get_btm.unassignedBaseTypes`; base types outside the BTM's accepted set are not persistable. Do not claim unsupported paths work.
 
-## Verified live (updated 2026-12-06)
+## Compatibility and verification
+
+Latest golden baseline refresh (2026-12-15): FilterBlade app `1.1.7200`, filter data `1.0.0b.2026.349.9`; `golden:update` regenerated all seven expected exports and `fb_self_test` passed after the update.
+
+Earlier live verification (2026-12-06):
 
 - FilterBlade app `1.1.7051`; live filter data `0.10.4a.2026.340.5`; option file version not exposed (`unknown`).
 - Chrome `158.0.8127.89` on the dedicated profile.
@@ -409,23 +447,69 @@ Environment variables:
 
 ## FAQ
 
-**Does the agent need my FilterBlade password?**
+### What is FilterBlade MCP?
+
+FilterBlade MCP is an open-source Model Context Protocol server that connects AI coding agents to a live FilterBlade session. It lets an agent inspect and edit Path of Exile 2 (PoE 2) loot filter rules, custom rules, tier lists, and base-type mappings, then export game-ready `.filter` files.
+
+### How do I edit a Path of Exile 2 loot filter with AI?
+
+Install FilterBlade MCP, register it in your MCP client, and give the agent this repository link. The agent follows [AGENTS.md](AGENTS.md), launches the dedicated Chrome window, asks you to log in to FilterBlade with PoE OAuth, runs the self-test, and then applies edits from natural-language requests with `dryRun` previews and rollback protection.
+
+### Can Claude, Cursor, or OpenCode edit FilterBlade loot filters?
+
+Yes. FilterBlade MCP is a local stdio MCP server and works with Claude Code, Claude Desktop, Cursor, OpenCode, and other MCP clients that can launch a local server process.
+
+### Does FilterBlade have an API or MCP server?
+
+FilterBlade MCP provides an agent-safe MCP interface over the live FilterBlade web app using a dedicated Chrome DevTools connection. It does not ask for your FilterBlade password, OAuth token, cookies, or browser storage.
+
+### Does it work with NeverSink's Path of Exile 2 filter?
+
+Yes. It works with NeverSink PoE 2 filters through FilterBlade's Customize session and supports the seven NeverSink strictness levels from Soft through Uber Plus Strict.
+
+### Which MCP clients work?
+
+Claude Code, Claude Desktop, Cursor, OpenCode, and any client that can launch a local MCP stdio server. The setup instructions in this README use OpenCode; [AGENTS.md](AGENTS.md) gives an agent-driven setup that can be adapted to other clients.
+
+### How do I install FilterBlade MCP on Windows?
+
+Clone the repository, run `npm ci` and `npm run build`, register `dist/mcp/server.js` as a local MCP server in your client config, and copy `skill/SKILL.md` into your client's skills directory. The full commands are in [Install from GitHub](#install-from-github).
+
+### Where are exported `.filter` files and how do I install them in PoE 2?
+
+`fb_export_all` writes one `.filter` file per strictness plus `manifest.json` under `filters/` in your project. Copy the chosen file to `%USERPROFILE%\Documents\My Games\Path of Exile 2` and select it in game under Esc → Options → Game → Item Filter.
+
+### Does the agent need my FilterBlade password?
+
 No. The server opens a visible Chrome window with a dedicated profile. You log in with PoE OAuth yourself; the agent never receives your password, token, cookies, or browser storage.
 
-**Which clients work?**
-Claude Code, Claude Desktop, Cursor, OpenCode, and any client that can launch a local MCP stdio server. The setup instructions use OpenCode.
+### Does it upload my filter?
 
-**Does it work on macOS or Linux?**
-The current launcher is Windows-first because it discovers and starts Chrome by its Windows install path. The MCP protocol and bridge are portable, but the setup and browser launch path are not yet tested on other systems.
-
-**Does it upload my filter?**
 No. State, snapshots, journals, and exports stay in your project under `state/`, `filters/`, and `.data/`. Only explicit My Filters save/load/delete calls touch your FilterBlade cloud account.
 
-**Can it publish or delete a cloud filter by accident?**
+### Can it publish or delete a cloud filter by accident?
+
 No. Saving requires `confirm: "SAVE"` (or `"PUBLISH"` for a public entry); deleting requires `confirm: "DELETE"` and writes a local backup first.
 
-**Why does the first edit require a self-test?**
+### Why does the first edit require a self-test?
+
 The server checks the live FilterBlade bridge, exports, and an edit round-trip against golden fixtures before allowing mutations. Until it succeeds, state-changing tools fail with `APP_CHANGED_UNVERIFIED`.
+
+### What happens when FilterBlade updates its filter data?
+
+When FilterBlade changes its app build or filter data, the golden self-test reports `GOLDEN_HASH_MISMATCH` and blocks mutations until the local golden baseline is reviewed and refreshed with `golden:update`, then `fb_self_test` is run again.
+
+### What happens if the agent is interrupted mid-edit?
+
+Every mutation is recorded in the operation journal under `state/operations/`. On the next run, `fb_status` reports any pending operation or `RECOVERY_REQUIRED` state, and the server blocks new mutations until the operation is inspected and resolved with `fb_recover_operation`.
+
+### Does it work on macOS or Linux?
+
+The current launcher is Windows-first because it discovers and starts Chrome by its Windows install path. The MCP protocol and bridge are portable, but the setup and browser launch path are not yet tested on other systems.
+
+### Is FilterBlade MCP free?
+
+Yes. The project is open source under the MIT license. You need a FilterBlade account for the live editor; optional My Filters cloud saves use your FilterBlade account only when you explicitly ask for them.
 
 ## License
 

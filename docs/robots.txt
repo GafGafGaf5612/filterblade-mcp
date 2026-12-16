@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://gafgafgaf5612.github.io/filterblade-mcp/sitemap.xml

@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FilterBlade MCP — AI Agent for Path of Exile 2 (PoE 2) Loot Filters</title>
+  <meta name="description" content="Open-source MCP server that lets Claude, Cursor, and OpenCode edit Path of Exile 2 loot filters in a live FilterBlade session — rules, custom rules, tiers, BTM, and .filter export.">
+  <meta name="keywords" content="FilterBlade MCP, Path of Exile 2 loot filter, PoE 2 filter, FilterBlade, NeverSink filter, MCP server, Claude Code, Claude Desktop, Cursor, OpenCode, AI agent, loot filter editor, item filter">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <meta name="theme-color" content="#090c1c">
+  <link rel="canonical" href="https://gafgafgaf5612.github.io/filterblade-mcp/">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="sitemap" type="application/xml" href="sitemap.xml">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="FilterBlade MCP">
+  <meta property="og:title" content="FilterBlade MCP — AI Agent for Path of Exile 2 Loot Filters">
+  <meta property="og:description" content="Edit NeverSink PoE 2 loot filters in a live FilterBlade session with Claude Code, Cursor, OpenCode, or any MCP client.">
+  <meta property="og:url" content="https://gafgafgaf5612.github.io/filterblade-mcp/">
+  <meta property="og:image" content="https://gafgafgaf5612.github.io/filterblade-mcp/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="FilterBlade MCP — AI agent for Path of Exile 2 loot filters">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="FilterBlade MCP — AI Agent for Path of Exile 2 Loot Filters">
+  <meta name="twitter:description" content="Edit NeverSink PoE 2 loot filters in a live FilterBlade session with Claude Code, Cursor, OpenCode, or any MCP client.">
+  <meta name="twitter:image" content="https://gafgafgaf5612.github.io/filterblade-mcp/og-image.png">
+
+  <style>
+    :root { color-scheme: dark; --bg: #090c1c; --panel: #11162c; --panel2: #161d3a; --text: #eef1ff; --muted: #b6bfd8; --gold: #ffd666; --cyan: #6ef0eb; --border: rgba(255,255,255,.11); --max: 1080px; }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: radial-gradient(1100px 600px at 85% -10%, rgba(0,240,190,.13), transparent 60%), radial-gradient(900px 600px at -10% 35%, rgba(255,170,60,.12), transparent 55%), var(--bg); color: var(--text); line-height: 1.65; }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { width: min(100% - 40px, var(--max)); margin: 0 auto; }
+    header { border-bottom: 1px solid var(--border); background: rgba(9,12,28,.78); backdrop-filter: blur(10px); position: sticky; top: 0; z-index: 10; }
+    nav { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; }
+    .brand { font-weight: 800; letter-spacing: .3px; color: var(--text); font-size: 18px; }
+    .brand span { color: var(--gold); }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+    .hero { padding: 64px 0 40px; display: grid; grid-template-columns: 1.1fr .9fr; gap: 36px; align-items: center; }
+    .eyebrow { display: inline-block; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--gold); border: 1px solid rgba(255,214,102,.35); background: rgba(255,214,102,.07); border-radius: 999px; padding: 5px 12px; margin-bottom: 18px; }
+    h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.08; margin: 0 0 18px; letter-spacing: -.02em; }
+    .lead { font-size: clamp(17px, 2vw, 21px); color: var(--muted); margin: 0 0 26px; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+    .btn { display: inline-block; font-weight: 700; padding: 11px 18px; border-radius: 10px; border: 1px solid var(--border); color: var(--text); background: var(--panel); }
+    .btn:hover { text-decoration: none; border-color: rgba(255,255,255,.28); transform: translateY(-1px); }
+    .btn.primary { background: linear-gradient(135deg, #ffd666, #f0a340); color: #151006; border-color: transparent; }
+    .hero-media img { width: 100%; height: auto; display: block; border-radius: 14px; border: 1px solid var(--border); box-shadow: 0 22px 60px rgba(0,0,0,.4); }
+    section { padding: 38px 0; }
+    h2 { font-size: clamp(25px, 3.2vw, 36px); line-height: 1.2; margin: 0 0 12px; letter-spacing: -.01em; }
+    h3 { font-size: 18px; margin: 0 0 8px; }
+    p { margin: 0 0 14px; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 22px; }
+    .card { background: linear-gradient(180deg, var(--panel2), var(--panel)); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
+    .card p { margin: 0; font-size: 15px; }
+    .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 22px; counter-reset: step; }
+    .step { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+    .step::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: rgba(110,240,235,.12); color: var(--cyan); font-weight: 800; margin-bottom: 10px; }
+    .step h3 { font-size: 16px; }
+    .step p { margin: 0; font-size: 14px; }
+    pre { background: #070a16; border: 1px solid var(--border); border-radius: 12px; padding: 16px; overflow-x: auto; color: #dce4ff; font-size: 14px; line-height: 1.55; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+    ul.clean { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+    ul.clean li { position: relative; padding-left: 22px; color: var(--muted); }
+    ul.clean li::before { content: "▸"; position: absolute; left: 0; color: var(--gold); }
+    .faq { display: grid; gap: 12px; margin-top: 20px; }
+    details { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 15px 18px; }
+    summary { cursor: pointer; font-weight: 700; color: var(--text); }
+    details p { margin: 10px 0 0; font-size: 15px; }
+    footer { border-top: 1px solid var(--border); margin-top: 24px; padding: 28px 0 40px; color: var(--muted); font-size: 14px; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 14px 20px; margin-bottom: 12px; }
+    .note { font-size: 13px; color: #8f9bb8; }
+    @media (max-width: 860px) { .hero, .split { grid-template-columns: 1fr; } .grid { grid-template-columns: 1fr 1fr; } .steps { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 560px) { .grid, .steps { grid-template-columns: 1fr; } .nav-links { display: none; } .hero { padding-top: 38px; } }
+  </style>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "FilterBlade MCP",
+    "alternateName": "FilterBlade MCP — AI Agent for Path of Exile 2 Loot Filters",
+    "description": "Open-source Model Context Protocol (MCP) server that lets AI agents edit Path of Exile 2 (PoE 2) loot filters in a live FilterBlade session, including NeverSink filters, custom rules, tier lists, BTM assignments, and game-ready .filter exports.",
+    "url": "https://gafgafgaf5612.github.io/filterblade-mcp/",
+    "downloadUrl": "https://github.com/GafGafGaf5612/filterblade-mcp",
+    "codeRepository": "https://github.com/GafGafGaf5612/filterblade-mcp",
+    "sameAs": [
+      "https://github.com/GafGafGaf5612/filterblade-mcp"
+    ],
+    "image": "https://gafgafgaf5612.github.io/filterblade-mcp/og-image.png",
+    "screenshot": "https://gafgafgaf5612.github.io/filterblade-mcp/og-image.png",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Windows 10, Windows 11",
+    "programmingLanguage": "TypeScript",
+    "softwareRequirements": "Windows 10/11, Google Chrome, Node.js >= 22.14, Git, an MCP client",
+    "license": "https://github.com/GafGafGaf5612/filterblade-mcp/blob/stage-a/LICENSE",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "keywords": "FilterBlade MCP, Path of Exile 2 loot filter, PoE 2 filter, FilterBlade, NeverSink filter, MCP server, Model Context Protocol, Claude Code, Claude Desktop, Cursor, OpenCode, AI agent, loot filter editor",
+    "featureList": [
+      "Edit Path of Exile 2 loot filter rule colors, fonts, sounds, effects, minimap icons, and visibility from natural language",
+      "Create and edit custom FilterBlade rules and conditions",
+      "Move, add, remove, and lock tier-list items and base-type mappings",
+      "Preview edits with dryRun, snapshots, diff, rollback, and operation journal",
+      "Export all seven NeverSink strictness levels as game-ready .filter files",
+      "Works with Claude Code, Claude Desktop, Cursor, OpenCode, and any MCP stdio client"
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What is FilterBlade MCP?",
+        "acceptedAnswer": { "@type": "Answer", "text": "FilterBlade MCP is an open-source Model Context Protocol server that connects AI coding agents to a live FilterBlade session. It lets an agent inspect and edit Path of Exile 2 (PoE 2) loot filter rules, custom rules, tier lists, and base-type mappings, then export game-ready .filter files." }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I edit a Path of Exile 2 loot filter with AI?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Install FilterBlade MCP, register it in your MCP client, and give the agent the GitHub repository link. The agent follows AGENTS.md, launches a dedicated Chrome window, asks you to log in to FilterBlade with PoE OAuth, runs the self-test, and applies natural-language edits with dryRun previews and rollback protection." }
+      },
+      {
+        "@type": "Question",
+        "name": "Can Claude, Cursor, or OpenCode edit FilterBlade loot filters?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes. FilterBlade MCP is a local stdio MCP server and works with Claude Code, Claude Desktop, Cursor, OpenCode, and other MCP clients that can launch a local server process." }
+      },
+      {
+        "@type": "Question",
+        "name": "Does it work with NeverSink's Path of Exile 2 filter?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes. It works with NeverSink PoE 2 filters through FilterBlade's Customize session and supports the seven NeverSink strictness levels from Soft through Uber Plus Strict." }
+      },
+      {
+        "@type": "Question",
+        "name": "Does the agent need my FilterBlade password?",
+        "acceptedAnswer": { "@type": "Answer", "text": "No. The server opens a visible Chrome window with a dedicated profile. You log in with PoE OAuth yourself; the agent never receives your password, token, cookies, or browser storage." }
+      },
+      {
+        "@type": "Question",
+        "name": "Does FilterBlade MCP upload my filter?",
+        "acceptedAnswer": { "@type": "Answer", "text": "No. State, snapshots, journals, and exports stay in your project under state/, filters/, and .data/. Only explicit My Filters save, load, or delete calls touch your FilterBlade cloud account." }
+      },
+      {
+        "@type": "Question",
+        "name": "Is FilterBlade MCP free?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes. FilterBlade MCP is open source under the MIT license. You need a FilterBlade account for the live editor; optional My Filters cloud saves use your FilterBlade account only when you explicitly ask for them." }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav aria-label="Main">
+        <a class="brand" href="./">FilterBlade <span>MCP</span></a>
+        <div class="nav-links">
+          <a href="#features">Features</a>
+          <a href="#how-it-works">How it works</a>
+          <a href="#install">Install</a>
+          <a href="#faq">FAQ</a>
+          <a href="https://github.com/GafGafGaf5612/filterblade-mcp">GitHub</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <section class="hero" aria-labelledby="hero-title">
+        <div>
+          <span class="eyebrow">Path of Exile 2 · FilterBlade · MCP Server</span>
+          <h1 id="hero-title">Edit Path of Exile 2 loot filters with an AI agent</h1>
+          <p class="lead"><strong>FilterBlade MCP</strong> is a free, open-source Model Context Protocol server that lets Claude Code, Claude Desktop, Cursor, OpenCode, and other AI agents edit <strong>Path of Exile 2 (PoE 2) loot filters</strong> — including NeverSink filters — in a live FilterBlade session using natural language.</p>
+          <div class="buttons">
+            <a class="btn primary" href="https://github.com/GafGafGaf5612/filterblade-mcp">View on GitHub</a>
+            <a class="btn" href="#install">Install from source</a>
+            <a class="btn" href="https://github.com/GafGafGaf5612/filterblade-mcp/blob/stage-a/AGENTS.md">Agent setup guide</a>
+          </div>
+          <p class="note">Windows 10/11 · Google Chrome · Node.js ≥ 22.14 · MIT License</p>
+        </div>
+        <div class="hero-media">
+          <img src="og-image.png" width="1200" height="630" alt="FilterBlade MCP — AI agent for Path of Exile 2 loot filters, working with Claude Code, Claude Desktop, Cursor, OpenCode, and MCP">
+        </div>
+      </section>
+
+      <section id="what-is" aria-labelledby="what-title">
+        <h2 id="what-title">What is FilterBlade MCP?</h2>
+        <p>FilterBlade MCP is an open-source Model Context Protocol (MCP) server for agent-assisted <strong>Path of Exile 2 loot filter editing</strong>. Instead of hand-editing a large <code>.filter</code> file, you ask your AI agent for the changes you want. The server drives the real <strong>FilterBlade</strong> Customize page in a dedicated Chrome window, keeps edits compatible with FilterBlade and NeverSink filter structure, and exports game-ready <code>.filter</code> files for every strictness level.</p>
+        <p>The live FilterBlade page is the working copy. Local checkpoints live in <code>state/current.filterBladeSaveFile</code>, snapshots and an operation journal protect every mutation, and exported filter files are written under <code>filters/</code>.</p>
+      </section>
+
+      <section id="features" aria-labelledby="features-title">
+        <h2 id="features-title">Features</h2>
+        <div class="grid">
+          <article class="card">
+            <h3>Natural-language PoE 2 filter editing</h3>
+            <p>Change rule colors, borders, backgrounds, font sizes, Show/Hide, sounds, beams, minimap icons, <code>DisableDropSound</code>, and style combos by describing the result.</p>
+          </article>
+          <article class="card">
+            <h3>Custom rules and conditions</h3>
+            <p>Create, clone, rename, remove, retarget, reprioritize, and edit conditions on loaded custom FilterBlade rules, including moving them between existing sections.</p>
+          </article>
+          <article class="card">
+            <h3>Tier lists and BTM</h3>
+            <p>Move, add, remove, and lock tier-list items; manage custom tier entries; inspect and change BTM tiers and locks for represented base types.</p>
+          </article>
+          <article class="card">
+            <h3>Safe dry runs and rollback</h3>
+            <p>Revision-bound edits, <code>dryRun</code> previews, pre-edit snapshots, postcondition checks, rollback, an operation journal, and crash recovery keep your working filter protected.</p>
+          </article>
+          <article class="card">
+            <h3>All seven strictness exports</h3>
+            <p>Export game-ready <code>.filter</code> files from Soft through Uber Plus Strict with a manifest, or save and load checkpoints and snapshots locally.</p>
+          </article>
+          <article class="card">
+            <h3>Works with your MCP client</h3>
+            <p>Use FilterBlade MCP with Claude Code, Claude Desktop, Cursor, OpenCode, or any client that can launch a local MCP stdio server on Windows.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="how-it-works" aria-labelledby="how-title">
+        <h2 id="how-title">How it works</h2>
+        <div class="steps">
+          <article class="step">
+            <h3>Install locally</h3>
+            <p>Clone the repository, install dependencies, and build the server with Node.js 22.14 or newer.</p>
+          </article>
+          <article class="step">
+            <h3>Register the MCP server</h3>
+            <p>Add the local stdio server to your MCP client config and copy the included agent skill.</p>
+          </article>
+          <article class="step">
+            <h3>Log in to FilterBlade</h3>
+            <p>The first tool call opens a visible Chrome window with a dedicated profile. Log in with PoE OAuth yourself.</p>
+          </article>
+          <article class="step">
+            <h3>Ask for edits</h3>
+            <p>Run the golden self-test, then request filter changes in natural language. Review the diff, save a checkpoint, and export.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="install" aria-labelledby="install-title">
+        <div class="split">
+          <div>
+            <h2 id="install-title">Quick start on Windows</h2>
+            <p>Give your AI agent the repository link, or install manually. Full manual client registration, the OpenCode config, and the agent-driven flow are in the <a href="https://github.com/GafGafGaf5612/filterblade-mcp#install-from-github">README</a> and <a href="https://github.com/GafGafGaf5612/filterblade-mcp/blob/stage-a/AGENTS.md">AGENTS.md</a>.</p>
+            <pre><code>$install = Join-Path $env:LOCALAPPDATA 'filterblade-mcp'
+git clone https://github.com/GafGafGaf5612/filterblade-mcp.git $install
+Push-Location $install
+npm.cmd ci
+npm.cmd run build
+Pop-Location</code></pre>
+            <p>Then register <code>node &lt;install&gt;/dist/mcp/server.js</code> as a local MCP stdio server in your client config. In OpenCode, add the server entry from the README to <code>opencode.json</code> and copy <code>skill/SKILL.md</code> to <code>.opencode/skills/poe2-lootfilter/SKILL.md</code>.</p>
+          </div>
+          <div>
+            <h2>What you can ask</h2>
+            <ul class="clean">
+              <li>"Make Uniques Tier 1 gold, show me the diff, save, and export all strictnesses."</li>
+              <li>"Create a custom rule for valuable uniques and put it in the Gear section."</li>
+              <li>"Move Ring from Uniques Tier 1 to Tier 2 and lock it."</li>
+              <li>"Give Tier 1 uniques a white beam and a small circle minimap icon."</li>
+              <li>"Hide Tier 3 uniques and increase the font size to 40."</li>
+              <li>"Export every strictness and tell me where the files are."</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="faq" aria-labelledby="faq-title">
+        <h2 id="faq-title">Frequently asked questions</h2>
+        <div class="faq">
+          <details open>
+            <summary>What is FilterBlade MCP?</summary>
+            <p>FilterBlade MCP is an open-source Model Context Protocol server that connects AI coding agents to a live FilterBlade session. It lets an agent inspect and edit Path of Exile 2 (PoE 2) loot filter rules, custom rules, tier lists, and base-type mappings, then export game-ready <code>.filter</code> files.</p>
+          </details>
+          <details>
+            <summary>How do I edit a Path of Exile 2 loot filter with AI?</summary>
+            <p>Install FilterBlade MCP, register it in your MCP client, and give the agent the <a href="https://github.com/GafGafGaf5612/filterblade-mcp">GitHub repository</a> link. The agent follows <a href="https://github.com/GafGafGaf5612/filterblade-mcp/blob/stage-a/AGENTS.md">AGENTS.md</a>, launches a dedicated Chrome window, asks you to log in to FilterBlade with PoE OAuth, runs the self-test, and applies natural-language edits with <code>dryRun</code> previews and rollback protection.</p>
+          </details>
+          <details>
+            <summary>Can Claude, Cursor, or OpenCode edit FilterBlade loot filters?</summary>
+            <p>Yes. FilterBlade MCP is a local stdio MCP server and works with Claude Code, Claude Desktop, Cursor, OpenCode, and other MCP clients that can launch a local server process.</p>
+          </details>
+          <details>
+            <summary>Does it work with NeverSink's Path of Exile 2 filter?</summary>
+            <p>Yes. It works with NeverSink PoE 2 filters through FilterBlade's Customize session and supports the seven NeverSink strictness levels from Soft through Uber Plus Strict.</p>
+          </details>
+          <details>
+            <summary>Does the agent need my FilterBlade password?</summary>
+            <p>No. The server opens a visible Chrome window with a dedicated profile. You log in with PoE OAuth yourself; the agent never receives your password, token, cookies, or browser storage.</p>
+          </details>
+          <details>
+            <summary>Does FilterBlade MCP upload my filter?</summary>
+            <p>No. State, snapshots, journals, and exports stay in your project under <code>state/</code>, <code>filters/</code>, and <code>.data/</code>. Only explicit My Filters save, load, or delete calls touch your FilterBlade cloud account.</p>
+          </details>
+          <details>
+            <summary>Is FilterBlade MCP free?</summary>
+            <p>Yes. FilterBlade MCP is open source under the MIT license. You need a FilterBlade account for the live editor; optional My Filters cloud saves use your FilterBlade account only when you explicitly ask for them.</p>
+          </details>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="footer-links">
+        <a href="https://github.com/GafGafGaf5612/filterblade-mcp">GitHub repository</a>
+        <a href="https://github.com/GafGafGaf5612/filterblade-mcp#readme">README</a>
+        <a href="https://github.com/GafGafGaf5612/filterblade-mcp/blob/stage-a/AGENTS.md">AGENTS.md</a>
+        <a href="https://github.com/GafGafGaf5612/filterblade-mcp/blob/stage-a/skill/SKILL.md">Agent skill</a>
+        <a href="https://github.com/GafGafGaf5612/filterblade-mcp/blob/stage-a/docs/troubleshooting.md">Troubleshooting</a>
+        <a href="https://github.com/GafGafGaf5612/filterblade-mcp/blob/stage-a/llms.txt">llms.txt</a>
+        <a href="https://github.com/GafGafGaf5612/filterblade-mcp/blob/stage-a/LICENSE">MIT License</a>
+      </div>
+      <p class="note">FilterBlade MCP is a fan-made open-source project and is not affiliated with Grinding Gear Games or FilterBlade. Path of Exile is a trademark of Grinding Gear Games.</p>
+    </div>
+  </footer>
+</body>
+</html>

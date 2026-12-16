@@ -1,19 +1,25 @@
-# FilterBlade MCP
+# FilterBlade MCP — AI Agent for Path of Exile 2 Loot Filters
 
-> MCP (Model Context Protocol) server for AI-assisted Path of Exile 2 loot filter editing in a live FilterBlade session. Works with Claude Code, Claude Desktop, Cursor, OpenCode, and any MCP stdio client on Windows.
+> FilterBlade MCP is an open-source Model Context Protocol (MCP) server for AI-assisted Path of Exile 2 (PoE 2) loot filter editing in a live FilterBlade session. It lets agents work with NeverSink PoE 2 filters and export game-ready `.filter` files. Works with Claude Code, Claude Desktop, Cursor, OpenCode, and any MCP stdio client on Windows.
+
+Canonical website: https://gafgafgaf5612.github.io/filterblade-mcp/
+GitHub repository: https://github.com/GafGafGaf5612/filterblade-mcp
 
 ## What it does
 
-- Edits rule colors, font size, Show/Hide, sounds, effects, minimap icons, `DisableDropSound`, and style combos.
-- Creates, clones, removes, retargets, reprioritizes, and edits conditions on loaded custom rules.
-- Moves, adds, removes, and locks tier-list items; manages empty custom tier entries.
-- Changes BTM tiers and locks for represented base types.
-- Saves/loads checkpoints, lists snapshots, diffs, reverts, and exports all seven strictness levels.
-- Lists/loads/saves/deletes My Filters cloud entries with explicit confirmations.
+- Edits rule colors, border/background colors, font size, Show/Hide, sounds, effects, minimap icons, `DisableDropSound`, and style combos on catalog and editable custom rules.
+- Creates, clones, removes, retargets, reprioritizes, renames, and edits conditions on loaded custom rules, including moving them between existing sections.
+- Moves, adds, removes, and locks tier-list items; adds, renames, and removes empty custom tier entries; reorders custom tier display order.
+- Changes BTM tiers and locks for represented base types and manages BTM layers.
+- Reads filter status, entries, sections, tier lists, BTM assignments, themes, presets, lint issues, and loot simulations.
+- Saves/loads local checkpoints, lists snapshots, diffs, reverts, undoes/redoes edits, and exports all seven strictness levels as game-ready `.filter` files.
+- Lists, loads, saves, renames, duplicates, publishes/unpublishes, and deletes My Filters cloud entries only on explicit request with confirmation tokens.
+- Protects mutations with revision checks, `dryRun`, rollback, an operation journal, crash recovery, and a golden self-test.
 
 ## Docs
 
 - [README](README.md)
+- [Website and overview](https://gafgafgaf5612.github.io/filterblade-mcp/)
 - [Agent installation and onboarding](AGENTS.md)
 - [Agent skill](skill/SKILL.md)
 - [Troubleshooting](docs/troubleshooting.md)
@@ -28,6 +34,27 @@ https://github.com/GafGafGaf5612/filterblade-mcp
 ```
 
 The agent follows `AGENTS.md`: clone, `npm ci`, `npm run build`, register the local MCP server, call `fb_status` to open Chrome, ask the user to log in with PoE OAuth, run `fb_self_test`, and then explain the available edits.
+
+Manual install summary on Windows:
+
+```powershell
+$install = Join-Path $env:LOCALAPPDATA 'filterblade-mcp'
+git clone https://github.com/GafGafGaf5612/filterblade-mcp.git $install
+Push-Location $install
+npm.cmd ci
+npm.cmd run build
+Pop-Location
+```
+
+Register `node <install>/dist/mcp/server.js` as a local MCP stdio server in your client config and copy `skill/SKILL.md` into the client's skills directory.
+
+## Example requests
+
+- "Make Uniques Tier 1 gold, show me the diff, save, and export all strictnesses."
+- "Create a custom rule for valuable uniques and put it in the Gear section."
+- "Move Ring from Uniques Tier 1 to Tier 2 and lock it."
+- "Give Tier 1 uniques a white beam and a small circle minimap icon."
+- "Export every strictness and tell me where the files are."
 
 ## Requirements
 
